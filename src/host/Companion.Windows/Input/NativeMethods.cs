@@ -29,6 +29,35 @@ internal static partial class NativeMethods
     [LibraryImport("user32.dll")]
     public static partial short GetAsyncKeyState(int virtualKey);
 
+    public const int SmCxDoubleClick = 36;
+    public const int SmCyDoubleClick = 37;
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool GetCursorPos(out CursorPoint point);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool SetCursorPos(int x, int y);
+
+    [LibraryImport("user32.dll")]
+    public static partial uint GetDoubleClickTime();
+
+    [LibraryImport("user32.dll")]
+    public static partial int GetSystemMetrics(int index);
+
+    public const uint MonitorDefaultToNearest = 2;
+
+    [LibraryImport("user32.dll")]
+    public static partial nint MonitorFromPoint(CursorPoint point, uint flags);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct CursorPoint
+    {
+        public int X;
+        public int Y;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     public struct NativeInput
     {

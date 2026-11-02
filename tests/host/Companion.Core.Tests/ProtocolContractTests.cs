@@ -140,6 +140,11 @@ public sealed class ProtocolContractTests
                 Assert.Equal(expected.GetProperty("button").GetString(), button.Button.ToString().ToLowerInvariant());
                 Assert.Equal(expected.GetProperty("state").GetString() == "down" ? ButtonState.Down : ButtonState.Up, button.State);
                 break;
+            case DragStartMessage drag:
+                Assert.Equal(expected.GetProperty("seq").GetInt64(), drag.Seq);
+                Assert.Equal(expected.GetProperty("dx").GetDouble(), drag.Dx);
+                Assert.Equal(expected.GetProperty("dy").GetDouble(), drag.Dy);
+                break;
             case ZoomMessage zoom:
                 Assert.Equal(expected.GetProperty("seq").GetInt64(), zoom.Seq);
                 Assert.Equal(expected.GetProperty("steps").GetInt32(), zoom.Steps);

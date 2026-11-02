@@ -36,13 +36,34 @@ export function SettingsSheet({ settings, snapshot, diagnostics, diagnosticsSnap
           <span>Natural scrolling</span>
           <input type="checkbox" checked={settings.naturalScroll} onChange={(e) => set('naturalScroll', e.target.checked)} />
         </label>
-        <label className="toggle">
-          <span>
-            Double-tap to drag
-            <small>Single taps click after a short pause; turn off for instant clicks.</small>
-          </span>
-          <input type="checkbox" checked={settings.tapToDrag} onChange={(e) => set('tapToDrag', e.target.checked)} />
-        </label>
+        <Segmented
+          label="Tap and drag"
+          value={settings.tapDrag}
+          options={[
+            ['instant', 'Instant'],
+            ['exact', 'Exact'],
+            ['off', 'Off'],
+          ]}
+          note={TAP_DRAG_NOTES[settings.tapDrag]}
+          onChange={(v) => set('tapDrag', v)}
+        />
+        <Segmented
+          label="Scroll zone"
+          value={settings.scrollZone}
+          options={[
+            ['off', 'Off'],
+            ['left', 'Left'],
+            ['right', 'Right'],
+          ]}
+          note={settings.scrollZone === 'off' ? undefined : 'Slide one finger up or down along that edge to scroll.'}
+          onChange={(v) => set('scrollZone', v)}
+        />
+        {settings.scrollZone !== 'off' && (
+          <>
+            <Slider label="Zone width" unit="px" value={settings.scrollZoneWidth} range={SETTING_RANGES.scrollZoneWidth} onChange={(v) => set('scrollZoneWidth', v)} />
+            <Slider label="Zone scroll speed" value={settings.scrollZoneSpeed} range={SETTING_RANGES.scrollZoneSpeed} onChange={(v) => set('scrollZoneSpeed', v)} />
+          </>
+        )}
         <label className="toggle">
           <span>Show latency</span>
           <input type="checkbox" checked={settings.showLatency} onChange={(e) => set('showLatency', e.target.checked)} />
@@ -90,6 +111,34 @@ export function SettingsSheet({ settings, snapshot, diagnostics, diagnosticsSnap
             </button>
           ))}
       </section>
+    </div>
+  )
+}
+
+const TAP_DRAG_NOTES: Record<Settings['tapDrag'], string> = {
+  instant: 'Taps click instantly. Tap, then touch and move to drag (the item is clicked first).',
+  exact: 'Drags start exactly where you tap, without a click. Taps click after ~0.2 s.',
+  off: 'Taps click instantly. Drag with Drag lock or the Left button.',
+}
+
+function Segmented<T extends string>({ label, value, options, note, onChange }: {
+  label: string
+  value: T
+  options: [T, string][]
+  note?: string
+  onChange: (value: T) => void
+}) {
+  return (
+    <div className="segmented-row">
+      <span>{label}</span>
+      <div className="segmented" role="radiogroup" aria-label={label}>
+        {options.map(([option, text]) => (
+          <button key={option} type="button" role="radio" aria-checked={option === value} onClick={() => onChange(option)}>
+            {text}
+          </button>
+        ))}
+      </div>
+      {note && <small>{note}</small>}
     </div>
   )
 }
@@ -149,14 +198,16 @@ interface SliderProps {
   label: string
   value: number
   range: { min: number; max: number; step: number }
+  /** Shown after a whole-number value; without it the value is a factor with one decimal. */
+  unit?: string
   onChange: (value: number) => void
 }
 
-function Slider({ label, value, range, onChange }: SliderProps) {
+function Slider({ label, value, range, unit, onChange }: SliderProps) {
   return (
     <label className="slider">
       <span>
-        {label} <output>{value.toFixed(1)}</output>
+        {label} <output>{unit ? `${Math.round(value)} ${unit}` : value.toFixed(1)}</output>
       </span>
       <input
         type="range"

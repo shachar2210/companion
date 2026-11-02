@@ -4,6 +4,8 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
+    <!-- Only for the opt-in real-Windows input tests (a small test window that records mouse messages). -->
+    <UseWindowsForms>true</UseWindowsForms>
   </PropertyGroup>
 
   <ItemGroup>
@@ -12,6 +14,9 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <!-- WinForms types are imported explicitly where needed (they clash with Companion.Core.Input names). -->
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
   </ItemGroup>
 
   <ItemGroup>

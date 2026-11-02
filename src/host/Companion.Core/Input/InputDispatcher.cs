@@ -163,6 +163,28 @@ public sealed class InputDispatcher(IInputController controller, TimeProvider? t
         Report(slow);
     }
 
+    /// <summary>Presses the left button for a gesture drag; tracked and released exactly like any other press.</summary>
+    internal void StartDrag(InputLease lease, double directionX, double directionY)
+    {
+        TimeSpan? slow = null;
+        lock (_gate)
+        {
+            var index = (int)MouseButton.Left;
+            if (ReferenceEquals(_owner, lease) && !_held[index])
+            {
+                var start = _time.GetTimestamp();
+                if (controller.StartDrag(MouseButton.Left, directionX, directionY))
+                {
+                    _held[index] = true;
+                }
+
+                slow = Measure(start);
+            }
+        }
+
+        Report(slow);
+    }
+
     /// <summary>The slowest OS input call made through this lease since the last call; resets the measurement.</summary>
     internal TimeSpan TakeSlowestCall(InputLease lease)
     {
@@ -259,6 +281,9 @@ public sealed class InputLease : IDisposable
     public void Zoom(int steps) => _dispatcher.Zoom(this, steps);
 
     public void SetButton(MouseButton button, ButtonState state) => _dispatcher.SetButton(this, button, state);
+
+    /// <summary>Left press that starts a gesture drag moving roughly along (dx, dy); released with SetButton(Left, Up).</summary>
+    public void StartDrag(double directionX, double directionY) => _dispatcher.StartDrag(this, directionX, directionY);
 
     public void ReleaseButtons() => _dispatcher.ReleaseButtons(this);
 

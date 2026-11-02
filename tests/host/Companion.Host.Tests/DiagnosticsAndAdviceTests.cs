@@ -51,6 +51,55 @@ public sealed class ZoomInputTests
     }
 }
 
+public sealed class DragPressPlannerTests
+{
+    private static readonly PressRecord Click = new(new ScreenPoint(500, 300), Tick: 10_000);
+
+    private static (ScreenPoint Primary, ScreenPoint Alternate)? Plan(ScreenPoint cursor, long now, double dx, double dy, PressRecord? previous = null) =>
+        DragPressPlanner.Plan(cursor, previous ?? Click, now, doubleClickTimeMs: 500, rectWidth: 4, rectHeight: 4, dx, dy);
+
+    [Fact]
+    public void A_horizontal_drag_right_after_a_click_presses_just_below_it()
+    {
+        var plan = Plan(new ScreenPoint(501, 300), now: 10_200, dx: 15, dy: 2);
+
+        Assert.Equal((new ScreenPoint(501, 304), new ScreenPoint(501, 296)), plan);
+        Assert.False(DragPressPlanner.IsInsideDoubleClickArea(plan!.Value.Primary, Click.At, 4, 4));
+    }
+
+    [Fact]
+    public void A_vertical_drag_presses_beside_the_click_on_the_side_the_pointer_is_on()
+    {
+        Assert.Equal((new ScreenPoint(496, 299), new ScreenPoint(504, 299)), Plan(new ScreenPoint(499, 299), now: 10_100, dx: 1, dy: -20));
+    }
+
+    [Fact]
+    public void The_users_double_click_time_decides_whether_a_nudge_is_needed()
+    {
+        // A slow double-click setting (900 ms) still counts a press 800 ms later; the default 500 ms would not.
+        Assert.NotNull(DragPressPlanner.Plan(new ScreenPoint(500, 300), Click, 10_800, doubleClickTimeMs: 900, 4, 4, 10, 0));
+        Assert.Null(DragPressPlanner.Plan(new ScreenPoint(500, 300), Click, 10_800, doubleClickTimeMs: 500, 4, 4, 10, 0));
+        // Just past the setting, Windows may still see a double click (its timestamp lags ours): keep nudging.
+        Assert.NotNull(DragPressPlanner.Plan(new ScreenPoint(500, 300), Click, 10_530, doubleClickTimeMs: 500, 4, 4, 10, 0));
+    }
+
+    [Fact]
+    public void No_nudge_when_the_press_cannot_form_a_double_click()
+    {
+        Assert.Null(Plan(new ScreenPoint(500, 300), now: 10_551, dx: 10, dy: 0)); // Too late for a double click.
+        Assert.Null(Plan(new ScreenPoint(503, 300), now: 10_100, dx: 10, dy: 0)); // Outside the 4 x 4 rectangle.
+        Assert.Null(DragPressPlanner.Plan(new ScreenPoint(500, 300), null, 10_100, 500, 4, 4, 10, 0)); // No click before.
+    }
+
+    [Fact]
+    public void A_larger_double_click_rectangle_gets_a_larger_step()
+    {
+        var plan = DragPressPlanner.Plan(new ScreenPoint(500, 300), Click, 10_100, 500, rectWidth: 10, rectHeight: 10, 10, 0);
+
+        Assert.Equal(new ScreenPoint(500, 307), plan?.Primary);
+    }
+}
+
 public sealed class NetworkAdviceTests
 {
     private static readonly NetworkProfile Public = new("Home", NetworkCategory.Public);

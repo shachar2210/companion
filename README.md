@@ -13,8 +13,9 @@ in Safari from a QR code, with no phone app and no account.
 - **Windows host** (console app): serves the phone UI and pairs phones via QR code plus approval on the PC
   (matching 6-digit code). It injects relative mouse motion, left/right/middle buttons and scrolling with `SendInput`.
 - **Phone client** (React, Safari first):
-  - A large touchpad: move, tap to click, double-tap to double-click, tap-then-drag, two-finger tap to
-    right-click, two-finger scroll, pinch to zoom.
+  - A large touchpad: move, tap to click (instantly by default), double-tap to double-click, tap-then-drag,
+    two-finger tap to right-click, two-finger scroll, pinch to zoom, and an optional one-finger scroll strip
+    along the left or right edge.
   - Left and Right buttons, plus drag lock.
   - Sensitivity settings, a connection and latency indicator, and optional freeze diagnostics.
   - Automatic reconnection.

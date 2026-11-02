@@ -47,7 +47,7 @@ In PowerShell with the default execution policy, type `npm.cmd` instead of `npm`
 | `--insecure-dev-http` | required | Acknowledges the unencrypted M0 transport. |
 | `--address <ipv4>` | auto-detect | LAN address to listen on and put in the QR code; `127.0.0.1` = this PC only. |
 | `--port <n>` | 47615 | `0` = any free port (loopback only). |
-| `--dry-run` | off | Don't inject input; print button events, zoom steps and motion counts. |
+| `--dry-run` | off | Don't inject input; print button events (gesture drag presses marked "drag start"), zoom steps and motion counts. |
 | `--diagnostics` | off | Print host stalls and slow `SendInput` calls ([diagnostics.md](diagnostics.md)). |
 | `--web-root <dir>` | auto-detect | Built web client directory. |
 
@@ -101,14 +101,29 @@ Console keys: **Y/N** approve or deny a pairing request · **P** new pairing QR 
 
 | Suite | What it covers |
 |---|---|
-| `tests/host/Companion.Core.Tests` (87) | Protocol contract fixtures, input dispatcher guarantees (incl. zoom, slow-call timing), pairing, device trust, rate limiting, LAN rules. Cross-platform. |
-| `tests/host/Companion.Host.Tests` (39) | Real Kestrel on loopback with a recording input controller: pairing/auth flows, input incl. zoom, release on drop/idle/replace/revoke/shutdown, protocol violations, limits, Host/Origin guards, pong timing, stall monitor, network/firewall advice, Win32 struct layout and zoom input batches. |
-| `src/web/src/*.test.ts` (95) | Protocol contract, gestures (tap/double-tap/tap-drag/scroll/pinch conflicts), connection state machine (fake socket and timers), diagnostics, pointer math, URL token handling. |
-| `npm run smoke` | Black-box run of the built host: console pairing, input incl. zoom, release, re-auth, revoke, quit. |
-| `npm run check:browser` | Real Chromium with touch emulation: pairing UI; tap, double tap, tap-drag, right click, scroll and pinch reach the host; the page never scrolls, zooms or overflows sideways; release on page exit; diagnostics panel; screenshots. Not Safari. |
+| `tests/host/Companion.Core.Tests` (92) | Protocol contract fixtures, input dispatcher guarantees (incl. zoom, gesture drag presses, slow-call timing), pairing, device trust, rate limiting, LAN rules. Cross-platform. |
+| `tests/host/Companion.Host.Tests` (46, 2 opt-in) | Real Kestrel on loopback with a recording input controller: pairing/auth flows, input incl. zoom and gesture drags, release on drop/idle/replace/revoke/shutdown, protocol violations, limits, Host/Origin guards, pong timing, stall monitor, network/firewall advice, Win32 struct layout, zoom input batches, drag-press planning. |
+| `src/web/src/*.test.ts` (106) | Protocol contract, gestures (tap/double-tap/tap-drag in Instant and Exact modes, scroll, pinch and scroll-zone conflicts), connection state machine (fake socket and timers), diagnostics, pointer math, URL token handling. |
+| `npm run smoke` | Black-box run of the built host: console pairing, input incl. zoom and a gesture drag, release on disconnect, re-auth, revoke, quit. |
+| `npm run check:browser` | Real Chromium with touch emulation: pairing UI; tap (Instant and Exact timing), double tap, tap-drag in both modes, right click, scroll, pinch and the scroll zone reach the host; the page never scrolls, zooms or overflows sideways; release on page exit; diagnostics panel; screenshots. Not Safari. |
 
-The real `SendInput` call is covered by an opt-in test (it needs an interactive desktop):
-`$env:COMPANION_WIN32_INPUT_TESTS=1; node scripts/dotnet.mjs test --solution Companion.slnx`.
+Two opt-in tests use real Windows input and need an interactive desktop. One sends a zero-length
+`SendInput` move. The other opens a small window under the pointer for about two seconds and clicks
+inside it, to check that an Instant drag press is not taken as a double click. The window never takes
+focus. Before every press, the test checks that the press can only reach its window:
+- the pointer is well inside the window, with nothing on top;
+- no mouse button is held;
+- no other window holds the mouse (an open menu, a drag).
+
+If any check fails, the test is skipped without pressing. Don't touch the mouse while it runs:
+
+```powershell
+$env:COMPANION_WIN32_INPUT_TESTS=1
+node scripts/dotnet.mjs test --project tests/host/Companion.Host.Tests --filter-class Companion.Host.Tests.RealWindowsInputTests
+Remove-Item Env:COMPANION_WIN32_INPUT_TESTS
+```
+
+Without `--filter-class`, both opt-in tests run along with the rest of the project.
 
 ## Conventions
 

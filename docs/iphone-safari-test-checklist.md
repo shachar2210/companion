@@ -1,4 +1,4 @@
-# Manual test checklist: iPhone Safari (M0)
+# Manual test checklist: iPhone Safari (M0, M0.5)
 
 Run on a real iPhone and a real Windows PC on the same trusted Wi-Fi. Record the iOS and Safari
 versions, PC model, Windows version and the network (router, 2.4/5 GHz). Mark each item pass, fail
@@ -22,19 +22,26 @@ Setup: `npm run dev` on the PC (real input). For a first look without moving the
 - [ ] One-finger movement moves the cursor smoothly in all directions, with no jumps at the start of a movement.
 - [ ] Slow movement allows pixel-precise positioning; fast flicks cross the screen.
 - [ ] Tap = left click, without nudging the cursor (try small icons, e.g. window close buttons).
-      The click comes ~0.2 s after the tap (double-tap-to-drag window). Note whether the delay is bothersome.
+      In the default Settings › Tap and drag › **Instant**, the click comes at once; in **Exact**, ~0.2 s later.
 - [ ] Double-tap = double-click (open a desktop folder); also a *slow* double tap; triple-tap selects a line of text.
 - [ ] Two-finger tap = right click (context menu appears), without delay.
 - [ ] Left/Right buttons click; holding **Left** while moving with another finger drags a window.
 - [ ] **Drag lock**: lock, move a window with one finger, tap the pad (or Drag lock again) to drop.
 - [ ] Long press on the pad does nothing (no text selection, no callout, no context menu).
-- [ ] Settings › Double-tap to drag **off** → taps click immediately; double-tap still double-clicks.
+- [ ] Settings › Tap and drag › **Off** → taps click immediately; tap-then-move just moves the pointer; double-tap still double-clicks.
 
-## 2b. Double-tap-and-drag (M0.5)
+## 2b. Tap-and-drag (M0.5)
+
+Run the first three items in **Instant** (default) and again in **Exact**.
 
 - [ ] Tap, then touch again and move: drags a window by its title bar (the window moves, it is **not** maximized).
-- [ ] Same on text: selects character by character (not word by word); lifting the finger ends the selection.
-- [ ] Drag a desktop or Explorer icon onto a folder; drag a slider or scrollbar thumb.
+- [ ] Same on text: selects character by character (not word by word), starting on the line you tapped; lifting the finger ends the selection.
+      Known: in Chrome's address bar (and similar Chrome/Edge text boxes) a quick Instant tap-drag may select by word.
+- [ ] Drag a desktop or Explorer icon onto a folder; drag a slider or scrollbar thumb, including a thin one.
+- [ ] Instant: tap-drag a link, a button and a taskbar icon. Expected: the item is clicked first (a link opens), then the drag.
+      Exact: the same drags don't click first. Note how often this matters in practice.
+- [ ] Instant, if you have them: with a slower double-click speed (Mouse settings › Additional mouse settings), at a
+      display scale other than 100%, and near the edge between two monitors: title bars still move, never maximize.
 - [ ] Tap, touch and hold still for ~2 s, then move: still drags.
 - [ ] During a tap-drag, put a second finger on the pad: the drag continues; lifting the dragging finger ends it.
 - [ ] Tap then quickly start moving the pointer elsewhere (lands far from the tap): just a click, then normal pointing.
@@ -47,6 +54,16 @@ Setup: `npm run dev` on the PC (real input). For a first look without moving the
 - [ ] Two-finger scrolling with slightly converging/diverging fingers **never** zooms.
 - [ ] The Safari page itself never zooms when pinching on the pad (pinching outside the pad may zoom the page; that's allowed).
 - [ ] After zooming, Ctrl is not stuck (typing a letter in a text field types the letter, no shortcut fires).
+
+## 2d. Scroll zone (M0.5)
+
+- [ ] Settings › Scroll zone › **Right**: a faint strip appears along the right edge. Sliding one finger up and down
+      in it scrolls a web page and a document; the pointer does not move. Repeat with **Left**.
+- [ ] A tap in the strip clicks; sliding sideways out of the strip moves the pointer.
+- [ ] A finger that starts outside the strip and slides into it keeps moving the pointer.
+- [ ] Two-finger scroll, pinch and tap-and-drag still work everywhere on the pad, including over the strip.
+- [ ] Zone width and zone scroll speed change immediately and survive a reload; natural scrolling applies to the strip too.
+- [ ] Left strip: swiping in from the screen edge through the strip never triggers Safari's back navigation.
 
 ## 3. Scrolling and browser gesture conflicts
 
@@ -61,11 +78,12 @@ Setup: `npm run dev` on the PC (real input). For a first look without moving the
 ## 4. Settings
 
 - [ ] Pointer speed, acceleration and scroll speed change the feel immediately and survive a reload.
+- [ ] Tap and drag and Scroll zone choices survive a reload; Reset to defaults restores Instant and no scroll zone.
 - [ ] "Forget this PC" requires a second tap, then asks to pair again.
 
 ## 5. Interruptions (stuck-button checks)
 
-For each case, start a drag (hold Left, use Drag lock, **and** a double-tap-drag), then trigger the
+For each case, start a drag (hold Left, use Drag lock, **and** a tap-drag), then trigger the
 interruption, then check on the PC that **no mouse button is still held** (click elsewhere and see whether a drag continues).
 
 - [ ] Open Control Center mid-drag.

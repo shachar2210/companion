@@ -31,6 +31,7 @@ export type ClientMessage =
   | { type: 'input.button'; seq: number; button: MouseButton; state: ButtonState }
   | { type: 'input.scroll'; seq: number; dx: number; dy: number }
   | { type: 'input.zoom'; seq: number; steps: number }
+  | { type: 'input.drag_start'; seq: number; dx: number; dy: number }
   | { type: 'input.release_all'; seq: number }
 
 /** Host timing in a pong (host monotonic ms; maxima since the previous pong). See docs/diagnostics.md. */

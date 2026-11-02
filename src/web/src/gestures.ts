@@ -5,11 +5,13 @@ export interface GestureConfig {
   tapSlopPx: number
   /** Per-finger travel allowed during a two-finger tap before the gesture becomes a scroll or a pinch. */
   twoFingerSlopPx: number
-  /**
-   * Double-tap-and-drag: after a tap, wait this long for a second touch before clicking. 0 turns
-   * tap-drag off, and taps click immediately.
-   */
+  /** Double-tap-and-drag: how long after a tap a second touch continues it. 0 turns tap-drag off. */
   doubleTapWindowMs: number
+  /**
+   * "Exact" tap-drag: hold a tap's click back for the double-tap window, so a tap-drag starts without
+   * any click. When false ("instant"), taps click immediately and a tap-drag clicks first.
+   */
+  deferClicks: boolean
   /** A second touch must land this close to the tap to continue it (a double tap or a drag). */
   doubleTapRadiusPx: number
   /** Finger-spread ratio for one zoom step: 1.2 = fingers 20% further apart. */
@@ -21,6 +23,7 @@ export const DEFAULT_GESTURE_CONFIG: GestureConfig = {
   tapSlopPx: 8,
   twoFingerSlopPx: 12,
   doubleTapWindowMs: 220,
+  deferClicks: false,
   doubleTapRadiusPx: 48,
   pinchStepRatio: 1.2,
 }
@@ -28,17 +31,23 @@ export const DEFAULT_GESTURE_CONFIG: GestureConfig = {
 export type Gesture =
   | { type: 'move'; dx: number; dy: number; dtMs: number }
   | { type: 'scroll'; dx: number; dy: number }
+  /** One finger sliding in the edge scroll zone (CSS px, positive = finger moved down). */
+  | { type: 'zoneScroll'; dy: number }
   | { type: 'zoom'; steps: number }
+  /** Clicks to send now: a double tap in "exact" mode sends two at once. */
   | { type: 'tap'; fingers: 1 | 2; count: 1 | 2 }
-  | { type: 'dragStart' }
+  /** (dx, dy): the drag's initial direction, so the host can keep the press from becoming a double click. */
+  | { type: 'dragStart'; dx: number; dy: number }
   | { type: 'dragEnd' }
 
 type Mode =
   | 'idle'
   | 'one-pending' // One finger down; could still be a tap. Motion is buffered, not lost.
   | 'one-moving'
-  | 'tap-waiting' // A tap happened; no finger down; waiting for a second touch before clicking.
-  | 'second-pending' // Second touch after a tap: lifting = double tap, moving = drag.
+  | 'zone-pending' // One finger down in the scroll zone: tap, vertical slide (scroll) or pointing.
+  | 'zone-scrolling'
+  | 'tap-waiting' // A tap happened; no finger down; a second touch now would continue it.
+  | 'second-pending' // Second touch after a tap: lifting = double click, moving = drag.
   | 'dragging' // The left button is held by the gesture until the dragging finger lifts.
   | 'two-pending' // Two fingers down; could be a two-finger tap, a scroll or a pinch.
   | 'two-lifting' // One finger of a two-finger tap lifted; waiting for the other.
@@ -66,9 +75,12 @@ const PINCH_DOMINANCE = 1.5
  *   sent once the finger leaves the tap slop or tap window, so taps don't nudge the cursor and slow,
  *   precise movements are never lost.
  * - Double-tap-and-drag: tap, then touch again near the same spot. Lifting = double click; moving =
- *   a drag with the left button held until the finger lifts. A single tap's click therefore waits
- *   `doubleTapWindowMs` for a possible second touch. A drag must start as a single press: if the
- *   first tap had already clicked, Windows would see a double click (e.g. maximize on a title bar).
+ *   a drag with the left button held until the finger lifts. By default the tap clicks immediately
+ *   and the drag follows that click (the host places the drag's press so Windows doesn't read it as
+ *   a double click). With `deferClicks`, the click waits for the window instead, so the drag starts
+ *   with no click at all.
+ * - Scroll zone (optional): a touch that starts in the edge strip and slides mostly vertically
+ *   scrolls; taps and sideways movement there behave like anywhere else on the pad.
  * - Two fingers: tap = right click; parallel movement = scroll (locked to the dominant axis);
  *   spreading or pinching = zoom in whole steps.
  * - Cancel (the browser took the touches) never leaves the button held: an active drag ends.
@@ -80,8 +92,9 @@ export class TouchpadGestures {
   private mode: Mode = 'idle'
   private windowStart = 0
   private buffered = { dx: 0, dy: 0 }
-  private pendingTap: { x: number; y: number; deadline: number } | null = null
-  private dragFinger: number | null = null
+  private pendingTap: { x: number; y: number; deadline: number; clicked: boolean } | null = null
+  /** The finger that owns a drag or zone scroll; other fingers are ignored meanwhile. */
+  private leadFinger: number | null = null
   private twoFingerStart = { x: 0, y: 0 }
   private twoFingerSpan = 1
   private lastCentroid = { x: 0, y: 0 }
@@ -101,13 +114,19 @@ export class TouchpadGestures {
 
   configure(changes: Partial<GestureConfig>): void {
     this.config = { ...this.config, ...changes }
-    if (this.config.doubleTapWindowMs <= 0 && this.mode === 'tap-waiting') {
+    const tap = this.pendingTap
+    if (this.mode !== 'tap-waiting' || !tap) return
+    // A click that is still held back goes out now rather than in a mode that no longer waits.
+    if (this.config.doubleTapWindowMs <= 0) {
       this.flushPendingTap()
       this.mode = 'idle'
+    } else if (!this.config.deferClicks && !tap.clicked) {
+      tap.clicked = true
+      this.emit({ type: 'tap', fingers: 1, count: 1 })
     }
   }
 
-  /** Resolves a waiting tap whose double-tap window has passed: it was a single click. */
+  /** Ends a double-tap window that has passed: a held-back click goes out, the tap can no longer be continued. */
   tick(t: number): void {
     if (this.mode === 'tap-waiting' && this.pendingTap && t >= this.pendingTap.deadline) {
       this.flushPendingTap()
@@ -115,27 +134,29 @@ export class TouchpadGestures {
     }
   }
 
-  down(id: number, x: number, y: number, t: number): void {
+  /** `inScrollZone`: the touch started in the edge scroll zone (decided by the caller from the pad's geometry). */
+  down(id: number, x: number, y: number, t: number, inScrollZone = false): void {
     this.tick(t)
     if (this.fingers.has(id)) return
     this.fingers.set(id, { x, y, startX: x, startY: y, lastT: t })
-    if (this.mode === 'dragging') return // Extra fingers are ignored while dragging.
+    if (this.mode === 'dragging' || this.mode === 'zone-scrolling') return // Extra fingers are ignored.
 
     if (this.fingers.size === 1) {
       const tap = this.pendingTap
       if (this.mode === 'tap-waiting' && tap && Math.hypot(x - tap.x, y - tap.y) <= this.config.doubleTapRadiusPx) {
-        this.mode = 'second-pending'
+        this.mode = 'second-pending' // A tap-drag or double tap takes precedence over the scroll zone.
       } else {
         this.flushPendingTap()
-        this.mode = 'one-pending'
+        this.mode = inScrollZone ? 'zone-pending' : 'one-pending'
       }
       this.windowStart = t
       this.buffered = { dx: 0, dy: 0 }
     } else if (this.fingers.size === 2) {
-      // A two-finger gesture: a tap that was waiting for a second touch was just a click, and motion
-      // buffered so far was the start of this gesture, not pointing.
-      const firstStillTapping = this.mode === 'one-pending' || this.mode === 'second-pending'
+      // A two-finger gesture: a held-back click goes out first, and motion buffered so far was the start
+      // of this gesture, not pointing.
+      const firstStillTapping = this.mode === 'one-pending' || this.mode === 'second-pending' || this.mode === 'zone-pending'
       this.flushPendingTap()
+      this.pendingTap = null
       this.twoFingerTapEligible = firstStillTapping && t - this.windowStart <= this.config.tapMaxMs
       this.mode = 'two-pending'
       this.windowStart = t
@@ -172,15 +193,33 @@ export class TouchpadGestures {
         }
         break
       }
+      case 'zone-pending': {
+        this.buffered.dx += dx
+        this.buffered.dy += dy
+        if (this.travelled(finger) <= this.config.tapSlopPx) break
+        if (Math.abs(this.buffered.dy) >= Math.abs(this.buffered.dx)) {
+          this.mode = 'zone-scrolling'
+          this.leadFinger = id
+          this.emit({ type: 'zoneScroll', dy: this.buffered.dy })
+          this.buffered = { dx: 0, dy: 0 }
+        } else {
+          this.mode = 'one-moving' // Started near the edge but moving sideways: ordinary pointing.
+          this.flushBuffered(t)
+        }
+        break
+      }
+      case 'zone-scrolling':
+        if (id === this.leadFinger) this.emit({ type: 'zoneScroll', dy })
+        break
       case 'second-pending': {
         this.buffered.dx += dx
         this.buffered.dy += dy
         if (this.travelled(finger) > this.config.tapSlopPx) {
           // Tap, then touch and move: a drag. The press happens before the motion that triggered it.
           this.mode = 'dragging'
-          this.dragFinger = id
+          this.leadFinger = id
           this.pendingTap = null
-          this.emit({ type: 'dragStart' })
+          this.emit({ type: 'dragStart', dx: this.buffered.dx, dy: this.buffered.dy })
           this.flushBuffered(t)
         }
         break
@@ -189,7 +228,7 @@ export class TouchpadGestures {
         this.emit({ type: 'move', dx, dy, dtMs })
         break
       case 'dragging':
-        if (id === this.dragFinger) this.emit({ type: 'move', dx, dy, dtMs })
+        if (id === this.leadFinger) this.emit({ type: 'move', dx, dy, dtMs })
         break
       case 'two-pending': {
         if (![...this.fingers.values()].some((f) => this.travelled(f) > this.config.twoFingerSlopPx)) break
@@ -231,20 +270,26 @@ export class TouchpadGestures {
 
     switch (this.mode) {
       case 'one-pending':
+      case 'zone-pending':
         if (t - this.windowStart <= this.config.tapMaxMs) this.tapped(x, y, t)
         else this.flushBuffered(t)
         break
-      case 'second-pending':
-        // Tap, then touch and lift without moving: a double click.
+      case 'second-pending': {
+        // Tap, then touch and lift without moving: a double click (the first click may already be out).
+        const firstClicked = this.pendingTap?.clicked ?? false
         this.pendingTap = null
-        this.emit({ type: 'tap', fingers: 1, count: 2 })
+        this.emit({ type: 'tap', fingers: 1, count: firstClicked ? 1 : 2 })
         break
+      }
       case 'dragging':
-        if (id === this.dragFinger) {
+        if (id === this.leadFinger) {
           this.emit({ type: 'dragEnd' })
-          this.dragFinger = null
+          this.leadFinger = null
           this.mode = 'inert'
         }
+        break
+      case 'zone-scrolling':
+        if (id === this.leadFinger) this.mode = 'inert'
         break
       case 'two-pending':
         this.mode = this.twoFingerTapEligible && t - this.windowStart <= this.config.tapMaxMs ? 'two-lifting' : 'inert'
@@ -283,14 +328,17 @@ export class TouchpadGestures {
       this.emit({ type: 'tap', fingers: 1, count: 1 })
       return
     }
+    const clicked = !this.config.deferClicks
+    if (clicked) this.emit({ type: 'tap', fingers: 1, count: 1 })
     this.mode = 'tap-waiting'
-    this.pendingTap = { x, y, deadline: t + this.config.doubleTapWindowMs }
+    this.pendingTap = { x, y, deadline: t + this.config.doubleTapWindowMs, clicked }
   }
 
+  /** Sends a held-back click, if any, and ends the double-tap window. */
   private flushPendingTap(): void {
-    if (!this.pendingTap) return
+    const tap = this.pendingTap
     this.pendingTap = null
-    this.emit({ type: 'tap', fingers: 1, count: 1 })
+    if (tap && !tap.clicked) this.emit({ type: 'tap', fingers: 1, count: 1 })
   }
 
   private flushBuffered(t: number): void {
@@ -342,7 +390,7 @@ export class TouchpadGestures {
     this.mode = 'idle'
     this.buffered = { dx: 0, dy: 0 }
     this.pendingTap = null
-    this.dragFinger = null
+    this.leadFinger = null
     this.twoFingerTapEligible = false
     this.zoomEmitted = 0
   }

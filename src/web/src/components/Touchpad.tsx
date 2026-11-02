@@ -1,14 +1,14 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type CSSProperties } from 'react'
 import type { HostConnection } from '../connection'
 import type { Diagnostics } from '../diagnostics'
-import { DEFAULT_GESTURE_CONFIG, TouchpadGestures } from '../gestures'
+import { DEFAULT_GESTURE_CONFIG, TouchpadGestures, type GestureConfig } from '../gestures'
 import { pointerDelta, scrollDelta } from '../pointerMath'
 import type { Settings } from '../settings'
 
 /** Gesture results that depend on UI state (drag lock); motion, scroll and zoom go straight to the connection. */
 export interface TouchpadActions {
   tap: (fingers: 1 | 2, count: 1 | 2) => void
-  dragStart: () => void
+  dragStart: (dx: number, dy: number) => void
   dragEnd: () => void
 }
 
@@ -19,7 +19,20 @@ interface TouchpadProps {
   actions: TouchpadActions
 }
 
-const tapWindow = (settings: Settings) => (settings.tapToDrag ? DEFAULT_GESTURE_CONFIG.doubleTapWindowMs : 0)
+/** Recognizer settings for the chosen tap-and-drag mode (see settings.ts). */
+const tapConfig = ({ tapDrag }: Settings): Pick<GestureConfig, 'doubleTapWindowMs' | 'deferClicks'> => ({
+  doubleTapWindowMs: tapDrag === 'off' ? 0 : DEFAULT_GESTURE_CONFIG.doubleTapWindowMs,
+  deferClicks: tapDrag === 'exact',
+})
+
+/** Whether a touch at clientX starts inside the edge scroll zone. */
+function inScrollZone(element: HTMLElement, clientX: number, settings: Settings): boolean {
+  if (settings.scrollZone === 'off') return false
+  const pad = element.getBoundingClientRect()
+  return settings.scrollZone === 'right'
+    ? clientX >= pad.right - settings.scrollZoneWidth
+    : clientX <= pad.left + settings.scrollZoneWidth
+}
 
 /**
  * The touch surface. `touch-action: none` (in CSS) applies to this element only, so the browser
@@ -36,7 +49,7 @@ export function Touchpad({ connection, diagnostics, settings, actions }: Touchpa
   })
 
   useEffect(() => {
-    gesturesRef.current?.configure({ doubleTapWindowMs: tapWindow(settings) })
+    gesturesRef.current?.configure(tapConfig(settings))
   }, [settings])
 
   useEffect(() => {
@@ -57,6 +70,11 @@ export function Touchpad({ connection, diagnostics, settings, actions }: Touchpa
             connection.scroll(d.dx, d.dy)
             break
           }
+          case 'zoneScroll': {
+            const d = scrollDelta(0, gesture.dy, { scrollSpeed: settings.scrollZoneSpeed, naturalScroll: settings.naturalScroll })
+            connection.scroll(0, d.dy)
+            break
+          }
           case 'zoom':
             connection.zoom(gesture.steps)
             break
@@ -64,14 +82,14 @@ export function Touchpad({ connection, diagnostics, settings, actions }: Touchpa
             actions.tap(gesture.fingers, gesture.count)
             break
           case 'dragStart':
-            actions.dragStart()
+            actions.dragStart(gesture.dx, gesture.dy)
             break
           case 'dragEnd':
             actions.dragEnd()
             break
         }
       },
-      { ...DEFAULT_GESTURE_CONFIG, doubleTapWindowMs: tapWindow(latest.current.settings) },
+      { ...DEFAULT_GESTURE_CONFIG, ...tapConfig(latest.current.settings) },
     )
     gesturesRef.current = gestures
 
@@ -101,7 +119,7 @@ export function Touchpad({ connection, diagnostics, settings, actions }: Touchpa
       e.preventDefault()
       sync(e)
       element.setPointerCapture(e.pointerId)
-      gestures.down(e.pointerId, e.clientX, e.clientY, e.timeStamp)
+      gestures.down(e.pointerId, e.clientX, e.clientY, e.timeStamp, inScrollZone(element, e.clientX, latest.current.settings))
       schedule()
     }
     const move = (e: PointerEvent) => {
@@ -146,11 +164,25 @@ export function Touchpad({ connection, diagnostics, settings, actions }: Touchpa
     }
   }, [connection, diagnostics])
 
+  const zone = settings.scrollZone
   return (
-    <div ref={surface} className="touchpad" role="application" aria-label="Touchpad">
+    <div
+      ref={surface}
+      className="touchpad"
+      role="application"
+      aria-label="Touchpad"
+      data-scroll-zone={zone}
+      style={{ '--scroll-zone-width': `${settings.scrollZoneWidth}px` } as CSSProperties}
+    >
+      {zone !== 'off' && (
+        // Visual only: touches are routed by position, so the strip never blocks the pad's own gestures.
+        <div className="scroll-zone" data-side={zone} aria-hidden="true">
+          <span className="scroll-zone-grip" />
+        </div>
+      )}
       <p className="touchpad-hint" aria-hidden="true">
         Move with one finger · Tap to click
-        {settings.tapToDrag && (
+        {settings.tapDrag !== 'off' && (
           <>
             <br />
             Tap, then touch and move to drag
@@ -159,7 +191,7 @@ export function Touchpad({ connection, diagnostics, settings, actions }: Touchpa
         <br />
         Two-finger tap to right-click · Two fingers to scroll
         <br />
-        Pinch to zoom
+        Pinch to zoom{zone !== 'off' && ' · Slide the edge strip to scroll'}
       </p>
     </div>
   )

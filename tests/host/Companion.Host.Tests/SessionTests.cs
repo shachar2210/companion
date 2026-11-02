@@ -40,6 +40,23 @@ public sealed class SessionTests
     }
 
     [Fact]
+    public async Task A_gesture_drag_presses_moves_and_is_released_by_a_dropped_connection()
+    {
+        await using var host = await HostHarness.StartAsync();
+        var (phone, _, _) = await host.PairAsync();
+
+        await phone.ButtonAsync("left", "down");
+        await phone.ButtonAsync("left", "up");
+        await phone.DragStartAsync(12, 0);
+        await phone.MoveAsync(12, 0);
+        await Eventually.TrueAsync(() => host.Input.Events.Contains("move 12,0"), "the drag motion arrived");
+        phone.Abort();
+
+        await Eventually.TrueAsync(() => host.Input.Events.Count == 5, "the drag was released");
+        Assert.Equal(["left down", "left up", "left drag-start", "move 12,0", "left up"], host.Input.Events);
+    }
+
+    [Fact]
     public async Task Pongs_carry_host_timing_for_diagnostics()
     {
         await using var host = await HostHarness.StartAsync();

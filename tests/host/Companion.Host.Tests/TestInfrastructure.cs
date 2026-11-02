@@ -32,6 +32,12 @@ internal sealed class RecordingInputController : IInputController
         return true;
     }
 
+    public bool StartDrag(MouseButton button, double directionX, double directionY)
+    {
+        _events.Enqueue($"{button} drag-start".ToLowerInvariant());
+        return true;
+    }
+
     public bool SetButton(MouseButton button, ButtonState state)
     {
         _events.Enqueue($"{button} {state}".ToLowerInvariant());
@@ -163,6 +169,8 @@ internal sealed class PhoneClient : IAsyncDisposable
     public Task ButtonAsync(string button, string state) => SendAsync(new { v = 1, type = "input.button", seq = ++_seq, button, state });
 
     public Task ZoomAsync(int steps) => SendAsync(new { v = 1, type = "input.zoom", seq = ++_seq, steps });
+
+    public Task DragStartAsync(double dx, double dy) => SendAsync(new { v = 1, type = "input.drag_start", seq = ++_seq, dx, dy });
 
     public Task ReleaseAllAsync() => SendAsync(new { v = 1, type = "input.release_all", seq = ++_seq });
 

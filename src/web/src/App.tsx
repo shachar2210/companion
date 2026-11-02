@@ -55,9 +55,9 @@ export function App({ connection, diagnostics }: { connection: HostConnection; d
         else for (let i = 0; i < count; i++) connection.click('left')
       },
       // A tap-drag that starts while drag lock holds the button takes over that hold.
-      dragStart: () => {
+      dragStart: (dx, dy) => {
         if (dragLockedRef.current) setDragLocked(false)
-        else connection.button('left', 'down')
+        else connection.dragStart(dx, dy)
       },
       // If drag lock was switched on mid-drag, it owns the button now.
       dragEnd: () => {

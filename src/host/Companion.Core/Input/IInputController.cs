@@ -24,6 +24,13 @@ public interface IInputController
 
     bool SetButton(MouseButton button, ButtonState state);
 
+    /// <summary>
+    /// Press <paramref name="button"/> to begin a drag that will move roughly along the given direction.
+    /// Implementations may place the press a few pixels away from the pointer so that it does not
+    /// combine with a click just before it into a double click (a tap followed by a tap-drag).
+    /// </summary>
+    bool StartDrag(MouseButton button, double directionX, double directionY);
+
     /// <summary>Wheel motion in wheel units (120 = one notch). Positive vertical scrolls down; positive horizontal scrolls right.</summary>
     bool Scroll(int horizontal, int vertical);
 

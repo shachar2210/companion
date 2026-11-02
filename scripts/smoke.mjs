@@ -124,13 +124,23 @@ try {
   rtts.sort((a, b) => a - b)
   pass(`ping/pong ok; loopback RTT p50 ${rtts[24].toFixed(2)} ms, p95 ${rtts[47].toFixed(2)} ms (same machine, not Wi-Fi)`)
 
+  phone.input({ type: 'input.drag_start', dx: 10, dy: 0 })
+  phone.input({ type: 'input.pointer.move', dx: 10, dy: 0 })
+  phone.input({ type: 'input.button', button: 'left', state: 'up' })
+  await host.waitFor((o) => o.includes('[dry-run] left down (drag start)') && host.count('[dry-run] left up') === 2, 'the gesture drag')
+  pass('a gesture drag presses, moves and releases')
+
   step('Release on disconnect')
   phone.input({ type: 'input.button', button: 'right', state: 'down' })
-  await host.waitFor((o) => o.includes('[dry-run] right down'), 'right button down')
+  phone.input({ type: 'input.drag_start', dx: 0, dy: 5 })
+  await host.waitFor((o) => o.includes('[dry-run] right down') && host.count('(drag start)') === 2, 'right button and drag held')
   phone.close()
   await phone.closed
-  await host.waitFor((o) => o.includes('[dry-run] right up'), 'the right button to be released after disconnect')
-  pass('held button released when the phone disconnected')
+  await host.waitFor(
+    (o) => o.includes('[dry-run] right up') && host.count('[dry-run] left up') === 3,
+    'both held buttons to be released after disconnect',
+  )
+  pass('held buttons (including a gesture drag) released when the phone disconnected')
 
   step('Re-authentication and revocation')
   const again = await connectPhone(`ws://127.0.0.1:${port}/ws`)

@@ -1,3 +1,14 @@
+/**
+ * How a tap followed by a touch-and-move behaves (see docs/gestures.md):
+ * - instant: taps click immediately; a tap-drag clicks first, then drags (the PC keeps that press
+ *   from becoming a double click).
+ * - exact: a tap-drag starts exactly where you tapped, without a click; single taps click after ~0.2 s.
+ * - off: taps click immediately; no tap-drag (use Drag lock or the Left button).
+ */
+export type TapDragMode = 'instant' | 'exact' | 'off'
+
+export type ScrollZoneSide = 'off' | 'left' | 'right'
+
 export interface Settings {
   /** Pointer units per CSS pixel of finger travel at low speed. */
   pointerSpeed: number
@@ -7,8 +18,13 @@ export interface Settings {
   scrollSpeed: number
   /** Content follows the fingers, as on iOS. */
   naturalScroll: boolean
-  /** Tap, then touch again and move to drag. Single-tap clicks then wait briefly for a second touch. */
-  tapToDrag: boolean
+  tapDrag: TapDragMode
+  /** Optional strip along one edge of the pad where one finger scrolls vertically. */
+  scrollZone: ScrollZoneSide
+  /** Strip width in CSS pixels. */
+  scrollZoneWidth: number
+  /** Wheel units per CSS pixel of finger travel in the strip. */
+  scrollZoneSpeed: number
   showLatency: boolean
   /** Freeze diagnostics (pings 4x per second while on). */
   diagnostics: boolean
@@ -19,7 +35,10 @@ export const DEFAULT_SETTINGS: Settings = {
   acceleration: 1,
   scrollSpeed: 2.5,
   naturalScroll: true,
-  tapToDrag: true,
+  tapDrag: 'instant',
+  scrollZone: 'off',
+  scrollZoneWidth: 40,
+  scrollZoneSpeed: 2.5,
   showLatency: true,
   diagnostics: false,
 }
@@ -28,7 +47,12 @@ export const SETTING_RANGES = {
   pointerSpeed: { min: 0.5, max: 4, step: 0.1 },
   acceleration: { min: 0, max: 3, step: 0.1 },
   scrollSpeed: { min: 0.5, max: 6, step: 0.1 },
+  scrollZoneWidth: { min: 24, max: 72, step: 4 },
+  scrollZoneSpeed: { min: 0.5, max: 6, step: 0.1 },
 } as const
+
+const TAP_DRAG_MODES: readonly TapDragMode[] = ['instant', 'exact', 'off']
+const SCROLL_ZONE_SIDES: readonly ScrollZoneSide[] = ['off', 'left', 'right']
 
 const KEY = 'companion.settings.v1'
 
@@ -57,10 +81,22 @@ export function sanitize(value: unknown): Settings {
     acceleration: inRange(v.acceleration, SETTING_RANGES.acceleration, DEFAULT_SETTINGS.acceleration),
     scrollSpeed: inRange(v.scrollSpeed, SETTING_RANGES.scrollSpeed, DEFAULT_SETTINGS.scrollSpeed),
     naturalScroll: typeof v.naturalScroll === 'boolean' ? v.naturalScroll : DEFAULT_SETTINGS.naturalScroll,
-    tapToDrag: typeof v.tapToDrag === 'boolean' ? v.tapToDrag : DEFAULT_SETTINGS.tapToDrag,
+    tapDrag: oneOf(v.tapDrag, TAP_DRAG_MODES) ?? migrateTapToDrag(v.tapToDrag),
+    scrollZone: oneOf(v.scrollZone, SCROLL_ZONE_SIDES) ?? DEFAULT_SETTINGS.scrollZone,
+    scrollZoneWidth: inRange(v.scrollZoneWidth, SETTING_RANGES.scrollZoneWidth, DEFAULT_SETTINGS.scrollZoneWidth),
+    scrollZoneSpeed: inRange(v.scrollZoneSpeed, SETTING_RANGES.scrollZoneSpeed, DEFAULT_SETTINGS.scrollZoneSpeed),
     showLatency: typeof v.showLatency === 'boolean' ? v.showLatency : DEFAULT_SETTINGS.showLatency,
     diagnostics: typeof v.diagnostics === 'boolean' ? v.diagnostics : DEFAULT_SETTINGS.diagnostics,
   }
+}
+
+/** M0.5 stored a boolean "tapToDrag"; on meant the delayed-click behavior, now superseded by instant clicks. */
+function migrateTapToDrag(value: unknown): TapDragMode {
+  return value === false ? 'off' : DEFAULT_SETTINGS.tapDrag
+}
+
+function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T | undefined {
+  return allowed.find((a) => a === value)
 }
 
 function inRange(value: unknown, range: { min: number; max: number }, fallback: number): number {

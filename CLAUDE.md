@@ -1,7 +1,7 @@
 # Companion: notes for Claude Code
 
 Phone-to-PC companion: a Windows host (C#/.NET 10) plus a phone web client (React/TS/Vite) talking over
-one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: `docs/m0-report.md`.
+one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: `docs/m0-report.md`, then `docs/m0.5-report.md`.
 
 ## Commands (run from the repo root)
 
@@ -22,6 +22,9 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   messages (one atomic Ctrl+wheel `SendInput` batch).
 - The owner confirmed the pointer feel on a real iPhone: don't change pointer math, defaults or the
   one-finger path without evidence (see `docs/diagnostics.md` for freeze investigation).
+- Gesture drags start with `input.drag_start`, not a plain left down: right after a click, the host
+  presses just outside Windows' double-click rectangle (`DragPressPlanner`: live settings, same monitor),
+  or the drag would be a double click. See `docs/gestures.md`.
 - Never write to the console from the input path synchronously; use `ConsoleUi` (queued output).
 - Protocol changes start in `src/shared/protocol/fixtures/protocol-v1.json`; C# and TS contract tests must pass.
 - No unauthenticated input; the first socket message is `pair.request` or `auth.request`.
@@ -33,4 +36,6 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
 
 - Don't run the host on the LAN address yourself: it triggers a Windows Firewall prompt and moves the
   user's real cursor. Use `--dry-run --address 127.0.0.1`.
+- The opt-in real-Windows tests (`COMPANION_WIN32_INPUT_TESTS=1`) click on the user's desktop: run them
+  only when the user asks.
 - Real-iPhone results only come from the user; never claim device testing that didn't happen.

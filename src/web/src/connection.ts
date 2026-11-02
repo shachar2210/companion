@@ -218,6 +218,16 @@ export class HostConnection {
     this.sendInput({ type: 'input.release_all' })
   }
 
+  /**
+   * Presses the left button to start a gesture drag heading along (dx, dy). Released with
+   * button('left', 'up'). The host may shift the press a few pixels so it doesn't form a double click.
+   */
+  dragStart(dx: number, dy: number): void {
+    if (!this.ready) return
+    this.flush(true)
+    this.sendInput({ type: 'input.drag_start', dx: take(dx, MAX_POINTER_DELTA), dy: take(dy, MAX_POINTER_DELTA) })
+  }
+
   /** Zoom by whole steps (positive = in). Sent after pending motion, since apps zoom around the cursor. */
   zoom(steps: number): void {
     if (!this.ready || steps === 0) return

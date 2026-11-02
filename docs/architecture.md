@@ -23,7 +23,7 @@
 | Project | Target | Responsibility |
 |---|---|---|
 | `src/host/Companion.Core` | net10.0, no packages | Protocol parsing/validation and typed messages; `InputDispatcher` (single owner, button tracking, guaranteed release, sub-unit accumulation); pairing tickets and attempts; trusted-device registry; token bucket; LAN address rules. Pure logic, no I/O. |
-| `src/host/Companion.Windows` | net10.0-windows | Win32 adapters behind Core interfaces: `SendInput` mouse injection; network profile probe (Public/Private). Later: foreground app, clipboard listener, tray. |
+| `src/host/Companion.Windows` | net10.0-windows | Win32 adapters behind Core interfaces: `SendInput` mouse injection, including where a gesture drag presses (`DragPressPlanner`); network profile probe (Public/Private). Later: foreground app, clipboard listener, tray. |
 | `src/host/Companion.Host` | net10.0-windows | Composition and I/O: Kestrel, WebSocket sessions (`ControlConnection`, `SessionManager`), console UI, CLI options, dry-run input. |
 | `src/web` | React 19 + TS 7 + Vite 8 | Phone UI. Pure, unit-tested modules (`gestures`, `connection`, `protocol`, `pointerMath`) plus thin React components. |
 | `src/shared/protocol` | JSON | Contract fixtures shared by both test suites. |
@@ -43,6 +43,7 @@ The rule from the spec: **motion is lossy, button transitions are reliable, clea
   releases every button it pressed. A superseded lease can never press or release anything again,
   so a stale session cannot release a button that the new session is holding. Duplicate transitions
   (down while down, up while up) are not sent. A release that Windows rejects stays "held" and is retried.
+  A gesture drag's press (`input.drag_start`) goes through the same tracking as any other press.
 - **Release triggers.** Socket close or error; idle timeout (no ping for 7 s); session replaced;
   revocation; rate-limit violation; host shutdown (including Ctrl+C and process exit). On the phone:
   `pointercancel` on a held button or during a tap-drag, page hidden (`visibilitychange`/`pagehide`),
@@ -72,7 +73,7 @@ decides. `InputDispatcher` serializes all injection behind one lock (SendInput i
 | Trust kept in memory only (12 h) | No permanent controller in a dev build; host restart means pairing again. | Persistent, revocable trust store in M1. |
 | Bind loopback + the one primary LAN address | Not 0.0.0.0: avoids exposure on VPN, virtual and public adapters. | Re-detect on network change in M1. |
 | Explicit Left/Right/Drag lock before gesture drag | Spec: reliable baseline first; gesture drag after hardware testing. | Done in M0.5: double-tap-and-drag added; Drag lock kept as an alternative. |
-| Double-tap-to-drag delays single clicks by 220 ms (M0.5) | A drag must start as a single press; an immediate first click would turn tap-drag into a double click (title bar maximizes, text selects words). | Setting to turn off; tune the window after more device testing. |
+| Taps click instantly; a tap-drag clicks first, then presses beside the click (M0.5 refinement) | The first M0.5 build delayed every click by 220 ms so a drag could start as a single press; on the device the delay was noticeable. No design both clicks at once and never clicks before a drag. The host places the drag press just outside Windows' double-click rectangle (live settings, same monitor), so it starts a drag, not a double click. | Both modes stay; revisit the default before a public release (owner). Consider press-now/release-later for Exact ([gestures.md](gestures.md#review-of-the-instant-approach)). |
 | Pinch → Ctrl + wheel notches (M0.5) | Works in most zoomable Windows apps, no driver, atomic batches keep the stuck-key guarantees. Stepwise and centered on the pointer. | Touch injection or a virtual precision touchpad for smooth, finger-centered zoom. |
 | Additive protocol changes stay in v1 (M0.5) | Host and client ship together; the host is always at least as new as its page. | Bump when clients can be newer than hosts. |
 | Newest session wins; replaced client stays stopped | Reconnects must work even when the host has not noticed a dead socket; tabs must not fight. | Multiple controllers later; protocol already identifies devices. |
@@ -82,11 +83,12 @@ decides. `InputDispatcher` serializes all injection behind one lock (SendInput i
 
 | Risk | Why it matters | How to verify | Status |
 |---|---|---|---|
-| iOS Safari gesture conflicts (edge-swipe back, long-press callout, double-tap zoom, rubber-banding, page pinch-zoom) | Could steal touches or move the page | iPhone checklist §3 | Mitigated (`touch-action: none` on the pad only, no selection/callout, 16 px gutters, `overscroll-behavior: none`, Safari gesture events cancelled on the pad). Basic touchpad use worked on the owner's iPhone; pinch and tap-drag **not yet tested on iPhone** |
+| iOS Safari gesture conflicts (edge-swipe back, long-press callout, double-tap zoom, rubber-banding, page pinch-zoom) | Could steal touches or move the page | iPhone checklist §3 | Mitigated (`touch-action: none` on the pad only, no selection/callout, 16 px gutters, `overscroll-behavior: none`, Safari gesture events cancelled on the pad). Basic touchpad use, pinch, tap-drag (Instant and Exact) and the scroll zone worked on the owner's iPhone |
 | `pointercancel` from iOS (Control Center, calls, notifications) | A held button must not stick | Checklist §5 | Handled in code and unit tests; **untested on iPhone** |
 | Pointer acceleration stacking | This PC has "Enhance pointer precision" on (`MouseSpeed=1`); Windows accelerates injected relative motion again | Compare EPP on/off (checklist §7) | Open |
 | Wi-Fi latency and power-save jitter on the phone | Smoothness; the owner saw occasional 1-2 s freezes | Settings › Diagnostics ([diagnostics.md](diagnostics.md)) | Diagnostics added in M0.5 (direction-aware network delay, phone page stalls, host stalls, slow SendInput); **cause not yet identified** |
 | Firewall and network profile | The dev PC's Wi-Fi is set to **Public** | First run on the LAN | Resolved: the firewall prompt created a Public allow rule, so it worked. The host now reports the rule and the exposure ([security.md](security.md#network-exposure)). |
 | Third-party security software | A corporate VPN/endpoint-security client (with firewall filter drivers) is installed on the dev PC and may block LAN traffic, especially while connected | First run on the LAN | Open |
 | UIPI / secure desktop | Injected input cannot reach elevated windows, UAC prompts or the lock screen | Try Task Manager, UAC prompt | Documented; untested |
+| Instant tap-drag press placement | The drag press must not become a double click, and should land on the tapped item | Opt-in real-Windows test; checklist §2b | Planner unit-tested. The real-Windows test passes on the dev PC (125%, one monitor; rectangles not DPI-scaled). Works on the owner's iPhone, except in apps that count clicks themselves: Chrome's address bar may select by word. Multiple monitors untested |
 | Trusted HTTPS for a LAN device | Needed for Clipboard API, WebCrypto, PWA features and confidentiality | Spike (see HTTPS doc) | Release-blocking for sensitive features; analysis done, no implementation |

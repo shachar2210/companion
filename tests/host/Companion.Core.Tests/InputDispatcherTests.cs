@@ -122,6 +122,32 @@ public sealed class InputDispatcherTests
     }
 
     [Fact]
+    public void A_drag_press_is_tracked_like_any_press_and_released_with_the_lease()
+    {
+        var lease = _dispatcher.Acquire();
+
+        lease.StartDrag(10, 0);
+        lease.StartDrag(10, 0); // Already held: not pressed twice.
+        lease.SetButton(MouseButton.Left, ButtonState.Down);
+        Assert.True(_dispatcher.AnyButtonHeld);
+
+        lease.Dispose();
+        Assert.Equal(["Left DragStart", "Left Up"], _controller.Buttons);
+        Assert.False(_dispatcher.AnyButtonHeld);
+    }
+
+    [Fact]
+    public void A_superseded_lease_cannot_start_a_drag()
+    {
+        var first = _dispatcher.Acquire();
+        using var second = _dispatcher.Acquire();
+
+        first.StartDrag(0, 5);
+
+        Assert.Empty(_controller.Buttons);
+    }
+
+    [Fact]
     public void Zoom_is_forwarded_only_for_the_active_lease()
     {
         var first = _dispatcher.Acquire();
@@ -185,6 +211,13 @@ public sealed class InputDispatcherTests
         {
             OnCall?.Invoke();
             Zooms.Add(steps);
+            return true;
+        }
+
+        public bool StartDrag(MouseButton button, double directionX, double directionY)
+        {
+            OnCall?.Invoke();
+            Buttons.Add($"{button} DragStart");
             return true;
         }
 

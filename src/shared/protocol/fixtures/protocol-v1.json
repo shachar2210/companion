@@ -28,6 +28,7 @@
       { "name": "release all", "message": { "v": 1, "type": "input.release_all", "seq": 108 } },
       { "name": "zoom in one step", "message": { "v": 1, "type": "input.zoom", "seq": 110, "steps": 1 } },
       { "name": "zoom out three steps", "message": { "v": 1, "type": "input.zoom", "seq": 111, "steps": -3 } },
+      { "name": "drag start", "message": { "v": 1, "type": "input.drag_start", "seq": 112, "dx": 12.5, "dy": -1 } },
       { "name": "ping", "message": { "v": 1, "type": "ping", "t": 84512.25 } },
       { "name": "unknown fields are ignored", "extraFields": true, "message": { "v": 1, "type": "input.pointer.move", "seq": 109, "dx": 1, "dy": 1, "future": { "x": 1 } } }
     ],
@@ -54,6 +55,8 @@
       { "name": "zoom by zero steps", "raw": "{\"v\":1,\"type\":\"input.zoom\",\"seq\":1,\"steps\":0}", "error": "invalid_field" },
       { "name": "fractional zoom steps", "raw": "{\"v\":1,\"type\":\"input.zoom\",\"seq\":1,\"steps\":1.5}", "error": "invalid_field" },
       { "name": "zoom steps out of range", "raw": "{\"v\":1,\"type\":\"input.zoom\",\"seq\":1,\"steps\":11}", "error": "invalid_field" },
+      { "name": "drag start without a direction", "raw": "{\"v\":1,\"type\":\"input.drag_start\",\"seq\":1,\"dx\":1}", "error": "invalid_field" },
+      { "name": "drag start direction out of range", "raw": "{\"v\":1,\"type\":\"input.drag_start\",\"seq\":1,\"dx\":5000,\"dy\":0}", "error": "invalid_field" },
       { "name": "short pairing token", "raw": "{\"v\":1,\"type\":\"pair.request\",\"token\":\"abc\",\"deviceName\":\"iPhone\"}", "error": "invalid_field" },
       { "name": "pairing token with non-base64url characters", "raw": "{\"v\":1,\"type\":\"pair.request\",\"token\":\"q3Jx9Vb2LmT0yKf8Hc1s+/==\",\"deviceName\":\"iPhone\"}", "error": "invalid_field" },
       { "name": "blank device name", "raw": "{\"v\":1,\"type\":\"pair.request\",\"token\":\"q3Jx9Vb2LmT0yKf8Hc1sZw\",\"deviceName\":\"   \"}", "error": "invalid_field" },

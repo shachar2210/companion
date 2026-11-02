@@ -42,6 +42,7 @@ Input is accepted only after `session.ready`. Pings are allowed in any state aft
 | `input.scroll` | `seq`, `dx`, `dy`: wheel units, 120 = one notch; **+dy scrolls towards the end of the content, +dx to the right** | lossy |
 | `input.zoom` | `seq`, `steps`: non-zero integer, \|steps\| ≤ 10; positive zooms in (from a pinch) | lossy |
 | `input.button` | `seq`, `button`: `left`\|`right`\|`middle`, `state`: `down`\|`up` | reliable |
+| `input.drag_start` | `seq`, `dx`, `dy`: direction of the drag's first motion (pointer units, \|dx\|, \|dy\| ≤ 4096). Presses left for a gesture drag; released by `input.button` left up | reliable |
 | `input.release_all` | `seq` | reliable |
 
 `deviceName` rejects control, format (bidi override, zero-width), separator, private-use and
@@ -65,6 +66,10 @@ unassigned characters, because it is shown in the PC's approval prompt.
   under load. Button transitions are never dropped: if the host cannot accept one, it closes the
   session, which releases every button. The client sends any pending motion *before* a button
   message, so a click lands where the pointer is.
+- **Drag start.** `input.drag_start` is a left press that knows it starts a drag. Right after a click
+  at the same spot, the host places it just outside Windows' double-click rectangle, sideways to the
+  direction, so it starts a drag instead of a double click ([gestures.md](gestures.md#how-instant-keeps-the-drag-from-becoming-a-double-click)).
+  It is tracked and released like any press, and does nothing while left is already held.
 - **Sub-unit precision.** Both sides keep fractional remainders: the client sends 0.01-precision
   deltas and keeps the rest; the host accumulates and injects whole units.
 - **Heartbeat.** The client pings every `heartbeatIntervalMs` (2 s). The host closes a connection
@@ -98,6 +103,6 @@ and the client shows "Update needed" instead of guessing.
 
 Additive changes stay in v1 while host and client ship together: new fields (receivers ignore
 unknown fields) and new client message types, because a page always comes from a host at least as new
-as itself, and a stale page only sends types its host already knows. M0.5 added `input.zoom` and the
-pong timing fields this way. A bump becomes necessary once clients can be newer than hosts (e.g. a
+as itself, and a stale page only sends types its host already knows. M0.5 added `input.zoom`,
+`input.drag_start` and the pong timing fields this way. A bump becomes necessary once clients can be newer than hosts (e.g. a
 separately hosted client, see [https-trusted-origin.md](https-trusted-origin.md)).

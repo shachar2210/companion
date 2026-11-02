@@ -253,6 +253,7 @@ describe('input path', () => {
     t.runFrames()
     t.connection.button('middle', 'down')
     t.connection.zoom(1)
+    t.connection.dragStart(1, 0)
     t.connection.releaseAll()
     vi.advanceTimersByTime(2000)
     t.socket().serverClose(1006)

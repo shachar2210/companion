@@ -115,13 +115,14 @@ public sealed class PairingService(TimeProvider time, TimeSpan ticketLifetime)
         return attempt;
     }
 
+    /// <summary>Attempts still waiting for a decision. Decided ones are dropped from the list asynchronously, so filter here too.</summary>
     public IReadOnlyList<PairingAttempt> PendingAttempts
     {
         get
         {
             lock (_gate)
             {
-                return [.. _pending];
+                return [.. _pending.Where(a => a.IsPending)];
             }
         }
     }

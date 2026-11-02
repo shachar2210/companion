@@ -6,7 +6,11 @@ const click = { type: 'tap', fingers: 1, count: 1 } as const
 const doubleClick = { type: 'tap', fingers: 1, count: 2 } as const
 const rightClick = { type: 'tap', fingers: 2, count: 1 } as const
 
-function recognizer(config: GestureConfig = DEFAULT_GESTURE_CONFIG) {
+// Most tests pin the "exact" mode (clicks held back); instant mode and the scroll zone have their own blocks.
+const EXACT: GestureConfig = { ...DEFAULT_GESTURE_CONFIG, deferClicks: true }
+const INSTANT: GestureConfig = { ...DEFAULT_GESTURE_CONFIG, deferClicks: false }
+
+function recognizer(config: GestureConfig = EXACT) {
   const gestures: Gesture[] = []
   const pad = new TouchpadGestures((g) => gestures.push(g), config)
   return { pad, gestures }
@@ -28,7 +32,7 @@ describe('one finger', () => {
   })
 
   it('with double-tap-to-drag off, a tap clicks immediately', () => {
-    const { pad, gestures } = recognizer({ ...DEFAULT_GESTURE_CONFIG, doubleTapWindowMs: 0 })
+    const { pad, gestures } = recognizer({ ...EXACT, doubleTapWindowMs: 0 })
     pad.down(1, 100, 100, 0)
     pad.up(1, 100, 100, 120)
     expect(gestures).toEqual([click])
@@ -136,7 +140,7 @@ describe('double tap and double-tap-to-drag', () => {
     pad.up(2, 150, 110, 250)
     pad.tick(5000)
     expect(gestures).toEqual([
-      { type: 'dragStart' },
+      { type: 'dragStart', dx: 20, dy: 0 },
       { type: 'move', dx: 20, dy: 0, dtMs: 30 },
       { type: 'move', dx: 30, dy: 10, dtMs: 20 },
       { type: 'dragEnd' },
@@ -166,7 +170,7 @@ describe('double tap and double-tap-to-drag', () => {
     pad.move(3, 300, 200, 230)
     pad.up(3, 300, 200, 240)
     expect(gestures).toEqual([
-      { type: 'dragStart' },
+      { type: 'dragStart', dx: 30, dy: 0 },
       { type: 'move', dx: 30, dy: 0, dtMs: 20 },
       { type: 'move', dx: 10, dy: 0, dtMs: 30 },
       { type: 'dragEnd' },
@@ -356,5 +360,128 @@ describe('two fingers: right click, scroll and pinch', () => {
     pad.up(3, 80, 0, 40)
     pad.tick(5000)
     expect(gestures).toEqual([])
+  })
+})
+
+describe("instant clicks (default mode)", () => {
+  it("a tap clicks immediately, with nothing more when the window passes", () => {
+    const { pad, gestures } = recognizer(INSTANT)
+    pad.down(1, 100, 100, 0)
+    pad.up(1, 100, 100, 90)
+    expect(gestures).toEqual([click])
+    pad.tick(90 + WINDOW)
+    expect(gestures).toEqual([click])
+  })
+
+  it("a double tap is two immediate clicks", () => {
+    const { pad, gestures } = recognizer(INSTANT)
+    pad.down(1, 100, 100, 0)
+    pad.up(1, 100, 100, 80)
+    pad.down(2, 103, 101, 150)
+    pad.up(2, 103, 101, 220)
+    expect(gestures).toEqual([click, click])
+  })
+
+  it("tap, then touch and move: the click, then a drag carrying its direction", () => {
+    const { pad, gestures } = recognizer(INSTANT)
+    pad.down(1, 100, 100, 0)
+    pad.up(1, 100, 100, 80)
+    pad.down(2, 100, 100, 150)
+    pad.move(2, 112, 101, 170)
+    pad.up(2, 130, 101, 200)
+    expect(gestures).toEqual([
+      click,
+      { type: "dragStart", dx: 12, dy: 1 },
+      { type: "move", dx: 12, dy: 1, dtMs: 20 },
+      { type: "move", dx: 18, dy: 0, dtMs: 30 },
+      { type: "dragEnd" },
+    ])
+  })
+
+  it("a cancelled drag still releases the button", () => {
+    const { pad, gestures } = recognizer(INSTANT)
+    pad.down(1, 100, 100, 0)
+    pad.up(1, 100, 100, 80)
+    pad.down(2, 100, 100, 150)
+    pad.move(2, 120, 100, 170)
+    pad.cancel()
+    expect(gestures.map((g) => g.type)).toEqual(["tap", "dragStart", "move", "dragEnd"])
+  })
+
+  it("switching from exact to instant sends a held-back click and keeps the tap-drag window", () => {
+    const { pad, gestures } = recognizer(EXACT)
+    pad.down(1, 100, 100, 0)
+    pad.up(1, 100, 100, 80)
+    pad.configure({ deferClicks: false })
+    expect(gestures).toEqual([click])
+    pad.down(2, 100, 100, 150)
+    pad.up(2, 100, 100, 200)
+    expect(gestures).toEqual([click, click])
+  })
+})
+
+describe("edge scroll zone", () => {
+  it("a vertical slide that starts in the zone scrolls and never moves the pointer", () => {
+    const { pad, gestures } = recognizer(INSTANT)
+    pad.down(1, 370, 300, 0, true)
+    pad.move(1, 371, 290, 16)
+    pad.move(1, 371, 260, 32)
+    pad.up(1, 371, 260, 50)
+    expect(gestures).toEqual([
+      { type: "zoneScroll", dy: -10 },
+      { type: "zoneScroll", dy: -30 },
+    ])
+  })
+
+  it("a tap in the zone is still a click, and a sideways move is still pointing", () => {
+    const { pad, gestures } = recognizer(INSTANT)
+    pad.down(1, 370, 300, 0, true)
+    pad.up(1, 370, 300, 80)
+    pad.tick(1000)
+    pad.down(2, 370, 300, 1000, true)
+    pad.move(2, 350, 302, 1020)
+    pad.up(2, 350, 302, 1040)
+    expect(gestures).toEqual([click, { type: "move", dx: -20, dy: 2, dtMs: 20 }])
+  })
+
+  it("a touch that starts outside the zone keeps pointing when it slides into it", () => {
+    const { pad, gestures } = recognizer(INSTANT)
+    pad.down(1, 200, 300, 0, false)
+    pad.move(1, 200, 280, 16)
+    pad.move(1, 200, 240, 32)
+    expect(gestures.every((g) => g.type === "move")).toBe(true)
+  })
+
+  it("a second finger turns a zone touch into a normal two-finger scroll; extra fingers during a zone scroll are ignored", () => {
+    const { pad, gestures } = recognizer(INSTANT)
+    pad.down(1, 370, 300, 0, true)
+    pad.down(2, 310, 300, 10)
+    pad.move(1, 370, 270, 30)
+    pad.move(2, 310, 270, 40)
+    pad.up(1, 370, 270, 50)
+    pad.up(2, 310, 270, 60)
+    expect(gestures.every((g) => g.type === "scroll")).toBe(true)
+
+    const second = recognizer(INSTANT)
+    second.pad.down(1, 370, 300, 0, true)
+    second.pad.move(1, 370, 280, 16)
+    second.pad.down(2, 200, 300, 20)
+    second.pad.move(2, 250, 300, 30)
+    second.pad.move(1, 370, 270, 40)
+    second.pad.cancel()
+    expect(second.gestures).toEqual([
+      { type: "zoneScroll", dy: -20 },
+      { type: "zoneScroll", dy: -10 },
+    ])
+  })
+
+  it("tap-drag takes precedence over the zone", () => {
+    const { pad, gestures } = recognizer(INSTANT)
+    pad.down(1, 370, 300, 0, true)
+    pad.up(1, 370, 300, 80)
+    pad.down(2, 370, 300, 150, true)
+    pad.move(2, 370, 270, 170)
+    pad.up(2, 370, 270, 190)
+    expect(gestures.map((g) => g.type)).toEqual(["tap", "dragStart", "move", "dragEnd"])
   })
 })

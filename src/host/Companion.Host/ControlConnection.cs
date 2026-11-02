@@ -272,6 +272,9 @@ public sealed class ControlConnection
             case ZoomMessage zoom:
                 lease.Zoom(zoom.Steps);
                 break;
+            case DragStartMessage drag:
+                lease.StartDrag(drag.Dx, drag.Dy);
+                break;
             case ReleaseAllMessage:
                 lease.ReleaseButtons();
                 break;

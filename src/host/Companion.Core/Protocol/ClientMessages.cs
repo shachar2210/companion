@@ -45,6 +45,16 @@ public sealed record ScrollMessage(long Seq, double Dx, double Dy) : InputMessag
     public override bool IsLossy => true;
 }
 
+/// <summary>
+/// Press the left button to start a gesture drag that will move roughly along (<paramref name="Dx"/>,
+/// <paramref name="Dy"/>). The host may place the press slightly away from the pointer so it does not
+/// combine with a click just before it into a double click. Released with a normal button "up".
+/// </summary>
+public sealed record DragStartMessage(long Seq, double Dx, double Dy) : InputMessage(Seq)
+{
+    public override bool IsLossy => false;
+}
+
 /// <summary>Zoom by whole steps (from a pinch): positive zooms in. Lossy, like scrolling.</summary>
 public sealed record ZoomMessage(long Seq, int Steps) : InputMessage(Seq)
 {

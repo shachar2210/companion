@@ -94,6 +94,8 @@ public static class ClientMessageParser
                 "input.scroll" => new ScrollMessage(
                     fields.Seq(), fields.Number("dx", ProtocolConstants.MaxScrollDelta), fields.Number("dy", ProtocolConstants.MaxScrollDelta)),
                 "input.zoom" => new ZoomMessage(fields.Seq(), fields.NonZeroInteger("steps", ProtocolConstants.MaxZoomSteps)),
+                "input.drag_start" => new DragStartMessage(
+                    fields.Seq(), fields.Number("dx", ProtocolConstants.MaxPointerDelta), fields.Number("dy", ProtocolConstants.MaxPointerDelta)),
                 "input.release_all" => new ReleaseAllMessage(fields.Seq()),
                 _ => null,
             };

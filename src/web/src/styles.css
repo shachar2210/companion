@@ -180,6 +180,45 @@ button {
   touch-action: none;
 }
 
+/* Optional edge scroll strip: visual only (touches are routed by position). */
+.scroll-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: var(--scroll-zone-width);
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--muted) 7%, transparent);
+  pointer-events: none;
+}
+
+.scroll-zone[data-side='right'] {
+  right: 0;
+  border-left: 1px solid color-mix(in srgb, var(--muted) 18%, transparent);
+  border-radius: 0 var(--radius) var(--radius) 0;
+}
+
+.scroll-zone[data-side='left'] {
+  left: 0;
+  border-right: 1px solid color-mix(in srgb, var(--muted) 18%, transparent);
+  border-radius: var(--radius) 0 0 var(--radius);
+}
+
+.scroll-zone-grip {
+  width: 4px;
+  height: 40px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--muted) 40%, transparent);
+}
+
+.touchpad[data-scroll-zone='right'] .touchpad-hint {
+  padding-right: calc(var(--scroll-zone-width) + 12px);
+}
+
+.touchpad[data-scroll-zone='left'] .touchpad-hint {
+  padding-left: calc(var(--scroll-zone-width) + 12px);
+}
+
 .touchpad-hint {
   margin: 0;
   padding: 0 24px;
@@ -346,6 +385,44 @@ button {
   width: 22px;
   height: 22px;
   accent-color: var(--accent);
+}
+
+.segmented-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.segmented-row small {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.segmented {
+  display: flex;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--surface-pressed);
+}
+
+.segmented button {
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.segmented button[aria-checked='true'] {
+  background: var(--surface);
+  color: var(--accent);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.15);
 }
 
 .toggle small {

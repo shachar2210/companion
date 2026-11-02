@@ -37,6 +37,12 @@ internal sealed class DryRunInputController : IInputController, IDisposable
         return true;
     }
 
+    public bool StartDrag(MouseButton button, double directionX, double directionY)
+    {
+        _ui.Info($"[dry-run] {button.ToString().ToLowerInvariant()} down (drag start)");
+        return true;
+    }
+
     public bool SetButton(MouseButton button, ButtonState state)
     {
         _ui.Info($"[dry-run] {button.ToString().ToLowerInvariant()} {state.ToString().ToLowerInvariant()}");

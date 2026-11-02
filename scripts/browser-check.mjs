@@ -75,6 +75,26 @@ const center = (selector) =>
   evaluate(`(() => { const r = document.querySelector('${selector}').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
 const touch = (type, points) => cdp('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) })
 const colorScheme = (value) => cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] })
+
+async function openSettings() {
+  await evaluate("document.querySelector('.icon-button').click()")
+  await until("document.querySelector('.sheet') !== null", 'the settings sheet')
+}
+
+/** Picks an option in one of the Settings segmented controls, e.g. ('Scroll zone', 'Right'). */
+async function choose(group, option) {
+  const row = `[...document.querySelectorAll('.segmented-row')].find((r) => r.firstElementChild.textContent === ${JSON.stringify(group)})`
+  const clicked = await evaluate(
+    `(() => { const b = [...(${row})?.querySelectorAll('button') ?? []].find((b) => b.textContent === ${JSON.stringify(option)}); b?.click(); return !!b })()`,
+  )
+  if (!clicked) throw new Error(`Settings has no "${option}" option for "${group}"`)
+  await until(`${row}?.querySelector('[aria-checked="true"]')?.textContent === ${JSON.stringify(option)}`, `${group} = ${option}`)
+}
+
+async function closeSettings() {
+  await evaluate("[...document.querySelectorAll('.text-button')].find((b) => b.textContent === 'Done').click()")
+  await until("document.querySelector('.sheet') === null", 'the settings sheet to close')
+}
 async function screenshot(name) {
   const overflow = await evaluate(`(() => {
     const width = document.documentElement.clientWidth
@@ -132,8 +152,11 @@ try {
   await touch('touchStart', [[pad.x, pad.y]])
   await sleep(60)
   await touch('touchEnd', [])
+  const tapReleased = Date.now()
   await host.waitFor(() => host.count('[dry-run] left down') === 1 && host.count('[dry-run] left up') === 1, 'a left click')
-  pass('tap = left click')
+  const instantLatency = Date.now() - tapReleased
+  if (instantLatency > 150) throw new Error(`the click took ${instantLatency} ms; Instant mode must not wait for a second touch`)
+  pass(`tap = left click, sent immediately (${instantLatency} ms until the host printed it)`)
 
   await touch('touchStart', [[pad.x - 30, pad.y], [pad.x + 30, pad.y]])
   await sleep(60)
@@ -167,19 +190,28 @@ try {
   await host.waitFor(() => downs() === before[0] + 2 && ups() === before[1] + 2, 'a double click')
   pass('double tap = double click')
 
-  before = [downs(), ups()]
-  const movesBeforeDrag = host.count('move(s)')
-  await tap(pad.x, pad.y)
-  await sleep(80)
-  await touch('touchStart', [[pad.x, pad.y]])
-  for (let i = 1; i <= 10; i++) {
-    await touch('touchMove', [[pad.x + i * 8, pad.y]])
-    await sleep(16)
+  const dragStarts = () => host.count('(drag start)')
+  const tapThenDrag = async () => {
+    await tap(pad.x, pad.y)
+    await sleep(80)
+    await touch('touchStart', [[pad.x, pad.y]])
+    for (let i = 1; i <= 10; i++) {
+      await touch('touchMove', [[pad.x + i * 8, pad.y]])
+      await sleep(16)
+    }
   }
-  await host.waitFor(() => downs() === before[0] + 1 && ups() === before[1], 'the drag to press the button')
+
+  before = [downs(), ups()]
+  let startsBefore = dragStarts()
+  const movesBeforeDrag = host.count('move(s)')
+  await tapThenDrag()
+  await host.waitFor(
+    () => dragStarts() === startsBefore + 1 && downs() === before[0] + 2 && ups() === before[1] + 1,
+    'the click, then the drag press',
+  )
   await touch('touchEnd', [])
-  await host.waitFor(() => ups() === before[1] + 1 && host.count('move(s)') > movesBeforeDrag, 'the drag to release the button')
-  pass('tap, then touch and move = drag (one press, motion, release on lift)')
+  await host.waitFor(() => ups() === before[1] + 2 && host.count('move(s)') > movesBeforeDrag, 'the drag to release the button')
+  pass('Instant: tap, then touch and move = the click, then one drag press, motion, release on lift')
 
   const zooms = host.count('[dry-run] zoom')
   await touch('touchStart', [[pad.x - 40, pad.y], [pad.x + 40, pad.y]])
@@ -191,6 +223,67 @@ try {
   await host.waitFor(() => host.count('[dry-run] zoom +') > zooms, 'zoom steps at the host', 5000)
   if ((await evaluate('visualViewport.scale')) !== 1) throw new Error('the page itself zoomed')
   pass('pinch = zoom steps on the PC; the page itself did not zoom')
+
+  step('Exact tap-and-drag mode')
+  await openSettings()
+  await choose('Tap and drag', 'Exact')
+  await closeSettings()
+  before = [downs(), ups()]
+  await tap(pad.x, pad.y)
+  const exactReleased = Date.now()
+  await host.waitFor(() => downs() === before[0] + 1 && ups() === before[1] + 1, 'the held-back click')
+  const exactLatency = Date.now() - exactReleased
+  if (exactLatency < 180) throw new Error(`the click came after ${exactLatency} ms; Exact mode should wait for a second touch`)
+  pass(`Exact: a tap's click waits for a possible second touch (${exactLatency} ms)`)
+
+  before = [downs(), ups()]
+  startsBefore = dragStarts()
+  await tapThenDrag()
+  await host.waitFor(() => dragStarts() === startsBefore + 1, 'the drag press')
+  await sleep(400)
+  if (downs() !== before[0] + 1) throw new Error('Exact mode clicked before the drag')
+  await touch('touchEnd', [])
+  await host.waitFor(() => ups() === before[1] + 1, 'the drag release')
+  pass('Exact: tap, then touch and move = one press without a click first')
+  await openSettings()
+  await choose('Tap and drag', 'Instant')
+  await closeSettings()
+
+  step('Scroll zone')
+  await openSettings()
+  await choose('Scroll zone', 'Right')
+  await closeSettings()
+  const edge = await evaluate(
+    "(() => { const r = document.querySelector('.touchpad').getBoundingClientRect(); return { x: r.right - 15, y: r.y + r.height / 2 } })()",
+  )
+  await screenshot('5b-scroll-zone.png')
+  // The dry run prints motion counts every 2 s; start each check in a quiet window so counts are its own.
+  await sleep(2200)
+  let mark = host.output().length
+  await touch('touchStart', [[edge.x, edge.y]])
+  for (let i = 1; i <= 10; i++) {
+    await touch('touchMove', [[edge.x, edge.y - i * 8]])
+    await sleep(16)
+  }
+  await touch('touchEnd', [])
+  await host.waitFor(() => /\[dry-run\] 0 move\(s\), [1-9]\d* scroll\(s\)/.test(host.output().slice(mark)), 'zone scrolling without pointer motion', 5000)
+  pass('a vertical slide in the zone scrolls without moving the pointer')
+
+  await sleep(2200)
+  mark = host.output().length
+  await touch('touchStart', [[edge.x, edge.y]])
+  for (let i = 1; i <= 10; i++) {
+    await touch('touchMove', [[edge.x - i * 8, edge.y + 1]])
+    await sleep(16)
+  }
+  await touch('touchEnd', [])
+  await host.waitFor(() => /\[dry-run\] [1-9]\d* move\(s\), 0 scroll\(s\)/.test(host.output().slice(mark)), 'pointing from the zone', 5000)
+  pass('a sideways move that starts in the zone points as usual')
+
+  before = [downs(), ups()]
+  await tap(edge.x, edge.y)
+  await host.waitFor(() => downs() === before[0] + 1 && ups() === before[1] + 1, 'a click from a tap in the zone')
+  pass('a tap in the zone clicks')
 
   step('Drag lock is released when the page goes away')
   before = [downs(), ups()]
