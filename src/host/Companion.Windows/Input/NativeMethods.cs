@@ -6,6 +6,12 @@ namespace Companion.Windows.Input;
 internal static partial class NativeMethods
 {
     public const uint InputMouse = 0;
+    public const uint InputKeyboard = 1;
+
+    public const uint KeyEventFKeyUp = 0x0002;
+    public const ushort VirtualKeyControl = 0x11;
+    public const ushort ScanCodeLeftControl = 0x1D;
+    public const int WheelDelta = 120;
 
     public const uint MouseEventFMove = 0x0001;
     public const uint MouseEventFLeftDown = 0x0002;
@@ -19,6 +25,9 @@ internal static partial class NativeMethods
 
     [LibraryImport("user32.dll", SetLastError = true)]
     public static unsafe partial uint SendInput(uint cInputs, NativeInput* pInputs, int cbSize);
+
+    [LibraryImport("user32.dll")]
+    public static partial short GetAsyncKeyState(int virtualKey);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct NativeInput

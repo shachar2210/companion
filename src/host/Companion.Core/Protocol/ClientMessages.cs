@@ -45,6 +45,12 @@ public sealed record ScrollMessage(long Seq, double Dx, double Dy) : InputMessag
     public override bool IsLossy => true;
 }
 
+/// <summary>Zoom by whole steps (from a pinch): positive zooms in. Lossy, like scrolling.</summary>
+public sealed record ZoomMessage(long Seq, int Steps) : InputMessage(Seq)
+{
+    public override bool IsLossy => true;
+}
+
 public sealed record ReleaseAllMessage(long Seq) : InputMessage(Seq)
 {
     public override bool IsLossy => false;

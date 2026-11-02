@@ -1,9 +1,11 @@
 import type { CredentialStore } from './credentials'
+import { DIAGNOSTIC_PING_MS, type Diagnostics } from './diagnostics'
 import { LatencyTracker, type LatencySummary } from './latency'
 import {
   CloseCode,
   MAX_POINTER_DELTA,
   MAX_SCROLL_DELTA,
+  MAX_ZOOM_STEPS,
   encodeClientMessage,
   parseHostMessage,
   type ButtonState,
@@ -60,6 +62,8 @@ export interface ConnectionOptions {
   scheduleFrame?: (callback: () => void) => void
   now?: () => number
   random?: () => number
+  /** Optional freeze diagnostics; while enabled, pings go out 4x per second. */
+  diagnostics?: Diagnostics
 }
 
 const OPEN = 1
@@ -86,7 +90,7 @@ type WithoutSeq<T> = T extends unknown ? Omit<T, 'seq'> : never
  *
  * - Motion and scroll are lossy: accumulated and sent at most once per animation frame, and held
  *   back while the socket is backed up, so latency cannot build up behind a slow link.
- * - Buttons are reliable and ordered: pending motion is flushed first, then the button is sent.
+ * - Buttons and zoom steps are sent immediately and in order: pending motion is flushed first.
  * - Input is discarded while not connected; the host releases every button when a session ends.
  *
  * React reads state through subscribe/getSnapshot (useSyncExternalStore).
@@ -109,6 +113,8 @@ export class HostConnection {
   private lastHeard = 0
   private pending = { dx: 0, dy: 0, sx: 0, sy: 0 }
   private frameRequested = false
+  private backlogSince: number | null = null
+  private hostHeartbeatMs = DEFAULT_HEARTBEAT_MS
   private heartbeat: ReturnType<typeof setInterval> | null = null
   private retryTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -175,6 +181,12 @@ export class HostConnection {
     this.listeners.clear()
   }
 
+  /** Turns freeze diagnostics on or off; while on, pings go out 4x per second (see docs/diagnostics.md). */
+  setDiagnostics(enabled: boolean): void {
+    this.options.diagnostics?.setEnabled(enabled)
+    if (this.heartbeat) this.startHeartbeat()
+  }
+
   move(dx: number, dy: number): void {
     if (!this.ready) return
     this.pending.dx += dx
@@ -206,6 +218,17 @@ export class HostConnection {
     this.sendInput({ type: 'input.release_all' })
   }
 
+  /** Zoom by whole steps (positive = in). Sent after pending motion, since apps zoom around the cursor. */
+  zoom(steps: number): void {
+    if (!this.ready || steps === 0) return
+    this.flush(true)
+    for (let rest = Math.trunc(steps); rest !== 0; ) {
+      const chunk = Math.max(-MAX_ZOOM_STEPS, Math.min(MAX_ZOOM_STEPS, rest))
+      this.sendInput({ type: 'input.zoom', steps: chunk })
+      rest -= chunk
+    }
+  }
+
   private requestFlush(): void {
     if (this.frameRequested) return
     this.frameRequested = true
@@ -224,8 +247,13 @@ export class HostConnection {
     const socket = this.socket
     if (!this.ready || !socket) return
     if (!force && socket.bufferedAmount > MAX_BUFFERED_BYTES) {
+      this.backlogSince ??= this.now()
       this.requestFlush()
       return
+    }
+    if (this.backlogSince !== null && socket.bufferedAmount <= MAX_BUFFERED_BYTES) {
+      this.options.diagnostics?.recordBacklog(this.now() - this.backlogSince)
+      this.backlogSince = null
     }
 
     const p = this.pending
@@ -283,7 +311,8 @@ export class HostConnection {
       this.stop('not_paired')
       return
     }
-    this.startHeartbeat(DEFAULT_HEARTBEAT_MS)
+    this.hostHeartbeatMs = DEFAULT_HEARTBEAT_MS
+    this.startHeartbeat()
   }
 
   private onMessage(data: unknown): void {
@@ -309,13 +338,17 @@ export class HostConnection {
       case 'session.ready':
         this.ready = true
         this.attempt = 0
-        this.startHeartbeat(message.heartbeatIntervalMs)
+        this.hostHeartbeatMs = message.heartbeatIntervalMs
+        this.startHeartbeat()
         this.setStatus({ kind: 'ready', hostName: message.hostName })
         break
-      case 'pong':
-        this.latency.add(this.now() - message.t)
+      case 'pong': {
+        const receivedAt = this.now()
+        this.latency.add(receivedAt - message.t)
+        this.options.diagnostics?.recordPong({ ...message, pingSentAt: message.t, pongReceivedAt: receivedAt })
         this.update({ latency: this.latency.summary() })
         break
+      }
     }
   }
 
@@ -357,9 +390,10 @@ export class HostConnection {
     }
   }
 
-  private startHeartbeat(intervalMs: number): void {
+  private startHeartbeat(): void {
     if (this.heartbeat) clearInterval(this.heartbeat)
-    const deadAfter = Math.max(DEAD_AFTER_MS, intervalMs * 2.5)
+    const intervalMs = this.options.diagnostics?.isEnabled ? DIAGNOSTIC_PING_MS : this.hostHeartbeatMs
+    const deadAfter = Math.max(DEAD_AFTER_MS, this.hostHeartbeatMs * 2.5)
     this.heartbeat = setInterval(() => {
       if (this.now() - this.lastHeard > deadAfter) {
         // Nothing heard, not even a pong: the link is dead even if the browser has not noticed yet
@@ -394,6 +428,7 @@ export class HostConnection {
     this.socket = null
     this.ready = false
     this.pending = { dx: 0, dy: 0, sx: 0, sy: 0 }
+    this.backlogSince = null
     if (this.heartbeat) clearInterval(this.heartbeat)
     if (this.retryTimer) clearTimeout(this.retryTimer)
     this.heartbeat = null

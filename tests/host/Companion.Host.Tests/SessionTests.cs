@@ -25,6 +25,41 @@ public sealed class SessionTests
     }
 
     [Fact]
+    public async Task Pinch_zoom_steps_reach_the_controller_after_earlier_motion()
+    {
+        await using var host = await HostHarness.StartAsync();
+        var (phone, _, _) = await host.PairAsync();
+        await using var _ = phone;
+
+        await phone.MoveAsync(4, 0);
+        await phone.ZoomAsync(2);
+        await phone.ZoomAsync(-1);
+
+        await Eventually.TrueAsync(() => host.Input.Events.Count == 3, "the zoom steps arrived");
+        Assert.Equal(["move 4,0", "zoom 2", "zoom -1"], host.Input.Events);
+    }
+
+    [Fact]
+    public async Task Pongs_carry_host_timing_for_diagnostics()
+    {
+        await using var host = await HostHarness.StartAsync();
+        var (phone, _, _) = await host.PairAsync();
+        await using var _ = phone;
+
+        await phone.PingAsync(1);
+        var first = await phone.ReceiveAsync();
+        await Task.Delay(120, TestContext.Current.CancellationToken);
+        await phone.PingAsync(2);
+        var second = await phone.ReceiveAsync();
+
+        Assert.True(first.GetProperty("sentAt").GetDouble() >= first.GetProperty("receivedAt").GetDouble());
+        Assert.True(second.GetProperty("receivedAt").GetDouble() - first.GetProperty("receivedAt").GetDouble() >= 100);
+        Assert.True(second.GetProperty("maxGapMs").GetDouble() >= 100, "the silence between the two pings is reported");
+        Assert.True(second.GetProperty("maxStallMs").GetDouble() >= 0);
+        Assert.Equal(0, second.GetProperty("maxInputMs").GetDouble());
+    }
+
+    [Fact]
     public async Task Pairing_denied_on_the_PC_closes_with_PairingDenied_and_trusts_nothing()
     {
         await using var host = await HostHarness.StartAsync();

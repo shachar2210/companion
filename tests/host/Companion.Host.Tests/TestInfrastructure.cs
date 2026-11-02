@@ -26,11 +26,29 @@ internal sealed class RecordingInputController : IInputController
         return true;
     }
 
+    public bool Zoom(int steps)
+    {
+        _events.Enqueue($"zoom {steps}");
+        return true;
+    }
+
     public bool SetButton(MouseButton button, ButtonState state)
     {
         _events.Enqueue($"{button} {state}".ToLowerInvariant());
         return true;
     }
+}
+
+/// <summary>A clock that only moves when the test says so.</summary>
+internal sealed class ManualTimeProvider : TimeProvider
+{
+    private long _timestamp = 1;
+
+    public override long GetTimestamp() => _timestamp;
+
+    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+    public void Advance(TimeSpan by) => _timestamp += by.Ticks;
 }
 
 /// <summary>A real <see cref="CompanionServer"/> on a random loopback port with short timeouts.</summary>
@@ -143,6 +161,8 @@ internal sealed class PhoneClient : IAsyncDisposable
     public Task ScrollAsync(double dx, double dy) => SendAsync(new { v = 1, type = "input.scroll", seq = ++_seq, dx, dy });
 
     public Task ButtonAsync(string button, string state) => SendAsync(new { v = 1, type = "input.button", seq = ++_seq, button, state });
+
+    public Task ZoomAsync(int steps) => SendAsync(new { v = 1, type = "input.zoom", seq = ++_seq, steps });
 
     public Task ReleaseAllAsync() => SendAsync(new { v = 1, type = "input.release_all", seq = ++_seq });
 

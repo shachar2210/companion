@@ -13,9 +13,10 @@ in Safari from a QR code, with no phone app and no account.
 - **Windows host** (console app): serves the phone UI and pairs phones via QR code plus approval on the PC
   (matching 6-digit code). It injects relative mouse motion, left/right/middle buttons and scrolling with `SendInput`.
 - **Phone client** (React, Safari first):
-  - A large touchpad: move, tap to click, two-finger tap to right-click, two-finger scroll.
+  - A large touchpad: move, tap to click, double-tap to double-click, tap-then-drag, two-finger tap to
+    right-click, two-finger scroll, pinch to zoom.
   - Left and Right buttons, plus drag lock.
-  - Sensitivity settings and a connection and latency indicator.
+  - Sensitivity settings, a connection and latency indicator, and optional freeze diagnostics.
   - Automatic reconnection.
 - **Reliability:** one controller at a time. Motion is batched and dropped under load, while button presses
   are never dropped. Held buttons are released on disconnect, heartbeat loss, page hide, takeover,
@@ -63,9 +64,11 @@ scripts/                 dev, smoke and browser-check runners (Node)
 
 - [Product spec v0.1](docs/PRODUCT_SPEC_v0.1.md)
 - [Architecture and risks](docs/architecture.md)
+- [Touchpad gestures](docs/gestures.md)
+- [Latency indicator and diagnostics](docs/diagnostics.md)
 - [Protocol v1](docs/protocol.md)
 - [Security (M0)](docs/security.md)
 - [Trusted HTTPS options](docs/https-trusted-origin.md)
 - [Development guide](docs/development.md)
 - [iPhone Safari test checklist](docs/iphone-safari-test-checklist.md)
-- [M0 report](docs/m0-report.md)
+- [M0 report](docs/m0-report.md) · [M0.5 report](docs/m0.5-report.md)

@@ -25,6 +25,7 @@ var ui = new ConsoleUi();
 if (!commandLine.InsecureDevHttp)
 {
     ui.ShowInsecureTransportRefusal();
+    ui.Flush();
     return 2;
 }
 
@@ -32,6 +33,7 @@ var endpoint = NetworkSetup.Resolve(commandLine.Address, NetworkSetup.Enumerate(
 if (endpoint is null)
 {
     ui.Error(networkError!);
+    ui.Flush();
     return 1;
 }
 
@@ -61,6 +63,7 @@ catch (IOException ex)
 {
     ui.Error($"Could not listen on port {options.Port}: {ex.Message}");
     ui.Info("Is another Companion host running? Use --port to pick a different port.");
+    ui.Flush();
     return 1;
 }
 
@@ -68,8 +71,29 @@ server.Pairing.AttemptStarted += ui.OnPairingRequested;
 server.Sessions.Activated += c => ui.Success($"  Controller connected: \"{c.Device?.Name}\" from {c.RemoteAddress}");
 server.Sessions.Ended += c => ui.Info($"  Controller disconnected: \"{c.Device?.Name}\" ({c.EndReason}); its buttons were released.");
 
-var profile = endpoint.IsLoopback || endpoint.InterfaceId is null ? null : NetworkProfileProbe.TryGet(endpoint.InterfaceId);
-ui.ShowStartup(server.BaseUri, endpoint, commandLine.DryRun, server.WebClientAvailable, profile);
+if (commandLine.Diagnostics)
+{
+    // Host-side causes only; the phone's Settings › Diagnostics panel correlates them with network and browser data.
+    server.StallMonitor.Stalled += stall => ui.Diagnostic($"host stalled {stall.TotalMilliseconds:F0} ms (GC pause or CPU/thread-pool starvation)");
+    server.Input.SlowCall += call => ui.Diagnostic($"Windows input call took {call.TotalMilliseconds:F0} ms (SendInput)");
+}
+
+IReadOnlyList<AdviceLine> networkNotes = [];
+if (!endpoint.IsLoopback && endpoint.InterfaceId is not null)
+{
+    var profile = NetworkProfileProbe.TryGet(endpoint.InterfaceId);
+    var firewall = Environment.ProcessPath is { } exe && Path.GetFileName(exe).Equals("Companion.Host.exe", StringComparison.OrdinalIgnoreCase)
+        ? FirewallProbe.TryGetRules(exe)
+        : null; // Started as `dotnet Companion.Host.dll`: firewall rules then belong to dotnet.exe.
+    networkNotes = NetworkAdvice.Describe(profile, firewall);
+}
+
+ui.ShowStartup(server.BaseUri, endpoint, commandLine.DryRun, server.WebClientAvailable, networkNotes);
+if (commandLine.Diagnostics)
+{
+    ui.Diagnostic("diagnostics on: host stalls and slow input calls are reported here");
+}
+
 ShowNewPairingCode();
 
 ui.StartCommandLoop(new ConsoleCommands(
@@ -80,6 +104,7 @@ ui.StartCommandLoop(new ConsoleCommands(
 
 await server.WaitForShutdownAsync();
 ui.Info("Host stopped; all synthesized buttons were released.");
+ui.Flush();
 return 0;
 
 void ShowNewPairingCode()

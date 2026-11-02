@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fixtures from '../../shared/protocol/fixtures/protocol-v1.json'
 import { HostConnection, type SocketEvents, type SocketLike } from './connection'
 import { createCredentialStore } from './credentials'
+import { Diagnostics } from './diagnostics'
 
 const TOKEN = 'q3Jx9Vb2LmT0yKf8Hc1sZw'
 const CREDENTIAL = { deviceId: 'Xk2pQ7vN0aLm4RtY8sWc1g', secret: 'Jb7Kq2Lx9Vn4Pz8Wm1Rt5Ys3Hd6Fg0Ac2Ue9Io7Mk4Q', pairedAt: 0 }
@@ -50,6 +51,7 @@ function setup({ paired = false } = {}) {
   const frames: (() => void)[] = []
   const credentials = createCredentialStore(null)
   if (paired) credentials.save(CREDENTIAL)
+  const diagnostics = new Diagnostics({ notifyDelayMs: 0 })
   const connection = new HostConnection({
     url: 'ws://192.168.1.18:47615/ws',
     deviceName: 'iPhone',
@@ -62,15 +64,22 @@ function setup({ paired = false } = {}) {
     scheduleFrame: (callback) => frames.push(callback),
     now: () => Date.now(),
     random: () => 0.5,
+    diagnostics,
   })
   return {
     connection,
     credentials,
+    diagnostics,
     sockets,
     socket: () => sockets[sockets.length - 1]!,
     runFrames: () => frames.splice(0).forEach((frame) => frame()),
     status: () => connection.getSnapshot().status,
   }
+}
+
+/** The host's reply to a ping sent at `t` (host clock values are arbitrary). */
+function pong(t: unknown) {
+  return { type: 'pong', t, receivedAt: 5000, sentAt: 5000.05, maxGapMs: 250, maxStallMs: 0, maxInputMs: 0.02 }
 }
 
 /** A paired connection with an active session. */
@@ -198,6 +207,19 @@ describe('input path', () => {
     ])
   })
 
+  it('sends zoom steps after pending motion, split to the protocol limit', () => {
+    const t = ready()
+    t.connection.move(3, 0)
+    t.connection.zoom(12)
+    t.connection.zoom(-1)
+    expect(t.socket().sent).toEqual([
+      { v: 1, type: 'input.pointer.move', dx: 3, dy: 0, seq: 1 },
+      { v: 1, type: 'input.zoom', steps: 10, seq: 2 },
+      { v: 1, type: 'input.zoom', steps: 2, seq: 3 },
+      { v: 1, type: 'input.zoom', steps: -1, seq: 4 },
+    ])
+  })
+
   it('discards input while there is no session', () => {
     const t = setup({ paired: true })
     t.connection.start()
@@ -230,6 +252,7 @@ describe('input path', () => {
     t.connection.scroll(0, 10)
     t.runFrames()
     t.connection.button('middle', 'down')
+    t.connection.zoom(1)
     t.connection.releaseAll()
     vi.advanceTimersByTime(2000)
     t.socket().serverClose(1006)
@@ -254,8 +277,38 @@ describe('heartbeat and reconnection', () => {
     const ping = t.socket().sent[0]!
     expect(ping.type).toBe('ping')
     vi.advanceTimersByTime(25)
-    t.socket().receive({ type: 'pong', t: ping.t })
+    t.socket().receive(pong(ping.t))
     expect(t.connection.getSnapshot().latency).toEqual({ medianMs: 25, p95Ms: 25, samples: 1 })
+  })
+
+  it('pings 4x per second while diagnostics are on and feeds the pong timing to them', () => {
+    const t = ready()
+    t.connection.setDiagnostics(true)
+    vi.advanceTimersByTime(250)
+    const ping = t.socket().sent[0]!
+    expect(ping.type).toBe('ping')
+    t.socket().receive(pong(ping.t))
+    expect(t.diagnostics.getSnapshot().samples).toBe(1)
+
+    t.connection.setDiagnostics(false)
+    t.socket().sent.length = 0
+    vi.advanceTimersByTime(1999)
+    expect(t.socket().sent).toEqual([])
+    vi.advanceTimersByTime(1)
+    expect(t.socket().types()).toEqual(['ping'])
+  })
+
+  it('records how long motion was held back by a backed-up socket (diagnostics)', () => {
+    const t = ready()
+    t.connection.setDiagnostics(true)
+    t.socket().bufferedAmount = 100_000
+    t.connection.move(1, 0)
+    t.runFrames()
+    vi.advanceTimersByTime(400)
+    t.socket().bufferedAmount = 0
+    t.runFrames()
+    expect(t.socket().types()).toContain('input.pointer.move')
+    expect(t.diagnostics.getSnapshot().recent).toEqual([expect.objectContaining({ source: 'send-backlog', ms: 400 })])
   })
 
   it('treats a silent host as gone, even if the socket still looks open', () => {

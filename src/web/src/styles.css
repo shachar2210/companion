@@ -74,6 +74,8 @@ button {
 
 .app {
   display: grid;
+  /* minmax(0, …) lets the status bar shrink (and ellipsize the host name) instead of overflowing. */
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   gap: 12px;
   height: 100vh;
@@ -132,6 +134,18 @@ button {
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.04em;
+}
+
+.diag-badge {
+  flex: none;
+  padding: 2px 7px;
+  border: 1px solid var(--muted);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 .icon-button {
@@ -328,9 +342,63 @@ button {
 }
 
 .toggle input {
+  flex: none;
   width: 22px;
   height: 22px;
   accent-color: var(--accent);
+}
+
+.toggle small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.toggle > span {
+  padding: 8px 12px 8px 0;
+}
+
+.diagnostics {
+  margin-top: 16px;
+}
+
+.diagnostics h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.diagnostics table {
+  width: 100%;
+  margin-top: 8px;
+  border-collapse: collapse;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.diagnostics td {
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.diagnostics td:last-child {
+  text-align: right;
+}
+
+.diagnostics tr[data-active='true'] td {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.diagnostic-events {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  font-size: 13px;
+}
+
+.diagnostic-events time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .text-button {

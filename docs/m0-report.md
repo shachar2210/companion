@@ -1,5 +1,10 @@
 # M0 report: technical feasibility spike
 
+> **Update:** the owner has since tested M0 on a real iPhone. Pairing and the touchpad worked, and the
+> phone connected despite the Public profile, because the firewall prompt created a Public allow rule.
+> See the [M0.5 report](m0.5-report.md) for the results and follow-up changes. The text below is the
+> original M0 report.
+
 Date: 2026-11-02 · Environment: Windows 11 Home 10.0.26200 (x64), .NET SDK 10.0.403 (repo-local),
 Node.js 24.20, headless Chrome for browser checks. **No iPhone was available, so nothing in this
 report was tested on an iPhone.**

@@ -6,17 +6,28 @@ namespace Companion.Core.Input;
 /// current one releases every button pressed through it, so no session can leave a button stuck
 /// down, and a superseded session can never press or release anything again.
 /// </summary>
-public sealed class InputDispatcher(IInputController controller)
+public sealed class InputDispatcher(IInputController controller, TimeProvider? time = null)
 {
+    /// <summary>OS input calls slower than this are reported through <see cref="SlowCall"/>.</summary>
+    public static readonly TimeSpan SlowCallThreshold = TimeSpan.FromMilliseconds(20);
+
     private static readonly MouseButton[] AllButtons = Enum.GetValues<MouseButton>();
 
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly Lock _gate = new();
     private readonly bool[] _held = new bool[AllButtons.Length];
     private InputLease? _owner;
     private long _lastLeaseId;
+    private TimeSpan _slowestCall;
 
     // Sub-unit remainders, so slow finger motion is not truncated away.
     private double _pointerX, _pointerY, _wheelX, _wheelY;
+
+    /// <summary>
+    /// Raised outside the dispatcher lock after an OS input call took at least <see cref="SlowCallThreshold"/>
+    /// (diagnostics: a slow SendInput points at Windows, e.g. a slow low-level input hook).
+    /// </summary>
+    public event Action<TimeSpan>? SlowCall;
 
     /// <summary>Makes a new lease the only one allowed to inject input, releasing anything the previous lease held.</summary>
     public InputLease Acquire()
@@ -25,6 +36,7 @@ public sealed class InputDispatcher(IInputController controller)
         {
             ReleaseHeldButtons();
             _pointerX = _pointerY = _wheelX = _wheelY = 0;
+            _slowestCall = TimeSpan.Zero;
             _owner = new InputLease(this, ++_lastLeaseId);
             return _owner;
         }
@@ -61,74 +73,109 @@ public sealed class InputDispatcher(IInputController controller)
 
     internal void Move(InputLease lease, double dx, double dy)
     {
+        TimeSpan? slow = null;
         lock (_gate)
         {
-            if (!ReferenceEquals(_owner, lease))
+            if (ReferenceEquals(_owner, lease))
             {
-                return;
+                _pointerX += dx;
+                _pointerY += dy;
+                var x = (int)_pointerX;
+                var y = (int)_pointerY;
+                if (x != 0 || y != 0)
+                {
+                    _pointerX -= x;
+                    _pointerY -= y;
+                    var start = _time.GetTimestamp();
+                    controller.MoveBy(x, y);
+                    slow = Measure(start);
+                }
             }
-
-            _pointerX += dx;
-            _pointerY += dy;
-            var x = (int)_pointerX;
-            var y = (int)_pointerY;
-            if (x == 0 && y == 0)
-            {
-                return;
-            }
-
-            _pointerX -= x;
-            _pointerY -= y;
-            controller.MoveBy(x, y);
         }
+
+        Report(slow);
     }
 
     internal void Scroll(InputLease lease, double dx, double dy)
     {
+        TimeSpan? slow = null;
         lock (_gate)
         {
-            if (!ReferenceEquals(_owner, lease))
+            if (ReferenceEquals(_owner, lease))
             {
-                return;
+                _wheelX += dx;
+                _wheelY += dy;
+                var x = (int)_wheelX;
+                var y = (int)_wheelY;
+                if (x != 0 || y != 0)
+                {
+                    _wheelX -= x;
+                    _wheelY -= y;
+                    var start = _time.GetTimestamp();
+                    controller.Scroll(x, y);
+                    slow = Measure(start);
+                }
             }
-
-            _wheelX += dx;
-            _wheelY += dy;
-            var x = (int)_wheelX;
-            var y = (int)_wheelY;
-            if (x == 0 && y == 0)
-            {
-                return;
-            }
-
-            _wheelX -= x;
-            _wheelY -= y;
-            controller.Scroll(x, y);
         }
+
+        Report(slow);
+    }
+
+    internal void Zoom(InputLease lease, int steps)
+    {
+        TimeSpan? slow = null;
+        lock (_gate)
+        {
+            if (ReferenceEquals(_owner, lease) && steps != 0)
+            {
+                var start = _time.GetTimestamp();
+                controller.Zoom(steps);
+                slow = Measure(start);
+            }
+        }
+
+        Report(slow);
     }
 
     internal void SetButton(InputLease lease, MouseButton button, ButtonState state)
+    {
+        TimeSpan? slow = null;
+        lock (_gate)
+        {
+            var index = (int)button;
+            var wantDown = state == ButtonState.Down;
+
+            // Ignore other sessions and duplicate transitions: never send a second down or an unmatched up.
+            if (ReferenceEquals(_owner, lease) && _held[index] != wantDown)
+            {
+                // Only record the new state if the OS accepted it. A failed release stays "held" so
+                // the next release attempt (session end, new lease, shutdown) retries it.
+                var start = _time.GetTimestamp();
+                if (controller.SetButton(button, state))
+                {
+                    _held[index] = wantDown;
+                }
+
+                slow = Measure(start);
+            }
+        }
+
+        Report(slow);
+    }
+
+    /// <summary>The slowest OS input call made through this lease since the last call; resets the measurement.</summary>
+    internal TimeSpan TakeSlowestCall(InputLease lease)
     {
         lock (_gate)
         {
             if (!ReferenceEquals(_owner, lease))
             {
-                return;
+                return TimeSpan.Zero;
             }
 
-            var index = (int)button;
-            var wantDown = state == ButtonState.Down;
-            if (_held[index] == wantDown)
-            {
-                return; // Duplicate transition: never send a second down or an unmatched up.
-            }
-
-            // Only record the new state if the OS accepted it. A failed release stays "held" so
-            // the next release attempt (session end, new lease, shutdown) retries it.
-            if (controller.SetButton(button, state))
-            {
-                _held[index] = wantDown;
-            }
+            var slowest = _slowestCall;
+            _slowestCall = TimeSpan.Zero;
+            return slowest;
         }
     }
 
@@ -152,6 +199,25 @@ public sealed class InputDispatcher(IInputController controller)
                 ReleaseHeldButtons();
                 _owner = null;
             }
+        }
+    }
+
+    private TimeSpan? Measure(long start)
+    {
+        var elapsed = _time.GetElapsedTime(start);
+        if (elapsed > _slowestCall)
+        {
+            _slowestCall = elapsed;
+        }
+
+        return elapsed >= SlowCallThreshold ? elapsed : null;
+    }
+
+    private void Report(TimeSpan? slow)
+    {
+        if (slow is { } duration)
+        {
+            SlowCall?.Invoke(duration);
         }
     }
 
@@ -189,9 +255,15 @@ public sealed class InputLease : IDisposable
 
     public void Scroll(double dx, double dy) => _dispatcher.Scroll(this, dx, dy);
 
+    /// <summary>Zoom the focused application in (positive) or out (negative) by whole steps.</summary>
+    public void Zoom(int steps) => _dispatcher.Zoom(this, steps);
+
     public void SetButton(MouseButton button, ButtonState state) => _dispatcher.SetButton(this, button, state);
 
     public void ReleaseButtons() => _dispatcher.ReleaseButtons(this);
+
+    /// <summary>The slowest OS input call since the previous call (diagnostics); zero if this lease is not active.</summary>
+    public TimeSpan TakeSlowestCall() => _dispatcher.TakeSlowestCall(this);
 
     public void Dispose() => _dispatcher.End(this);
 }

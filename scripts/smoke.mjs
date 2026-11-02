@@ -107,16 +107,18 @@ try {
   phone.input({ type: 'input.button', button: 'left', state: 'down' })
   phone.input({ type: 'input.button', button: 'left', state: 'up' })
   phone.input({ type: 'input.scroll', dx: 0, dy: 120 })
+  phone.input({ type: 'input.zoom', steps: 1 })
   await host.waitFor(() => host.count('[dry-run] left down') === 1 && host.count('[dry-run] left up') === 1, 'the click')
+  await host.waitFor((o) => o.includes('[dry-run] zoom +1'), 'the zoom step')
   await host.waitFor(() => host.count('move(s)') > movesBefore, 'the motion summary', 4000)
-  pass('move, click and scroll reached the input layer')
+  pass('move, click, scroll and zoom reached the input layer')
 
   const rtts = []
   for (let i = 0; i < 50; i++) {
     const t = performance.now()
     phone.send({ type: 'ping', t })
     const pong = await phone.next()
-    if (pong.type !== 'pong' || pong.t !== t) fail('bad pong')
+    if (pong.type !== 'pong' || pong.t !== t || !(pong.sentAt >= pong.receivedAt)) fail('bad pong')
     rtts.push(performance.now() - t)
   }
   rtts.sort((a, b) => a - b)

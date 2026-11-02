@@ -121,8 +121,44 @@ public sealed class InputDispatcherTests
         Assert.Empty(_controller.Buttons);
     }
 
+    [Fact]
+    public void Zoom_is_forwarded_only_for_the_active_lease()
+    {
+        var first = _dispatcher.Acquire();
+        first.Zoom(2);
+        var second = _dispatcher.Acquire();
+        first.Zoom(5);
+        second.Zoom(-1);
+        second.Zoom(0);
+
+        Assert.Equal([2, -1], _controller.Zooms);
+    }
+
+    [Fact]
+    public void The_slowest_input_call_is_measured_and_reported()
+    {
+        var time = new ManualTimeProvider();
+        var controller = new FakeController { OnCall = () => time.Advance(TimeSpan.FromMilliseconds(30)) };
+        var dispatcher = new InputDispatcher(controller, time);
+        var reported = new List<TimeSpan>();
+        dispatcher.SlowCall += reported.Add;
+        using var lease = dispatcher.Acquire();
+
+        lease.Move(5, 0);
+        controller.OnCall = () => time.Advance(TimeSpan.FromMilliseconds(2));
+        lease.SetButton(MouseButton.Left, ButtonState.Down);
+
+        Assert.Equal([TimeSpan.FromMilliseconds(30)], reported);
+        Assert.Equal(TimeSpan.FromMilliseconds(30), lease.TakeSlowestCall());
+        Assert.Equal(TimeSpan.Zero, lease.TakeSlowestCall());
+    }
+
     private sealed class FakeController : IInputController
     {
+        public Action? OnCall { get; set; }
+
+        public List<int> Zooms { get; } = [];
+
         public List<(int Dx, int Dy)> Moves { get; } = [];
 
         public List<(int Horizontal, int Vertical)> Scrolls { get; } = [];
@@ -133,18 +169,28 @@ public sealed class InputDispatcherTests
 
         public bool MoveBy(int dx, int dy)
         {
+            OnCall?.Invoke();
             Moves.Add((dx, dy));
             return true;
         }
 
         public bool Scroll(int horizontal, int vertical)
         {
+            OnCall?.Invoke();
             Scrolls.Add((horizontal, vertical));
+            return true;
+        }
+
+        public bool Zoom(int steps)
+        {
+            OnCall?.Invoke();
+            Zooms.Add(steps);
             return true;
         }
 
         public bool SetButton(MouseButton button, ButtonState state)
         {
+            OnCall?.Invoke();
             if (FailNextButton)
             {
                 FailNextButton = false;

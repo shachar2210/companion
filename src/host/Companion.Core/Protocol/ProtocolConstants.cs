@@ -17,6 +17,9 @@ public static class ProtocolConstants
     /// <summary>Largest scroll delta per message, in wheel units (120 = one notch).</summary>
     public const double MaxScrollDelta = 12000;
 
+    /// <summary>Largest zoom change per message, in steps.</summary>
+    public const int MaxZoomSteps = 10;
+
     /// <summary>JavaScript's <c>Number.MAX_SAFE_INTEGER</c>; sequence numbers must stay exact on both sides.</summary>
     public const long MaxSeq = 9_007_199_254_740_991;
 }

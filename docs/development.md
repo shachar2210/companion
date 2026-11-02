@@ -31,11 +31,13 @@ and are not affected.
 npm install                     # once
 npm run dev                     # build web client, run host on the LAN (insecure dev transport)
 npm run dev -- --dry-run        # same, but print input instead of moving the mouse
+npm run dev -- --diagnostics    # also print host stalls / slow input calls (docs/diagnostics.md)
 npm test                        # .NET unit + integration tests, web typecheck + lint + unit tests
 npm run smoke                   # end-to-end test of the real host process (dry run, loopback)
 npm run check:browser           # real UI in headless Chrome/Edge with touch emulation (dry run)
 ```
 
+In PowerShell with the default execution policy, type `npm.cmd` instead of `npm` (see above).
 `npm run dev` runs `dotnet run --project src/host/Companion.Host -- --insecure-dev-http [args]`.
 
 ### Host options
@@ -45,7 +47,8 @@ npm run check:browser           # real UI in headless Chrome/Edge with touch emu
 | `--insecure-dev-http` | required | Acknowledges the unencrypted M0 transport. |
 | `--address <ipv4>` | auto-detect | LAN address to listen on and put in the QR code; `127.0.0.1` = this PC only. |
 | `--port <n>` | 47615 | `0` = any free port (loopback only). |
-| `--dry-run` | off | Don't inject input; print button events and motion counts. |
+| `--dry-run` | off | Don't inject input; print button events, zoom steps and motion counts. |
+| `--diagnostics` | off | Print host stalls and slow `SendInput` calls ([diagnostics.md](diagnostics.md)). |
 | `--web-root <dir>` | auto-detect | Built web client directory. |
 
 Console keys: **Y/N** approve or deny a pairing request · **P** new pairing QR · **D** list devices · **R** revoke all · **Q** quit (releases all buttons).
@@ -60,10 +63,14 @@ Console keys: **Y/N** approve or deny a pairing request · **P** new pairing QR 
 ## Connecting a real iPhone
 
 1. Phone and PC on the **same Wi-Fi**. Guest networks and "client/AP isolation" block phone-to-PC traffic.
-2. Windows network profile **Private** for that network: Settings › Network & internet › Wi-Fi ›
-   *network* › Network profile type. The host detects a Public profile and warns at startup.
-3. Windows Firewall: on first run, Windows asks whether to allow `Companion.Host`. Allow **Private
-   networks only**. Or create a narrow rule yourself (admin PowerShell):
+2. Windows Firewall: on first run, Windows asks whether to allow `Companion.Host`. **The prompt pre-ticks
+   the current network's profile.** On a network Windows treats as Public, clicking Allow permits the
+   host on all Public networks. That works, and it's why the first real test needed no settings changes,
+   but it also applies at cafés and hotels (see [security.md](security.md#network-exposure)). The host
+   reads its firewall rules and the network profile at startup and says what applies.
+3. Optional, tighter: set the home network to **Private** (Settings › Network & internet › Wi-Fi ›
+   *network* › Network profile type) and allow the host on Private only, or create a narrow rule
+   yourself (admin PowerShell):
 
    ```powershell
    New-NetFirewallRule -DisplayName "Companion host (dev)" -Direction Inbound -Action Allow `
@@ -81,7 +88,8 @@ Console keys: **Y/N** approve or deny a pairing request · **P** new pairing QR 
 
 | Symptom | Likely cause |
 |---|---|
-| Safari: "Safari can't open the page" / times out | Firewall (profile Public, or the prompt was dismissed), different Wi-Fi, client isolation, VPN policy |
+| Safari: "Safari can't open the page" / times out | Firewall (read the host's "Network" line at startup), different Wi-Fi, client isolation, VPN policy |
+| Occasional freezes | Turn on Settings › Diagnostics and see [diagnostics.md](diagnostics.md) |
 | "This QR code can't be used" | Token already used or older than 5 minutes; press **P** for a new one |
 | "Pair again" after restarting the host | Expected in M0: trust is in memory only |
 | Host: "No private IPv4 address…" | PC not on a LAN; use `--address` |
@@ -93,11 +101,11 @@ Console keys: **Y/N** approve or deny a pairing request · **P** new pairing QR 
 
 | Suite | What it covers |
 |---|---|
-| `tests/host/Companion.Core.Tests` (80) | Protocol contract fixtures, input dispatcher guarantees, pairing, device trust, rate limiting, LAN rules. Cross-platform. |
-| `tests/host/Companion.Host.Tests` (29) | Real Kestrel on loopback with a recording input controller: pairing/auth flows, release on drop/idle/replace/revoke/shutdown, protocol violations, limits, Host/Origin guards, Win32 struct layout. |
-| `src/web/src/*.test.ts` (66) | Protocol contract, gesture recognizer, connection state machine (fake socket and timers), pointer math, URL token handling. |
-| `npm run smoke` | Black-box run of the built host: console pairing, input, release, re-auth, revoke, quit. |
-| `npm run check:browser` | Real Chromium with touch emulation: pairing UI, taps/drags/two-finger gestures reach the host, release on page exit, screenshots. Not Safari. |
+| `tests/host/Companion.Core.Tests` (87) | Protocol contract fixtures, input dispatcher guarantees (incl. zoom, slow-call timing), pairing, device trust, rate limiting, LAN rules. Cross-platform. |
+| `tests/host/Companion.Host.Tests` (39) | Real Kestrel on loopback with a recording input controller: pairing/auth flows, input incl. zoom, release on drop/idle/replace/revoke/shutdown, protocol violations, limits, Host/Origin guards, pong timing, stall monitor, network/firewall advice, Win32 struct layout and zoom input batches. |
+| `src/web/src/*.test.ts` (95) | Protocol contract, gestures (tap/double-tap/tap-drag/scroll/pinch conflicts), connection state machine (fake socket and timers), diagnostics, pointer math, URL token handling. |
+| `npm run smoke` | Black-box run of the built host: console pairing, input incl. zoom, release, re-auth, revoke, quit. |
+| `npm run check:browser` | Real Chromium with touch emulation: pairing UI; tap, double tap, tap-drag, right click, scroll and pinch reach the host; the page never scrolls, zooms or overflows sideways; release on page exit; diagnostics panel; screenshots. Not Safari. |
 
 The real `SendInput` call is covered by an opt-in test (it needs an interactive desktop):
 `$env:COMPANION_WIN32_INPUT_TESTS=1; node scripts/dotnet.mjs test --solution Companion.slnx`.

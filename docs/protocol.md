@@ -40,6 +40,7 @@ Input is accepted only after `session.ready`. Pings are allowed in any state aft
 | `ping` | `t`: client timestamp (ms, opaque to the host) | heartbeat |
 | `input.pointer.move` | `seq`, `dx`, `dy`: pointer units | lossy |
 | `input.scroll` | `seq`, `dx`, `dy`: wheel units, 120 = one notch; **+dy scrolls towards the end of the content, +dx to the right** | lossy |
+| `input.zoom` | `seq`, `steps`: non-zero integer, \|steps\| ≤ 10; positive zooms in (from a pinch) | lossy |
 | `input.button` | `seq`, `button`: `left`\|`right`\|`middle`, `state`: `down`\|`up` | reliable |
 | `input.release_all` | `seq` | reliable |
 
@@ -53,7 +54,7 @@ unassigned characters, because it is shown in the PC's approval prompt.
 | `pair.pending` | `code`: six digits, also shown on the PC; `expiresInMs` |
 | `pair.approved` | `deviceId`, `secret`: the device credential, sent exactly once |
 | `session.ready` | `sessionId`, `hostName`, `heartbeatIntervalMs`, `idleTimeoutMs` |
-| `pong` | `t`: echoed from the ping |
+| `pong` | `t`: echoed from the ping; host timing for [diagnostics](diagnostics.md): `receivedAt`, `sentAt` (host monotonic ms; only differences matter), `maxGapMs` (longest silence from this client), `maxStallMs` (longest host stall), `maxInputMs` (slowest SendInput call), all since the previous pong |
 
 ## Semantics
 
@@ -93,5 +94,10 @@ unassigned characters, because it is shown in the PC's approval prompt.
 
 `v` is bumped for any change an old peer could misinterpret. Because the host serves the web
 client (and `index.html` is `no-store`), the two normally match; a mismatch means a stale page,
-and the client shows "Update needed" instead of guessing. Additive fields may be added without a
-bump (receivers ignore unknown fields); new message types need a bump in v1, since unknown types are errors.
+and the client shows "Update needed" instead of guessing.
+
+Additive changes stay in v1 while host and client ship together: new fields (receivers ignore
+unknown fields) and new client message types, because a page always comes from a host at least as new
+as itself, and a stale page only sends types its host already knows. M0.5 added `input.zoom` and the
+pong timing fields this way. A bump becomes necessary once clients can be newer than hosts (e.g. a
+separately hosted client, see [https-trusted-origin.md](https-trusted-origin.md)).

@@ -31,6 +31,12 @@ internal sealed class DryRunInputController : IInputController, IDisposable
         return true;
     }
 
+    public bool Zoom(int steps)
+    {
+        _ui.Info($"[dry-run] zoom {steps:+0;-0}");
+        return true;
+    }
+
     public bool SetButton(MouseButton button, ButtonState state)
     {
         _ui.Info($"[dry-run] {button.ToString().ToLowerInvariant()} {state.ToString().ToLowerInvariant()}");

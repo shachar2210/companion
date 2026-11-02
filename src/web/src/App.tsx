@@ -1,22 +1,29 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ButtonBar } from './components/ButtonBar'
 import { ConnectionPanel } from './components/ConnectionPanel'
 import { SettingsSheet } from './components/SettingsSheet'
 import { StatusBar } from './components/StatusBar'
-import { Touchpad } from './components/Touchpad'
+import { Touchpad, type TouchpadActions } from './components/Touchpad'
 import type { HostConnection } from './connection'
+import { startFrameMonitor, type Diagnostics } from './diagnostics'
 import { loadSettings, saveSettings, type Settings } from './settings'
 
 /**
  * Default layout: status bar, a large touchpad and explicit buttons. The touchpad never moves or
  * resizes when the connection state changes; status is shown in an overlay on top of it.
  */
-export function App({ connection }: { connection: HostConnection }) {
+export function App({ connection, diagnostics }: { connection: HostConnection; diagnostics: Diagnostics }) {
   const snapshot = useSyncExternalStore(connection.subscribe, connection.getSnapshot)
+  const diagnosticsSnapshot = useSyncExternalStore(diagnostics.subscribe, diagnostics.getSnapshot)
   const [settings, setSettings] = useState<Settings>(loadSettings)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [dragLocked, setDragLocked] = useState(false)
+  const dragLockedRef = useRef(dragLocked)
   const ready = snapshot.status.kind === 'ready'
+
+  useEffect(() => {
+    dragLockedRef.current = dragLocked
+  })
 
   // When a session ends the host releases every button; mirror that in the UI so a reconnect
   // never resumes a drag the user did not start again.
@@ -25,6 +32,11 @@ export function App({ connection }: { connection: HostConnection }) {
     setWasReady(ready)
     if (!ready) setDragLocked(false)
   }
+
+  useEffect(() => {
+    connection.setDiagnostics(settings.diagnostics)
+    return settings.diagnostics ? startFrameMonitor(diagnostics) : undefined
+  }, [connection, diagnostics, settings.diagnostics])
 
   const changeDragLock = useCallback(
     (locked: boolean) => {
@@ -35,13 +47,24 @@ export function App({ connection }: { connection: HostConnection }) {
     [connection],
   )
 
-  const onTap = useCallback(
-    (fingers: 1 | 2) => {
-      if (fingers === 2) connection.click('right')
-      else if (dragLocked) changeDragLock(false)
-      else connection.click('left')
-    },
-    [connection, dragLocked, changeDragLock],
+  const touchpadActions = useMemo<TouchpadActions>(
+    () => ({
+      tap: (fingers, count) => {
+        if (fingers === 2) connection.click('right')
+        else if (dragLockedRef.current) changeDragLock(false)
+        else for (let i = 0; i < count; i++) connection.click('left')
+      },
+      // A tap-drag that starts while drag lock holds the button takes over that hold.
+      dragStart: () => {
+        if (dragLockedRef.current) setDragLocked(false)
+        else connection.button('left', 'down')
+      },
+      // If drag lock was switched on mid-drag, it owns the button now.
+      dragEnd: () => {
+        if (!dragLockedRef.current) connection.button('left', 'up')
+      },
+    }),
+    [connection, changeDragLock],
   )
 
   // Losing focus (incoming call, Control Center, app switch) ends any held button.
@@ -61,9 +84,14 @@ export function App({ connection }: { connection: HostConnection }) {
 
   return (
     <div className="app">
-      <StatusBar snapshot={snapshot} showLatency={settings.showLatency} onOpenSettings={() => setSettingsOpen(true)} />
+      <StatusBar
+        snapshot={snapshot}
+        showLatency={settings.showLatency}
+        diagnosticEvents={settings.diagnostics ? diagnosticsSnapshot.total : null}
+        onOpenSettings={() => setSettingsOpen(true)}
+      />
       <main className="pad-area">
-        <Touchpad connection={connection} settings={settings} onTap={onTap} />
+        <Touchpad connection={connection} diagnostics={diagnostics} settings={settings} actions={touchpadActions} />
         <ConnectionPanel snapshot={snapshot} connection={connection} />
       </main>
       <ButtonBar connection={connection} enabled={ready} dragLocked={dragLocked} onDragLockChange={changeDragLock} />
@@ -71,6 +99,8 @@ export function App({ connection }: { connection: HostConnection }) {
         <SettingsSheet
           settings={settings}
           snapshot={snapshot}
+          diagnostics={diagnostics}
+          diagnosticsSnapshot={diagnosticsSnapshot}
           connection={connection}
           onChange={changeSettings}
           onClose={() => setSettingsOpen(false)}

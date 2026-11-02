@@ -24,6 +24,8 @@ public sealed class ControlConnection
     private readonly PairingService _pairing;
     private readonly DeviceRegistry _devices;
     private readonly TimeProvider _time;
+    private readonly HostClock _clock;
+    private readonly HostStallMonitor _stalls;
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private readonly CancellationTokenSource _receiveDeadline = new();
     private readonly TokenBucket _motionBudget;
@@ -37,6 +39,11 @@ public sealed class ControlConnection
     private TrustedDevice? _device;
     private long _lastSeq;
 
+    // Diagnostics reported in each pong; only touched by the receive loop.
+    private long _lastMessageAt;
+    private TimeSpan _longestGap;
+    private long _pongWindowStart;
+
     internal ControlConnection(
         WebSocket socket,
         string remoteAddress,
@@ -44,7 +51,9 @@ public sealed class ControlConnection
         SessionManager sessions,
         PairingService pairing,
         DeviceRegistry devices,
-        TimeProvider time)
+        TimeProvider time,
+        HostClock clock,
+        HostStallMonitor stalls)
     {
         _socket = socket;
         RemoteAddress = remoteAddress;
@@ -53,6 +62,9 @@ public sealed class ControlConnection
         _pairing = pairing;
         _devices = devices;
         _time = time;
+        _clock = clock;
+        _stalls = stalls;
+        _pongWindowStart = clock.Now();
         _motionBudget = new TokenBucket(options.MotionRateBurst, options.MotionRatePerSecond, time);
         _controlBudget = new TokenBucket(options.ControlRateBurst, options.ControlRatePerSecond, time);
     }
@@ -95,6 +107,7 @@ public sealed class ControlConnection
             while (true)
             {
                 var (kind, length) = await ReceiveMessageAsync(buffer);
+                var receivedAt = _clock.Now();
                 switch (kind)
                 {
                     case FrameKind.Close:
@@ -113,8 +126,9 @@ public sealed class ControlConnection
                     continue; // Drain until the peer acknowledges our close frame.
                 }
 
+                TrackGap(receivedAt);
                 _receiveDeadline.CancelAfter(_options.IdleTimeout);
-                await HandleAsync(buffer.AsMemory(0, length));
+                await HandleAsync(buffer.AsMemory(0, length), receivedAt);
             }
         }
         catch (OperationCanceledException)
@@ -172,7 +186,7 @@ public sealed class ControlConnection
         }
     }
 
-    private async Task HandleAsync(ReadOnlyMemory<byte> data)
+    private async Task HandleAsync(ReadOnlyMemory<byte> data, long receivedAt)
     {
         var result = ClientMessageParser.Parse(data);
         if (!result.IsSuccess)
@@ -218,7 +232,7 @@ public sealed class ControlConnection
                 RequestClose(CloseCodes.ProtocolError, "expected pair.request or auth.request first");
                 return;
             case (_, PingMessage ping):
-                await SendAsync(new PongMessage(ping.T), Json.PongMessage);
+                await SendAsync(CreatePong(ping, receivedAt), Json.PongMessage);
                 return;
             case (Phase.Active, InputMessage input):
                 ApplyInput(input);
@@ -255,10 +269,52 @@ public sealed class ControlConnection
             case ButtonMessage button:
                 lease.SetButton(button.Button, button.State);
                 break;
+            case ZoomMessage zoom:
+                lease.Zoom(zoom.Steps);
+                break;
             case ReleaseAllMessage:
                 lease.ReleaseButtons();
                 break;
         }
+    }
+
+    /// <summary>
+    /// The pong carries host-side timing so the phone can tell network delay (and its direction) from
+    /// host stalls and slow input calls. The maxima cover the time since the previous pong.
+    /// </summary>
+    private PongMessage CreatePong(PingMessage ping, long receivedAt)
+    {
+        InputLease? lease;
+        lock (_gate)
+        {
+            lease = _lease;
+        }
+
+        var sentAt = _clock.Now();
+        var pong = new PongMessage(
+            ping.T,
+            Math.Round(_clock.ToMilliseconds(receivedAt), 2),
+            Math.Round(_clock.ToMilliseconds(sentAt), 2),
+            Math.Round(_longestGap.TotalMilliseconds, 2),
+            Math.Round(_stalls.LongestStallSince(_pongWindowStart).TotalMilliseconds, 2),
+            Math.Round((lease?.TakeSlowestCall() ?? TimeSpan.Zero).TotalMilliseconds, 2));
+        _longestGap = TimeSpan.Zero;
+        _pongWindowStart = sentAt;
+        return pong;
+    }
+
+    private void TrackGap(long receivedAt)
+    {
+        if (_lastMessageAt != 0)
+        {
+            var gap = _time.GetElapsedTime(_lastMessageAt, receivedAt);
+            if (gap > _longestGap)
+            {
+                _longestGap = gap;
+            }
+        }
+
+        _lastMessageAt = receivedAt;
     }
 
     private async Task BeginPairingAsync(PairRequestMessage request)

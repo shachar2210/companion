@@ -76,6 +76,13 @@ const center = (selector) =>
 const touch = (type, points) => cdp('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) })
 const colorScheme = (value) => cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] })
 async function screenshot(name) {
+  const overflow = await evaluate(`(() => {
+    const width = document.documentElement.clientWidth
+    if (document.documentElement.scrollWidth <= width) return null
+    const wide = [...document.querySelectorAll('body *')].find((e) => e.getBoundingClientRect().right > width + 0.5)
+    return wide ? wide.tagName + '.' + wide.className + ' ends at ' + Math.round(wide.getBoundingClientRect().right) + 'px' : 'unknown'
+  })()`)
+  if (overflow) throw new Error(`${name}: the page scrolls horizontally on a 390 px phone (${overflow})`)
   const { data } = await cdp('Page.captureScreenshot', { format: 'png' })
   writeFileSync(join(outDir, name), Buffer.from(data, 'base64'))
 }
@@ -145,15 +152,56 @@ try {
   if ((await evaluate('document.scrollingElement.scrollTop')) !== 0) throw new Error('the page itself scrolled')
   pass('two-finger drag scrolls the PC, not the page')
 
+  const tap = async (x, y) => {
+    await touch('touchStart', [[x, y]])
+    await sleep(50)
+    await touch('touchEnd', [])
+  }
+  const downs = () => host.count('[dry-run] left down')
+  const ups = () => host.count('[dry-run] left up')
+
+  let before = [downs(), ups()]
+  await tap(pad.x, pad.y)
+  await sleep(80)
+  await tap(pad.x + 3, pad.y + 2)
+  await host.waitFor(() => downs() === before[0] + 2 && ups() === before[1] + 2, 'a double click')
+  pass('double tap = double click')
+
+  before = [downs(), ups()]
+  const movesBeforeDrag = host.count('move(s)')
+  await tap(pad.x, pad.y)
+  await sleep(80)
+  await touch('touchStart', [[pad.x, pad.y]])
+  for (let i = 1; i <= 10; i++) {
+    await touch('touchMove', [[pad.x + i * 8, pad.y]])
+    await sleep(16)
+  }
+  await host.waitFor(() => downs() === before[0] + 1 && ups() === before[1], 'the drag to press the button')
+  await touch('touchEnd', [])
+  await host.waitFor(() => ups() === before[1] + 1 && host.count('move(s)') > movesBeforeDrag, 'the drag to release the button')
+  pass('tap, then touch and move = drag (one press, motion, release on lift)')
+
+  const zooms = host.count('[dry-run] zoom')
+  await touch('touchStart', [[pad.x - 40, pad.y], [pad.x + 40, pad.y]])
+  for (let i = 1; i <= 8; i++) {
+    await touch('touchMove', [[pad.x - 40 - i * 10, pad.y], [pad.x + 40 + i * 10, pad.y]])
+    await sleep(16)
+  }
+  await touch('touchEnd', [])
+  await host.waitFor(() => host.count('[dry-run] zoom +') > zooms, 'zoom steps at the host', 5000)
+  if ((await evaluate('visualViewport.scale')) !== 1) throw new Error('the page itself zoomed')
+  pass('pinch = zoom steps on the PC; the page itself did not zoom')
+
   step('Drag lock is released when the page goes away')
+  before = [downs(), ups()]
   const drag = await center('.drag-toggle')
   await touch('touchStart', [[drag.x, drag.y]])
   await touch('touchEnd', [])
-  await host.waitFor(() => host.count('[dry-run] left down') === 2, 'drag lock to press the left button')
+  await host.waitFor(() => downs() === before[0] + 1, 'drag lock to press the left button')
   await sleep(150)
   await screenshot('5-drag-lock.png')
   await cdp('Page.navigate', { url: 'about:blank' })
-  await host.waitFor(() => host.count('[dry-run] left up') === 2, 'the release after leaving the page')
+  await host.waitFor(() => ups() === before[1] + 1, 'the release after leaving the page')
   pass('leaving the page released the held button')
 
   step('Reload reconnects with the stored credential')
@@ -163,6 +211,15 @@ try {
   await sleep(300)
   await screenshot('6-settings.png')
   pass('reconnected without pairing again')
+
+  step('Diagnostics')
+  await evaluate("[...document.querySelectorAll('.toggle')].find((t) => t.textContent.startsWith('Diagnostics')).querySelector('input').click()")
+  await until("document.querySelector('.diagnostics') !== null && document.querySelector('.diag-badge') !== null", 'the diagnostics panel')
+  await until("/over \\d+ pings/.test(document.querySelector('.diagnostics').textContent)", 'pongs with host timing')
+  await sleep(1500)
+  await evaluate("document.querySelector('.diagnostics').scrollIntoView()")
+  await screenshot('7-diagnostics.png')
+  pass('diagnostics panel shows network round trips from fast pings')
 
   console.log(`\nBrowser check passed (Chromium ${browserPath.includes('msedge') ? 'Edge' : 'Chrome'}). Screenshots: ${outDir}`)
 } catch (error) {

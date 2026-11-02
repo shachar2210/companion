@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import { HostConnection } from './connection'
 import { createCredentialStore } from './credentials'
+import { Diagnostics } from './diagnostics'
 import { deviceNameFromUserAgent, takePairingToken } from './environment'
 import './styles.css'
 
@@ -11,10 +12,12 @@ const pairingToken = takePairingToken(window.location, window.history)
 
 // The connection lives outside React so rendering (and StrictMode's double effects) can never
 // open a second socket or redeem the pairing token twice.
+const diagnostics = new Diagnostics()
 const connection = new HostConnection({
   url: `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/ws`,
   deviceName: deviceNameFromUserAgent(navigator.userAgent, navigator.maxTouchPoints),
   credentials: createCredentialStore(),
+  diagnostics,
 })
 
 // iOS suspends background pages and may kill their sockets at any time. Disconnect deliberately
@@ -33,6 +36,6 @@ connection.start(pairingToken)
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App connection={connection} />
+    <App connection={connection} diagnostics={diagnostics} />
   </StrictMode>,
 )

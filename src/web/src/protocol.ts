@@ -6,6 +6,7 @@ export const PROTOCOL_VERSION = 1
 /** Largest deltas the host accepts per message; larger accumulated motion is split across messages. */
 export const MAX_POINTER_DELTA = 4096
 export const MAX_SCROLL_DELTA = 12000
+export const MAX_ZOOM_STEPS = 10
 
 export const CloseCode = {
   protocolError: 4000,
@@ -29,13 +30,23 @@ export type ClientMessage =
   | { type: 'input.pointer.move'; seq: number; dx: number; dy: number }
   | { type: 'input.button'; seq: number; button: MouseButton; state: ButtonState }
   | { type: 'input.scroll'; seq: number; dx: number; dy: number }
+  | { type: 'input.zoom'; seq: number; steps: number }
   | { type: 'input.release_all'; seq: number }
+
+/** Host timing in a pong (host monotonic ms; maxima since the previous pong). See docs/diagnostics.md. */
+export interface PongTiming {
+  receivedAt: number
+  sentAt: number
+  maxGapMs: number
+  maxStallMs: number
+  maxInputMs: number
+}
 
 export type HostMessage =
   | { type: 'pair.pending'; code: string; expiresInMs: number }
   | { type: 'pair.approved'; deviceId: string; secret: string }
   | { type: 'session.ready'; sessionId: string; hostName: string; heartbeatIntervalMs: number; idleTimeoutMs: number }
-  | { type: 'pong'; t: number }
+  | ({ type: 'pong'; t: number } & PongTiming)
 
 export type ParseError = 'malformed' | 'unsupported_version' | 'unknown_type' | 'invalid_field'
 
@@ -78,8 +89,15 @@ export function parseHostMessage(raw: string): ParseResult {
         : fail('invalid_field')
     }
     case 'pong': {
-      const { t } = value
-      return typeof t === 'number' && Number.isFinite(t) ? ok({ type: 'pong', t }) : fail('invalid_field')
+      const { t, receivedAt, sentAt, maxGapMs, maxStallMs, maxInputMs } = value
+      return isFiniteNumber(t) &&
+        isFiniteNumber(receivedAt) &&
+        isFiniteNumber(sentAt) &&
+        isFiniteNumber(maxGapMs) &&
+        isFiniteNumber(maxStallMs) &&
+        isFiniteNumber(maxInputMs)
+        ? ok({ type: 'pong', t, receivedAt, sentAt, maxGapMs, maxStallMs, maxInputMs })
+        : fail('invalid_field')
     }
     default:
       return typeof value.type === 'string' ? fail('unknown_type') : fail('invalid_field')
@@ -96,6 +114,10 @@ function fail(error: ParseError): ParseResult {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
 }
 
 function isPositiveInteger(value: unknown): value is number {

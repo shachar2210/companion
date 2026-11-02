@@ -22,11 +22,31 @@ Setup: `npm run dev` on the PC (real input). For a first look without moving the
 - [ ] One-finger movement moves the cursor smoothly in all directions, with no jumps at the start of a movement.
 - [ ] Slow movement allows pixel-precise positioning; fast flicks cross the screen.
 - [ ] Tap = left click, without nudging the cursor (try small icons, e.g. window close buttons).
-- [ ] Double-tap = double-click (open a desktop folder).
-- [ ] Two-finger tap = right click (context menu appears).
+      The click comes ~0.2 s after the tap (double-tap-to-drag window). Note whether the delay is bothersome.
+- [ ] Double-tap = double-click (open a desktop folder); also a *slow* double tap; triple-tap selects a line of text.
+- [ ] Two-finger tap = right click (context menu appears), without delay.
 - [ ] Left/Right buttons click; holding **Left** while moving with another finger drags a window.
 - [ ] **Drag lock**: lock, move a window with one finger, tap the pad (or Drag lock again) to drop.
 - [ ] Long press on the pad does nothing (no text selection, no callout, no context menu).
+- [ ] Settings › Double-tap to drag **off** → taps click immediately; double-tap still double-clicks.
+
+## 2b. Double-tap-and-drag (M0.5)
+
+- [ ] Tap, then touch again and move: drags a window by its title bar (the window moves, it is **not** maximized).
+- [ ] Same on text: selects character by character (not word by word); lifting the finger ends the selection.
+- [ ] Drag a desktop or Explorer icon onto a folder; drag a slider or scrollbar thumb.
+- [ ] Tap, touch and hold still for ~2 s, then move: still drags.
+- [ ] During a tap-drag, put a second finger on the pad: the drag continues; lifting the dragging finger ends it.
+- [ ] Tap then quickly start moving the pointer elsewhere (lands far from the tap): just a click, then normal pointing.
+- [ ] With Drag lock on, tap-drag: continues the held drag; lifting ends it and Drag lock turns off.
+
+## 2c. Pinch-to-zoom (M0.5)
+
+- [ ] Spread two fingers in a browser page, an Office/PDF document and VS Code: zooms in step by step; pinch: zooms out.
+- [ ] Note which apps react and which don't; note that zoom centers on the mouse pointer, not between the fingers.
+- [ ] Two-finger scrolling with slightly converging/diverging fingers **never** zooms.
+- [ ] The Safari page itself never zooms when pinching on the pad (pinching outside the pad may zoom the page; that's allowed).
+- [ ] After zooming, Ctrl is not stuck (typing a letter in a text field types the letter, no shortcut fires).
 
 ## 3. Scrolling and browser gesture conflicts
 
@@ -45,8 +65,8 @@ Setup: `npm run dev` on the PC (real input). For a first look without moving the
 
 ## 5. Interruptions (stuck-button checks)
 
-For each case, start a drag (hold Left or use Drag lock), then trigger the interruption, then
-check on the PC that **no mouse button is still held** (click elsewhere and see whether a drag continues).
+For each case, start a drag (hold Left, use Drag lock, **and** a double-tap-drag), then trigger the
+interruption, then check on the PC that **no mouse button is still held** (click elsewhere and see whether a drag continues).
 
 - [ ] Open Control Center mid-drag.
 - [ ] Pull down Notification Center mid-drag.
@@ -70,6 +90,10 @@ check on the PC that **no mouse button is still held** (click elsewhere and see 
       (Settings › Bluetooth & devices › Mouse › Additional mouse settings › Pointer Options). Note which defaults feel right.
 - [ ] Optional: film the phone and monitor at 120/240 fps to estimate end-to-end latency (touch → cursor).
 - [ ] Note any stutter, bursts or lag spikes, and whether they correlate with idle periods (Wi-Fi power save).
+- [ ] **Freezes:** run the host with `npm.cmd run dev -- --diagnostics`, turn on Settings › Diagnostics, use the
+      pad until a freeze happens, then screenshot the Diagnostics panel and note the console's `[diag]` lines.
+      Note the time of each freeze (are they periodic, e.g. every ~60 s?), whether the laptop was on battery,
+      and the Wi-Fi band. See [diagnostics.md](diagnostics.md) for how to read the results.
 
 ## 8. Security spot checks
 

@@ -36,7 +36,9 @@ public sealed class CompanionServer : IAsyncDisposable
         _app = app;
         _options = options;
         _time = time;
-        Input = new InputDispatcher(input);
+        Clock = new HostClock(time);
+        StallMonitor = new HostStallMonitor(time);
+        Input = new InputDispatcher(input, time);
         Pairing = new PairingService(time, options.PairingTicketLifetime);
         Devices = new DeviceRegistry(time, options.DeviceTrustLifetime, options.MaxTrustedDevices);
         Sessions = new SessionManager(Input, options.MaxConnections);
@@ -50,6 +52,11 @@ public sealed class CompanionServer : IAsyncDisposable
     public DeviceRegistry Devices { get; }
 
     public SessionManager Sessions { get; }
+
+    public HostClock Clock { get; }
+
+    /// <summary>Detects host stalls (GC, CPU starvation); reported in pongs and, optionally, on the console.</summary>
+    public HostStallMonitor StallMonitor { get; }
 
     /// <summary>The origin phones load the client from, e.g. <c>http://192.168.1.18:47615/</c>. Valid after start.</summary>
     public Uri BaseUri { get; private set; }
@@ -133,6 +140,7 @@ public sealed class CompanionServer : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await _app.DisposeAsync();
+        StallMonitor.Dispose();
         Input.ReleaseAll();
     }
 
@@ -219,7 +227,7 @@ public sealed class CompanionServer : IAsyncDisposable
         {
             using var socket = await context.WebSockets.AcceptWebSocketAsync();
             var remote = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-            var connection = new ControlConnection(socket, remote, _options, Sessions, Pairing, Devices, _time);
+            var connection = new ControlConnection(socket, remote, _options, Sessions, Pairing, Devices, _time, Clock, StallMonitor);
             await connection.RunAsync();
         }
         finally

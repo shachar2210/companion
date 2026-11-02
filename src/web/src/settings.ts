@@ -7,7 +7,11 @@ export interface Settings {
   scrollSpeed: number
   /** Content follows the fingers, as on iOS. */
   naturalScroll: boolean
+  /** Tap, then touch again and move to drag. Single-tap clicks then wait briefly for a second touch. */
+  tapToDrag: boolean
   showLatency: boolean
+  /** Freeze diagnostics (pings 4x per second while on). */
+  diagnostics: boolean
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -15,7 +19,9 @@ export const DEFAULT_SETTINGS: Settings = {
   acceleration: 1,
   scrollSpeed: 2.5,
   naturalScroll: true,
+  tapToDrag: true,
   showLatency: true,
+  diagnostics: false,
 }
 
 export const SETTING_RANGES = {
@@ -51,7 +57,9 @@ export function sanitize(value: unknown): Settings {
     acceleration: inRange(v.acceleration, SETTING_RANGES.acceleration, DEFAULT_SETTINGS.acceleration),
     scrollSpeed: inRange(v.scrollSpeed, SETTING_RANGES.scrollSpeed, DEFAULT_SETTINGS.scrollSpeed),
     naturalScroll: typeof v.naturalScroll === 'boolean' ? v.naturalScroll : DEFAULT_SETTINGS.naturalScroll,
+    tapToDrag: typeof v.tapToDrag === 'boolean' ? v.tapToDrag : DEFAULT_SETTINGS.tapToDrag,
     showLatency: typeof v.showLatency === 'boolean' ? v.showLatency : DEFAULT_SETTINGS.showLatency,
+    diagnostics: typeof v.diagnostics === 'boolean' ? v.diagnostics : DEFAULT_SETTINGS.diagnostics,
   }
 }
 

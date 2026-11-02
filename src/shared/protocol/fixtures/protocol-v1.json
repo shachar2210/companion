@@ -26,6 +26,8 @@
       { "name": "middle button up", "message": { "v": 1, "type": "input.button", "seq": 106, "button": "middle", "state": "up" } },
       { "name": "scroll", "message": { "v": 1, "type": "input.scroll", "seq": 107, "dx": 0, "dy": -80 } },
       { "name": "release all", "message": { "v": 1, "type": "input.release_all", "seq": 108 } },
+      { "name": "zoom in one step", "message": { "v": 1, "type": "input.zoom", "seq": 110, "steps": 1 } },
+      { "name": "zoom out three steps", "message": { "v": 1, "type": "input.zoom", "seq": 111, "steps": -3 } },
       { "name": "ping", "message": { "v": 1, "type": "ping", "t": 84512.25 } },
       { "name": "unknown fields are ignored", "extraFields": true, "message": { "v": 1, "type": "input.pointer.move", "seq": 109, "dx": 1, "dy": 1, "future": { "x": 1 } } }
     ],
@@ -49,6 +51,9 @@
       { "name": "unknown button", "raw": "{\"v\":1,\"type\":\"input.button\",\"seq\":1,\"button\":\"back\",\"state\":\"down\"}", "error": "invalid_field" },
       { "name": "invalid button state", "raw": "{\"v\":1,\"type\":\"input.button\",\"seq\":1,\"button\":\"left\",\"state\":\"pressed\"}", "error": "invalid_field" },
       { "name": "scroll out of range", "raw": "{\"v\":1,\"type\":\"input.scroll\",\"seq\":1,\"dx\":0,\"dy\":12001}", "error": "invalid_field" },
+      { "name": "zoom by zero steps", "raw": "{\"v\":1,\"type\":\"input.zoom\",\"seq\":1,\"steps\":0}", "error": "invalid_field" },
+      { "name": "fractional zoom steps", "raw": "{\"v\":1,\"type\":\"input.zoom\",\"seq\":1,\"steps\":1.5}", "error": "invalid_field" },
+      { "name": "zoom steps out of range", "raw": "{\"v\":1,\"type\":\"input.zoom\",\"seq\":1,\"steps\":11}", "error": "invalid_field" },
       { "name": "short pairing token", "raw": "{\"v\":1,\"type\":\"pair.request\",\"token\":\"abc\",\"deviceName\":\"iPhone\"}", "error": "invalid_field" },
       { "name": "pairing token with non-base64url characters", "raw": "{\"v\":1,\"type\":\"pair.request\",\"token\":\"q3Jx9Vb2LmT0yKf8Hc1s+/==\",\"deviceName\":\"iPhone\"}", "error": "invalid_field" },
       { "name": "blank device name", "raw": "{\"v\":1,\"type\":\"pair.request\",\"token\":\"q3Jx9Vb2LmT0yKf8Hc1sZw\",\"deviceName\":\"   \"}", "error": "invalid_field" },
@@ -64,7 +69,7 @@
       { "name": "pairing pending", "message": { "v": 1, "type": "pair.pending", "code": "482913", "expiresInMs": 60000 } },
       { "name": "pairing approved", "message": { "v": 1, "type": "pair.approved", "deviceId": "Xk2pQ7vN0aLm4RtY8sWc1g", "secret": "Jb7Kq2Lx9Vn4Pz8Wm1Rt5Ys3Hd6Fg0Ac2Ue9Io7Mk4Q" } },
       { "name": "session ready", "message": { "v": 1, "type": "session.ready", "sessionId": "s1", "hostName": "DESKTOP-1", "heartbeatIntervalMs": 2000, "idleTimeoutMs": 7000 } },
-      { "name": "pong", "message": { "v": 1, "type": "pong", "t": 84512.25 } }
+      { "name": "pong with host timing", "message": { "v": 1, "type": "pong", "t": 84512.25, "receivedAt": 120034.12, "sentAt": 120034.15, "maxGapMs": 16.7, "maxStallMs": 0, "maxInputMs": 0.04 } }
     ],
     "invalid": [
       { "name": "malformed JSON", "raw": "{", "error": "malformed" },
@@ -73,7 +78,8 @@
       { "name": "unknown type", "raw": "{\"v\":1,\"type\":\"surprise\"}", "error": "unknown_type" },
       { "name": "pairing code that is not six digits", "raw": "{\"v\":1,\"type\":\"pair.pending\",\"code\":\"12ab56\",\"expiresInMs\":60000}", "error": "invalid_field" },
       { "name": "session ready without heartbeat interval", "raw": "{\"v\":1,\"type\":\"session.ready\",\"sessionId\":\"s1\",\"hostName\":\"PC\",\"idleTimeoutMs\":7000}", "error": "invalid_field" },
-      { "name": "pong with string timestamp", "raw": "{\"v\":1,\"type\":\"pong\",\"t\":\"1\"}", "error": "invalid_field" }
+      { "name": "pong with string timestamp", "raw": "{\"v\":1,\"type\":\"pong\",\"t\":\"1\",\"receivedAt\":1,\"sentAt\":1,\"maxGapMs\":0,\"maxStallMs\":0,\"maxInputMs\":0}", "error": "invalid_field" },
+      { "name": "pong without host timing", "raw": "{\"v\":1,\"type\":\"pong\",\"t\":1}", "error": "invalid_field" }
     ]
   }
 }

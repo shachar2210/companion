@@ -93,6 +93,7 @@ public static class ClientMessageParser
                 "input.button" => new ButtonMessage(fields.Seq(), fields.Choice("button", Buttons), fields.Choice("state", States)),
                 "input.scroll" => new ScrollMessage(
                     fields.Seq(), fields.Number("dx", ProtocolConstants.MaxScrollDelta), fields.Number("dy", ProtocolConstants.MaxScrollDelta)),
+                "input.zoom" => new ZoomMessage(fields.Seq(), fields.NonZeroInteger("steps", ProtocolConstants.MaxZoomSteps)),
                 "input.release_all" => new ReleaseAllMessage(fields.Seq()),
                 _ => null,
             };
@@ -138,6 +139,20 @@ public static class ClientMessageParser
             }
 
             return Fail<double>($"'{name}' must be a finite number within the allowed range");
+        }
+
+        public int NonZeroInteger(string name, int maxMagnitude)
+        {
+            if (root.TryGetProperty(name, out var element)
+                && element.ValueKind == JsonValueKind.Number
+                && element.TryGetInt32(out var value)
+                && value != 0
+                && Math.Abs(value) <= maxMagnitude)
+            {
+                return value;
+            }
+
+            return Fail<int>($"'{name}' must be a non-zero integer within the allowed range");
         }
 
         public T Choice<T>(string name, Dictionary<string, T> allowed)

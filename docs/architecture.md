@@ -45,8 +45,12 @@ The rule from the spec: **motion is lossy, button transitions are reliable, clea
   (down while down, up while up) are not sent. A release that Windows rejects stays "held" and is retried.
 - **Release triggers.** Socket close or error; idle timeout (no ping for 7 s); session replaced;
   revocation; rate-limit violation; host shutdown (including Ctrl+C and process exit). On the phone:
-  `pointercancel` on a held button, page hidden (`visibilitychange`/`pagehide`), window blur,
-  disconnect (UI state reset, so a reconnect never resumes a drag).
+  `pointercancel` on a held button or during a tap-drag, page hidden (`visibilitychange`/`pagehide`),
+  window blur, disconnect (UI state reset, so a reconnect never resumes a drag).
+- **Zoom** never holds a key between messages: each step is one atomic `SendInput` batch
+  (Ctrl↓, wheel notch, Ctrl↑), so it adds no new stuck-key state. See [gestures.md](gestures.md).
+- **Console output** goes through a queue drained by its own thread, so a session's receive loop or
+  the dispatcher never waits on the console (a mouse selection in a classic console pauses output).
 
 ## Session lifecycle and threading
 
@@ -67,7 +71,10 @@ decides. `InputDispatcher` serializes all injection behind one lock (SendInput i
 | Credential sent in the first socket message | Browsers cannot set WebSocket headers; query strings leak into logs; cookies invite cross-site socket hijacking. | With TLS in M1, this is the standard bearer pattern. |
 | Trust kept in memory only (12 h) | No permanent controller in a dev build; host restart means pairing again. | Persistent, revocable trust store in M1. |
 | Bind loopback + the one primary LAN address | Not 0.0.0.0: avoids exposure on VPN, virtual and public adapters. | Re-detect on network change in M1. |
-| Explicit Left/Right/Drag lock before gesture drag | Spec: reliable baseline first; gesture drag after hardware testing. | M1, after iPhone testing. |
+| Explicit Left/Right/Drag lock before gesture drag | Spec: reliable baseline first; gesture drag after hardware testing. | Done in M0.5: double-tap-and-drag added; Drag lock kept as an alternative. |
+| Double-tap-to-drag delays single clicks by 220 ms (M0.5) | A drag must start as a single press; an immediate first click would turn tap-drag into a double click (title bar maximizes, text selects words). | Setting to turn off; tune the window after more device testing. |
+| Pinch → Ctrl + wheel notches (M0.5) | Works in most zoomable Windows apps, no driver, atomic batches keep the stuck-key guarantees. Stepwise and centered on the pointer. | Touch injection or a virtual precision touchpad for smooth, finger-centered zoom. |
+| Additive protocol changes stay in v1 (M0.5) | Host and client ship together; the host is always at least as new as its page. | Bump when clients can be newer than hosts. |
 | Newest session wins; replaced client stays stopped | Reconnects must work even when the host has not noticed a dead socket; tabs must not fight. | Multiple controllers later; protocol already identifies devices. |
 | Host serves the web client | Same origin for page and socket; versions always match. | Depends on the HTTPS decision ([https-trusted-origin.md](https-trusted-origin.md)). |
 
@@ -75,11 +82,11 @@ decides. `InputDispatcher` serializes all injection behind one lock (SendInput i
 
 | Risk | Why it matters | How to verify | Status |
 |---|---|---|---|
-| iOS Safari gesture conflicts (edge-swipe back, long-press callout, double-tap zoom, rubber-banding) | Could steal touches or move the page | iPhone checklist §3 | Mitigated in CSS (`touch-action: none` on the pad only, no selection/callout, 16 px gutters, `overscroll-behavior: none`); **untested on iPhone** |
+| iOS Safari gesture conflicts (edge-swipe back, long-press callout, double-tap zoom, rubber-banding, page pinch-zoom) | Could steal touches or move the page | iPhone checklist §3 | Mitigated (`touch-action: none` on the pad only, no selection/callout, 16 px gutters, `overscroll-behavior: none`, Safari gesture events cancelled on the pad). Basic touchpad use worked on the owner's iPhone; pinch and tap-drag **not yet tested on iPhone** |
 | `pointercancel` from iOS (Control Center, calls, notifications) | A held button must not stick | Checklist §5 | Handled in code and unit tests; **untested on iPhone** |
 | Pointer acceleration stacking | This PC has "Enhance pointer precision" on (`MouseSpeed=1`); Windows accelerates injected relative motion again | Compare EPP on/off (checklist §7) | Open |
-| Wi-Fi latency and power-save jitter on the phone | Smoothness | Read median/p95 RTT in Settings; subjective feel | Instrumented; loopback RTT p50 ≈ 0.3 ms proves host overhead is negligible; **Wi-Fi unmeasured** |
-| Firewall and network profile | The dev PC's Wi-Fi is set to **Public**, so inbound connections are likely blocked | First run on the LAN | Host detects and explains this at startup; see development.md |
+| Wi-Fi latency and power-save jitter on the phone | Smoothness; the owner saw occasional 1-2 s freezes | Settings › Diagnostics ([diagnostics.md](diagnostics.md)) | Diagnostics added in M0.5 (direction-aware network delay, phone page stalls, host stalls, slow SendInput); **cause not yet identified** |
+| Firewall and network profile | The dev PC's Wi-Fi is set to **Public** | First run on the LAN | Resolved: the firewall prompt created a Public allow rule, so it worked. The host now reports the rule and the exposure ([security.md](security.md#network-exposure)). |
 | Third-party security software | A corporate VPN/endpoint-security client (with firewall filter drivers) is installed on the dev PC and may block LAN traffic, especially while connected | First run on the LAN | Open |
 | UIPI / secure desktop | Injected input cannot reach elevated windows, UAC prompts or the lock screen | Try Task Manager, UAC prompt | Documented; untested |
 | Trusted HTTPS for a LAN device | Needed for Clipboard API, WebCrypto, PWA features and confidentiality | Spike (see HTTPS doc) | Release-blocking for sensitive features; analysis done, no implementation |

@@ -1,8 +1,8 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 using Companion.Core.Networking;
 using Companion.Core.Pairing;
-using Companion.Windows.Networking;
 using QRCoder;
 
 namespace Companion.Host;
@@ -11,7 +11,10 @@ internal sealed record ConsoleCommands(Action NewPairingCode, Action ListDevices
 
 /// <summary>
 /// The M0 developer console: security banner, pairing QR code, approval prompts and single-key
-/// commands. A tray UI replaces this in M1. All writes are serialized so lines never interleave.
+/// commands. A tray UI replaces this in M1.
+/// Output goes through a queue drained by one writer thread, so no caller (in particular a session's
+/// receive loop or the input dispatcher) ever blocks on the console; in a classic console window, a
+/// mouse selection pauses all output until it ends.
 /// </summary>
 internal sealed class ConsoleUi
 {
@@ -19,14 +22,46 @@ internal sealed class ConsoleUi
 
     private readonly Lock _gate = new();
     private readonly List<PairingAttempt> _approvals = [];
+    private readonly BlockingCollection<Action> _output = [];
 
-    public void Info(string text) => Line(text);
+    public ConsoleUi()
+    {
+        var writer = new Thread(() =>
+        {
+            foreach (var write in _output.GetConsumingEnumerable())
+            {
+                write();
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "Console output",
+        };
+        writer.Start();
+    }
 
-    public void Success(string text) => Line(text, ConsoleColor.Green);
+    public void Info(string text) => Post(() => Console.WriteLine(text));
 
-    public void Warn(string text) => Line(text, ConsoleColor.Yellow);
+    public void Success(string text) => Post(() => Write(ConsoleColor.Green, text + Environment.NewLine));
 
-    public void Error(string text) => Line(text, ConsoleColor.Red);
+    public void Warn(string text) => Post(() => Write(ConsoleColor.Yellow, text + Environment.NewLine));
+
+    public void Error(string text) => Post(() => Write(ConsoleColor.Red, text + Environment.NewLine));
+
+    /// <summary>Diagnostics output (enabled with --diagnostics). Never contains input contents or trajectories.</summary>
+    public void Diagnostic(string text)
+    {
+        var stamp = DateTime.Now.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture);
+        Post(() => Write(ConsoleColor.DarkGray, $"  [diag {stamp}] {text}{Environment.NewLine}"));
+    }
+
+    /// <summary>Waits (briefly) until everything queued so far is written, e.g. before the process exits.</summary>
+    public void Flush()
+    {
+        using var written = new ManualResetEventSlim();
+        Post(written.Set);
+        written.Wait(TimeSpan.FromSeconds(2));
+    }
 
     public void ShowInsecureTransportRefusal()
     {
@@ -36,91 +71,78 @@ internal sealed class ConsoleUi
         Info(HostCommandLine.Usage);
     }
 
-    public void ShowStartup(Uri baseUri, LanEndpoint endpoint, bool dryRun, bool webClientAvailable, NetworkProfile? profile)
+    public void ShowStartup(Uri baseUri, LanEndpoint endpoint, bool dryRun, bool webClientAvailable, IReadOnlyList<AdviceLine> networkNotes) => Post(() =>
     {
-        lock (_gate)
-        {
-            Console.WriteLine();
-            Console.WriteLine("  Companion host · M0 development build");
-            Console.WriteLine();
-            Write(ConsoleColor.Yellow, """
-                  ⚠ DEVELOPMENT ONLY: UNENCRYPTED HTTP ON YOUR LOCAL NETWORK
-                    • The pairing token, the device secret and all input travel unencrypted.
-                    • Anyone who can watch or tamper with this network's traffic could control this PC.
-                    • Use only on a private network you trust. Clipboard and file transfer are not available.
+        Console.WriteLine();
+        Console.WriteLine("  Companion host · M0 development build");
+        Console.WriteLine();
+        Write(ConsoleColor.Yellow, """
+              ⚠ DEVELOPMENT ONLY: UNENCRYPTED HTTP ON YOUR LOCAL NETWORK
+                • The pairing token, the device secret and all input travel unencrypted.
+                • Anyone who can watch or tamper with this network's traffic could control this PC.
+                • Use only on a private network you trust. Clipboard and file transfer are not available.
 
-                """);
-            Console.WriteLine();
-            var network = endpoint.IsLoopback ? "this PC only" : $"{endpoint.InterfaceName}, /{endpoint.PrefixLength}";
-            Console.WriteLine($"  Listening   {baseUri.GetLeftPart(UriPartial.Authority)}   ({network})");
-            if (dryRun)
+            """);
+        Console.WriteLine();
+        var network = endpoint.IsLoopback ? "this PC only" : $"{endpoint.InterfaceName}, /{endpoint.PrefixLength}";
+        Console.WriteLine($"  Listening   {baseUri.GetLeftPart(UriPartial.Authority)}   ({network})");
+        if (dryRun)
+        {
+            Write(ConsoleColor.Cyan, "  Input       DRY RUN: input is NOT injected into Windows\n");
+        }
+        else
+        {
+            Console.WriteLine("  Input       Windows SendInput (mouse, Ctrl+wheel zoom)");
+        }
+
+        if (!webClientAvailable)
+        {
+            Write(ConsoleColor.Red, "  Web client  NOT BUILT: run `npm run build` in the repository root, then restart.\n");
+        }
+
+        foreach (var note in networkNotes)
+        {
+            if (note.IsWarning)
             {
-                Write(ConsoleColor.Cyan, "  Input       DRY RUN: input is NOT injected into Windows\n");
+                Write(ConsoleColor.Yellow, $"  {note.Text}\n");
             }
             else
             {
-                Console.WriteLine("  Input       Windows SendInput (mouse)");
+                Console.WriteLine($"  {note.Text}");
             }
-
-            if (!webClientAvailable)
-            {
-                Write(ConsoleColor.Red, "  Web client  NOT BUILT: run `npm run build` in the repository root, then restart.\n");
-            }
-
-            if (profile is { Category: NetworkCategory.Public })
-            {
-                Console.WriteLine();
-                Write(ConsoleColor.Yellow, $"""
-                      ⚠ Windows treats the network "{profile.Name}" as Public, so Windows Firewall will
-                        probably block your phone. If this is your trusted home network, open Settings ›
-                        Network & internet › Wi-Fi (or Ethernet) › "{profile.Name}" and set "Network
-                        profile type" to Private. Then allow Companion.Host on Private networks only
-                        when Windows asks. Do not allow it on Public networks.
-                    """);
-            }
-            else if (profile is not null)
-            {
-                Console.WriteLine($"  Network     \"{profile.Name}\" ({profile.Category}). If Windows Firewall asks, allow Private networks only.");
-            }
-
-            Console.WriteLine();
         }
-    }
 
-    public void ShowPairingCode(Uri pairingUri, DateTimeOffset expiresAt)
+        Console.WriteLine();
+    });
+
+    public void ShowPairingCode(Uri pairingUri, DateTimeOffset expiresAt) => Post(() =>
     {
-        lock (_gate)
-        {
-            var expires = expiresAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
-            Console.WriteLine($"  Scan with the iPhone camera to pair (single use, valid until {expires}):");
-            Console.WriteLine();
-            WriteQrCode(pairingUri.AbsoluteUri);
-            Console.WriteLine();
-            Console.WriteLine($"  {pairingUri.AbsoluteUri}");
-            Console.WriteLine();
-            Console.WriteLine($"  {Keys}");
-            Console.WriteLine();
-        }
-    }
+        var expires = expiresAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
+        Console.WriteLine($"  Scan with the iPhone camera to pair (single use, valid until {expires}):");
+        Console.WriteLine();
+        WriteQrCode(pairingUri.AbsoluteUri);
+        Console.WriteLine();
+        Console.WriteLine($"  {pairingUri.AbsoluteUri}");
+        Console.WriteLine();
+        Console.WriteLine($"  {Keys}");
+        Console.WriteLine();
+    });
 
-    public void ShowDevices(IReadOnlyList<TrustedDevice> devices, string? activeDeviceId)
+    public void ShowDevices(IReadOnlyList<TrustedDevice> devices, string? activeDeviceId) => Post(() =>
     {
-        lock (_gate)
+        if (devices.Count == 0)
         {
-            if (devices.Count == 0)
-            {
-                Console.WriteLine("  No paired devices.");
-                return;
-            }
-
-            foreach (var device in devices)
-            {
-                var active = device.DeviceId == activeDeviceId ? "  [connected]" : string.Empty;
-                var until = device.ExpiresAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
-                Console.WriteLine($"  • {device.Name} (trusted until {until}){active}");
-            }
+            Console.WriteLine("  No paired devices.");
+            return;
         }
-    }
+
+        foreach (var device in devices)
+        {
+            var active = device.DeviceId == activeDeviceId ? "  [connected]" : string.Empty;
+            var until = device.ExpiresAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
+            Console.WriteLine($"  • {device.Name} (trusted until {until}){active}");
+        }
+    });
 
     /// <summary>Queues an approval prompt. Prompts are answered one at a time with Y/N.</summary>
     public void OnPairingRequested(PairingAttempt attempt)
@@ -130,7 +152,7 @@ internal sealed class ConsoleUi
             _approvals.Add(attempt);
             if (_approvals.Count == 1)
             {
-                WritePrompt(attempt);
+                Post(() => WritePrompt(attempt));
             }
         }
 
@@ -156,6 +178,8 @@ internal sealed class ConsoleUi
         };
         thread.Start();
     }
+
+    private void Post(Action write) => _output.Add(write);
 
     private void Handle(char key, ConsoleCommands commands)
     {
@@ -194,10 +218,19 @@ internal sealed class ConsoleUi
 
     private void OnPairingDecided(PairingAttempt attempt, PairingDecision decision)
     {
+        PairingAttempt? next = null;
         lock (_gate)
         {
             var wasPrompted = _approvals.Count > 0 && ReferenceEquals(_approvals[0], attempt);
             _approvals.Remove(attempt);
+            if (wasPrompted && _approvals.Count > 0)
+            {
+                next = _approvals[0];
+            }
+        }
+
+        Post(() =>
+        {
             switch (decision)
             {
                 case PairingDecision.Approved:
@@ -214,11 +247,11 @@ internal sealed class ConsoleUi
                     break;
             }
 
-            if (wasPrompted && _approvals.Count > 0)
+            if (next is not null)
             {
-                WritePrompt(_approvals[0]);
+                WritePrompt(next);
             }
-        }
+        });
     }
 
     private static void WritePrompt(PairingAttempt attempt)
@@ -230,21 +263,6 @@ internal sealed class ConsoleUi
                 Check that the phone shows the code {code}, then approve:  [Y] approve   [N] deny
 
             """);
-    }
-
-    private void Line(string text, ConsoleColor? color = null)
-    {
-        lock (_gate)
-        {
-            if (color is { } c)
-            {
-                Write(c, text + Environment.NewLine);
-            }
-            else
-            {
-                Console.WriteLine(text);
-            }
-        }
     }
 
     private static void Write(ConsoleColor color, string text)

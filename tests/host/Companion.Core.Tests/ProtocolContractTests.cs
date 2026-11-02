@@ -140,6 +140,10 @@ public sealed class ProtocolContractTests
                 Assert.Equal(expected.GetProperty("button").GetString(), button.Button.ToString().ToLowerInvariant());
                 Assert.Equal(expected.GetProperty("state").GetString() == "down" ? ButtonState.Down : ButtonState.Up, button.State);
                 break;
+            case ZoomMessage zoom:
+                Assert.Equal(expected.GetProperty("seq").GetInt64(), zoom.Seq);
+                Assert.Equal(expected.GetProperty("steps").GetInt32(), zoom.Steps);
+                break;
             case ReleaseAllMessage release:
                 Assert.Equal(expected.GetProperty("seq").GetInt64(), release.Seq);
                 break;

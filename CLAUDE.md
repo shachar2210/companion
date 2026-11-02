@@ -5,6 +5,7 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
 
 ## Commands (run from the repo root)
 
+- In PowerShell the default execution policy blocks `npm.ps1`: use `npm.cmd` (or run from Bash).
 - `npm install`: once (npm workspaces; `src/web` is the only workspace).
 - `npm test`: all tests (.NET via `scripts/dotnet.mjs`, then web typecheck + oxlint + vitest).
 - `npm run smoke` / `npm run check:browser`: end-to-end checks of the real host (dry run, loopback).
@@ -17,6 +18,11 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
 - Motion/scroll are lossy; button transitions are never dropped or reordered. The client flushes
   pending motion before a button; the host closes the session rather than drop a reliable message.
 - Every session-ending path releases held buttons (`InputLease` disposal in `InputDispatcher`).
+  Gesture drags end (and release) on pointercancel and lost capture; zoom never holds a key between
+  messages (one atomic Ctrl+wheel `SendInput` batch).
+- The owner confirmed the pointer feel on a real iPhone: don't change pointer math, defaults or the
+  one-finger path without evidence (see `docs/diagnostics.md` for freeze investigation).
+- Never write to the console from the input path synchronously; use `ConsoleUi` (queued output).
 - Protocol changes start in `src/shared/protocol/fixtures/protocol-v1.json`; C# and TS contract tests must pass.
 - No unauthenticated input; the first socket message is `pair.request` or `auth.request`.
 - The dev transport is HTTP: no clipboard, file or other sensitive features until trusted HTTPS

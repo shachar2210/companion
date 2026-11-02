@@ -24,7 +24,19 @@ public sealed record PairApprovedMessage(string DeviceId, string Secret) : HostM
 public sealed record SessionReadyMessage(string SessionId, string HostName, int HeartbeatIntervalMs, int IdleTimeoutMs)
     : HostMessage("session.ready");
 
-public sealed record PongMessage(double T) : HostMessage("pong");
+/// <summary>
+/// Heartbeat reply with host-side timing for diagnostics. <paramref name="ReceivedAt"/> and
+/// <paramref name="SentAt"/> are host monotonic milliseconds (only differences are meaningful); the
+/// maxima cover the time since the previous pong on this connection.
+/// </summary>
+/// <param name="T">The client's ping timestamp, echoed.</param>
+/// <param name="ReceivedAt">When the host received the ping.</param>
+/// <param name="SentAt">When the host sent this pong.</param>
+/// <param name="MaxGapMs">Longest silence between two messages from this client.</param>
+/// <param name="MaxStallMs">Longest host scheduling stall (GC pauses, CPU starvation).</param>
+/// <param name="MaxInputMs">Slowest OS input call (SendInput) made for this client.</param>
+public sealed record PongMessage(double T, double ReceivedAt, double SentAt, double MaxGapMs, double MaxStallMs, double MaxInputMs)
+    : HostMessage("pong");
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(PairPendingMessage))]

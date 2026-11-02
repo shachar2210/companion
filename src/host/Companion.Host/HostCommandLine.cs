@@ -10,7 +10,8 @@ internal sealed record HostCommandLine(
     bool ShowHelp,
     IPAddress? Address,
     int Port,
-    string? WebRoot)
+    string? WebRoot,
+    bool Diagnostics = false)
 {
     public const string Usage = """
         Usage: Companion.Host --insecure-dev-http [options]
@@ -21,13 +22,14 @@ internal sealed record HostCommandLine(
                                private LAN address). Use 127.0.0.1 to accept this PC only.
           --port <port>        TCP port (default: 47615). 0 picks a free port (loopback only).
           --dry-run            Do not inject input; print button events and motion counts instead.
+          --diagnostics        Print host-side stalls and slow input calls (see docs/diagnostics.md).
           --web-root <dir>     Directory containing the built web client (default: auto-detect).
           -h, --help           Show this help.
         """;
 
     public static bool TryParse(IReadOnlyList<string> args, out HostCommandLine result, out string? error)
     {
-        bool insecure = false, dryRun = false, help = false;
+        bool insecure = false, dryRun = false, help = false, diagnostics = false;
         IPAddress? address = null;
         var port = CompanionServerOptions.DefaultPort;
         string? webRoot = null;
@@ -43,6 +45,9 @@ internal sealed record HostCommandLine(
                     break;
                 case "--dry-run":
                     dryRun = true;
+                    break;
+                case "--diagnostics":
+                    diagnostics = true;
                     break;
                 case "-h" or "--help" or "/?":
                     help = true;
@@ -87,7 +92,7 @@ internal sealed record HostCommandLine(
             return false;
         }
 
-        result = new HostCommandLine(insecure, dryRun, help, address, port, webRoot);
+        result = new HostCommandLine(insecure, dryRun, help, address, port, webRoot, diagnostics);
         return true;
     }
 

@@ -3,10 +3,12 @@ import type { ConnectionSnapshot, ConnectionStatus } from '../connection'
 interface StatusBarProps {
   snapshot: ConnectionSnapshot
   showLatency: boolean
+  /** Diagnostic events recorded so far, or null when diagnostics are off. */
+  diagnosticEvents: number | null
   onOpenSettings: () => void
 }
 
-export function StatusBar({ snapshot, showLatency, onOpenSettings }: StatusBarProps) {
+export function StatusBar({ snapshot, showLatency, diagnosticEvents, onOpenSettings }: StatusBarProps) {
   const { status, latency } = snapshot
   return (
     <header className="status-bar">
@@ -15,9 +17,17 @@ export function StatusBar({ snapshot, showLatency, onOpenSettings }: StatusBarPr
         {label(status)}
       </span>
       {showLatency && status.kind === 'ready' && latency && (
-        <span className="latency" title={`Round trip over the last ${latency.samples} pings: median / 95th percentile`}>
+        <span
+          className="latency"
+          title={`Ping round trip phone → PC → phone, median / 95th percentile of the last ${latency.samples} pings`}
+        >
           {Math.round(latency.medianMs)} / {Math.round(latency.p95Ms)} ms
         </span>
+      )}
+      {diagnosticEvents !== null && (
+        <button type="button" className="diag-badge" onClick={onOpenSettings} title="Diagnostics on: delays recorded">
+          DIAG {diagnosticEvents}
+        </button>
       )}
       <span className="dev-badge" title="Development build: unencrypted HTTP on your local network">
         DEV · HTTP

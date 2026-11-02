@@ -1,16 +1,19 @@
 import { useState } from 'react'
 import type { ConnectionSnapshot, HostConnection } from '../connection'
+import { SOURCES, THRESHOLDS, type DiagnosticSource, type Diagnostics, type DiagnosticsSnapshot } from '../diagnostics'
 import { DEFAULT_SETTINGS, SETTING_RANGES, type Settings } from '../settings'
 
 interface SettingsSheetProps {
   settings: Settings
   snapshot: ConnectionSnapshot
+  diagnostics: Diagnostics
+  diagnosticsSnapshot: DiagnosticsSnapshot
   connection: HostConnection
   onChange: (settings: Settings) => void
   onClose: () => void
 }
 
-export function SettingsSheet({ settings, snapshot, connection, onChange, onClose }: SettingsSheetProps) {
+export function SettingsSheet({ settings, snapshot, diagnostics, diagnosticsSnapshot, connection, onChange, onClose }: SettingsSheetProps) {
   const [confirmForget, setConfirmForget] = useState(false)
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => onChange({ ...settings, [key]: value })
   const latency = snapshot.latency
@@ -34,8 +37,22 @@ export function SettingsSheet({ settings, snapshot, connection, onChange, onClos
           <input type="checkbox" checked={settings.naturalScroll} onChange={(e) => set('naturalScroll', e.target.checked)} />
         </label>
         <label className="toggle">
+          <span>
+            Double-tap to drag
+            <small>Single taps click after a short pause; turn off for instant clicks.</small>
+          </span>
+          <input type="checkbox" checked={settings.tapToDrag} onChange={(e) => set('tapToDrag', e.target.checked)} />
+        </label>
+        <label className="toggle">
           <span>Show latency</span>
           <input type="checkbox" checked={settings.showLatency} onChange={(e) => set('showLatency', e.target.checked)} />
+        </label>
+        <label className="toggle">
+          <span>
+            Diagnostics
+            <small>Find the cause of freezes. Pings 4× per second while on.</small>
+          </span>
+          <input type="checkbox" checked={settings.diagnostics} onChange={(e) => set('diagnostics', e.target.checked)} />
         </label>
 
         <button type="button" className="text-button" onClick={() => onChange(DEFAULT_SETTINGS)}>
@@ -44,9 +61,13 @@ export function SettingsSheet({ settings, snapshot, connection, onChange, onClos
 
         <p className="sheet-note">
           {latency
-            ? `Round trip to the PC: median ${latency.medianMs.toFixed(0)} ms, 95th percentile ${latency.p95Ms.toFixed(0)} ms (${latency.samples} pings). End-to-end input latency is higher.`
+            ? `Latency ${latency.medianMs.toFixed(0)} / ${latency.p95Ms.toFixed(0)} ms: the median and 95th percentile ` +
+              `round trip of the last ${latency.samples} pings (phone → PC → phone over Wi-Fi). Touch sampling, ` +
+              'frame batching, Windows and the display add to what you feel.'
             : 'Round-trip time appears after the first ping (every 2 s while connected).'}
         </p>
+
+        {settings.diagnostics && <DiagnosticsPanel snapshot={diagnosticsSnapshot} diagnostics={diagnostics} />}
         <p className="sheet-note">
           Development build: traffic is unencrypted HTTP on your local network. Use only on a network you trust.
         </p>
@@ -71,6 +92,57 @@ export function SettingsSheet({ settings, snapshot, connection, onChange, onClos
       </section>
     </div>
   )
+}
+
+const SOURCE_LABELS: Record<DiagnosticSource, string> = {
+  'phone-to-pc': 'Network delay, phone → PC',
+  'pc-to-phone': 'Network delay, PC → phone',
+  'no-traffic': 'PC received nothing',
+  'phone-browser': 'Phone page busy',
+  'pc-host': 'PC host stalled',
+  'windows-input': 'Windows input slow',
+  'send-backlog': 'Phone send backlog',
+}
+
+function DiagnosticsPanel({ snapshot, diagnostics }: { snapshot: DiagnosticsSnapshot; diagnostics: Diagnostics }) {
+  const rtt = snapshot.networkRtt
+  return (
+    <section className="diagnostics" aria-label="Diagnostics">
+      <h3>Diagnostics</h3>
+      <p className="sheet-note">
+        {rtt
+          ? `Network round trip (host time excluded): median ${ms(rtt.medianMs)}, p95 ${ms(rtt.p95Ms)}, max ${ms(rtt.maxMs)} over ${snapshot.samples} pings.`
+          : 'Collecting pings…'}{' '}
+        Delays over {THRESHOLDS.networkMs} ms (host: {THRESHOLDS.hostStallMs} ms, Windows input: {THRESHOLDS.windowsInputMs} ms) are recorded below.
+      </p>
+      <table>
+        <tbody>
+          {SOURCES.map((source) => (
+            <tr key={source} data-active={snapshot.counts[source] > 0}>
+              <td>{SOURCE_LABELS[source]}</td>
+              <td>{snapshot.counts[source]}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {snapshot.recent.length > 0 && (
+        <ol className="diagnostic-events">
+          {snapshot.recent.map((event) => (
+            <li key={`${event.at}-${event.source}`}>
+              <time>{new Date(event.at).toLocaleTimeString()}</time> {SOURCE_LABELS[event.source]} <b>{ms(event.ms)}</b>
+            </li>
+          ))}
+        </ol>
+      )}
+      <button type="button" className="text-button" onClick={() => diagnostics.reset()}>
+        Reset diagnostics
+      </button>
+    </section>
+  )
+}
+
+function ms(value: number): string {
+  return value >= 1000 ? `${(value / 1000).toFixed(1)} s` : `${Math.round(value)} ms`
 }
 
 interface SliderProps {

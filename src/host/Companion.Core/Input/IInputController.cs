@@ -26,4 +26,10 @@ public interface IInputController
 
     /// <summary>Wheel motion in wheel units (120 = one notch). Positive vertical scrolls down; positive horizontal scrolls right.</summary>
     bool Scroll(int horizontal, int vertical);
+
+    /// <summary>
+    /// Zoom the focused application by whole steps: positive zooms in, negative zooms out. How a step
+    /// is expressed is platform-specific (Windows: Ctrl + one wheel notch per step).
+    /// </summary>
+    bool Zoom(int steps);
 }
