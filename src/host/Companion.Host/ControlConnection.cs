@@ -1,0 +1,509 @@
+using System.Net.WebSockets;
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
+using Companion.Core.Input;
+using Companion.Core.Pairing;
+using Companion.Core.Protocol;
+using Companion.Core.RateLimiting;
+
+namespace Companion.Host;
+
+/// <summary>
+/// One phone WebSocket connection: protocol state machine, authentication, heartbeat, rate limit and
+/// input forwarding. Phases: awaiting hello -> (awaiting approval) -> active -> closing.
+/// Whatever ends the connection (close, error, idle timeout, replacement, revocation, shutdown),
+/// the input lease is disposed, which releases every button this session pressed.
+/// </summary>
+public sealed class ControlConnection
+{
+    private static readonly HostMessageJsonContext Json = HostMessageJsonContext.Default;
+
+    private readonly WebSocket _socket;
+    private readonly CompanionServerOptions _options;
+    private readonly SessionManager _sessions;
+    private readonly PairingService _pairing;
+    private readonly DeviceRegistry _devices;
+    private readonly TimeProvider _time;
+    private readonly SemaphoreSlim _sendLock = new(1, 1);
+    private readonly CancellationTokenSource _receiveDeadline = new();
+    private readonly TokenBucket _motionBudget;
+    private readonly TokenBucket _controlBudget;
+    private readonly byte[] _discard = new byte[1024];
+    private readonly Lock _gate = new();
+
+    private Phase _phase = Phase.AwaitingHello;
+    private InputLease? _lease;
+    private PairingAttempt? _attempt;
+    private TrustedDevice? _device;
+    private long _lastSeq;
+
+    internal ControlConnection(
+        WebSocket socket,
+        string remoteAddress,
+        CompanionServerOptions options,
+        SessionManager sessions,
+        PairingService pairing,
+        DeviceRegistry devices,
+        TimeProvider time)
+    {
+        _socket = socket;
+        RemoteAddress = remoteAddress;
+        _options = options;
+        _sessions = sessions;
+        _pairing = pairing;
+        _devices = devices;
+        _time = time;
+        _motionBudget = new TokenBucket(options.MotionRateBurst, options.MotionRatePerSecond, time);
+        _controlBudget = new TokenBucket(options.ControlRateBurst, options.ControlRatePerSecond, time);
+    }
+
+    private enum Phase
+    {
+        AwaitingHello,
+        AwaitingApproval,
+        Active,
+        Closing,
+    }
+
+    public string RemoteAddress { get; }
+
+    /// <summary>The authenticated device, once the connection has become active.</summary>
+    public TrustedDevice? Device
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _device;
+            }
+        }
+    }
+
+    /// <summary>Why the connection ended, for diagnostics. Never contains client-supplied data.</summary>
+    public string EndReason { get; private set; } = "connection lost";
+
+    /// <summary>Lossy messages (motion/scroll) dropped by the rate limiter.</summary>
+    public int DroppedMessages { get; private set; }
+
+    internal async Task RunAsync()
+    {
+        _sessions.Track(this);
+        _receiveDeadline.CancelAfter(_options.HelloTimeout);
+        var buffer = new byte[ProtocolConstants.MaxClientMessageBytes];
+        try
+        {
+            while (true)
+            {
+                var (kind, length) = await ReceiveMessageAsync(buffer);
+                switch (kind)
+                {
+                    case FrameKind.Close:
+                        await CompleteCloseHandshakeAsync();
+                        return;
+                    case FrameKind.TooLarge:
+                        RequestClose((int)WebSocketCloseStatus.MessageTooBig, "message too large");
+                        continue;
+                    case FrameKind.Binary:
+                        RequestClose((int)WebSocketCloseStatus.InvalidMessageType, "text messages only");
+                        continue;
+                }
+
+                if (IsClosing)
+                {
+                    continue; // Drain until the peer acknowledges our close frame.
+                }
+
+                _receiveDeadline.CancelAfter(_options.IdleTimeout);
+                await HandleAsync(buffer.AsMemory(0, length));
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            if (!IsClosing)
+            {
+                EndReason = "no heartbeat (idle timeout)";
+            }
+        }
+        catch (WebSocketException)
+        {
+            // Peer vanished without a close handshake; EndReason keeps the default or the close reason.
+        }
+        finally
+        {
+            EndSession();
+            _receiveDeadline.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Starts closing the connection with an application close code. Thread-safe and idempotent.
+    /// Input is released immediately rather than when the close handshake finishes.
+    /// </summary>
+    public void RequestClose(int closeCode, string reason)
+    {
+        InputLease? lease;
+        PairingAttempt? attempt;
+        lock (_gate)
+        {
+            if (_phase == Phase.Closing)
+            {
+                return;
+            }
+
+            _phase = Phase.Closing;
+            lease = _lease;
+            attempt = _attempt;
+        }
+
+        EndReason = reason;
+        lease?.Dispose();
+        attempt?.Cancel();
+        _ = SendCloseAsync((WebSocketCloseStatus)closeCode, reason);
+    }
+
+    private bool IsClosing
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _phase == Phase.Closing;
+            }
+        }
+    }
+
+    private async Task HandleAsync(ReadOnlyMemory<byte> data)
+    {
+        var result = ClientMessageParser.Parse(data);
+        if (!result.IsSuccess)
+        {
+            var code = result.Error == ProtocolError.UnsupportedVersion ? CloseCodes.UnsupportedVersion : CloseCodes.ProtocolError;
+            RequestClose(code, result.Detail!);
+            return;
+        }
+
+        var message = result.Message!;
+        if (message is InputMessage { IsLossy: true })
+        {
+            if (!_motionBudget.TryTake())
+            {
+                DroppedMessages++;
+                return;
+            }
+        }
+        else if (!_controlBudget.TryTake())
+        {
+            // Never drop a reliable message: closing releases every button instead.
+            RequestClose(CloseCodes.RateLimited, "too many messages");
+            return;
+        }
+
+        Phase phase;
+        lock (_gate)
+        {
+            phase = _phase;
+        }
+
+        switch (phase, message)
+        {
+            case (Phase.Closing, _):
+                return;
+            case (Phase.AwaitingHello, PairRequestMessage pair):
+                await BeginPairingAsync(pair);
+                return;
+            case (Phase.AwaitingHello, AuthRequestMessage auth):
+                await AuthenticateAsync(auth);
+                return;
+            case (Phase.AwaitingHello, _):
+                RequestClose(CloseCodes.ProtocolError, "expected pair.request or auth.request first");
+                return;
+            case (_, PingMessage ping):
+                await SendAsync(new PongMessage(ping.T), Json.PongMessage);
+                return;
+            case (Phase.Active, InputMessage input):
+                ApplyInput(input);
+                return;
+            default:
+                RequestClose(CloseCodes.ProtocolError, "unexpected message in this state");
+                return;
+        }
+    }
+
+    private void ApplyInput(InputMessage input)
+    {
+        if (input.Seq <= _lastSeq)
+        {
+            RequestClose(CloseCodes.ProtocolError, "sequence numbers must increase");
+            return;
+        }
+
+        _lastSeq = input.Seq;
+        InputLease lease;
+        lock (_gate)
+        {
+            lease = _lease!;
+        }
+
+        switch (input)
+        {
+            case PointerMoveMessage move:
+                lease.Move(move.Dx, move.Dy);
+                break;
+            case ScrollMessage scroll:
+                lease.Scroll(scroll.Dx, scroll.Dy);
+                break;
+            case ButtonMessage button:
+                lease.SetButton(button.Button, button.State);
+                break;
+            case ReleaseAllMessage:
+                lease.ReleaseButtons();
+                break;
+        }
+    }
+
+    private async Task BeginPairingAsync(PairRequestMessage request)
+    {
+        var attempt = _pairing.TryRedeem(request.Token, request.DeviceName, RemoteAddress);
+        if (attempt is null)
+        {
+            RequestClose(CloseCodes.PairingInvalid, "pairing code is invalid, expired or already used");
+            return;
+        }
+
+        lock (_gate)
+        {
+            if (_phase != Phase.AwaitingHello)
+            {
+                attempt.Cancel();
+                return;
+            }
+
+            _phase = Phase.AwaitingApproval;
+            _attempt = attempt;
+        }
+
+        // Pings keep arriving while the user decides, so the connection stays alive meanwhile.
+        _receiveDeadline.CancelAfter(_options.IdleTimeout);
+        await SendAsync(new PairPendingMessage(attempt.ConfirmationCode, (int)_options.ApprovalTimeout.TotalMilliseconds), Json.PairPendingMessage);
+        _ = CompletePairingAsync(attempt);
+    }
+
+    private async Task CompletePairingAsync(PairingAttempt attempt)
+    {
+        try
+        {
+            await attempt.Decision.WaitAsync(_options.ApprovalTimeout, _time);
+        }
+        catch (TimeoutException)
+        {
+            attempt.Expire();
+        }
+
+        try
+        {
+            switch (await attempt.Decision)
+            {
+                case PairingDecision.Approved:
+                    if (IsClosing)
+                    {
+                        return; // The phone left before approval landed; don't create an orphan device.
+                    }
+
+                    var credential = _devices.Add(attempt.DeviceName);
+                    await ActivateAsync(credential.Device, new PairApprovedMessage(credential.Device.DeviceId, credential.Secret));
+                    break;
+                case PairingDecision.Denied:
+                    RequestClose(CloseCodes.PairingDenied, "pairing was denied on the PC");
+                    break;
+                case PairingDecision.TimedOut:
+                    RequestClose(CloseCodes.PairingTimeout, "pairing was not approved in time");
+                    break;
+                case PairingDecision.Cancelled:
+                    RequestClose(CloseCodes.PairingDenied, "pairing was cancelled on the PC");
+                    break;
+            }
+        }
+        catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or ObjectDisposedException)
+        {
+            // The connection went away while pairing completed; EndSession has released everything.
+        }
+    }
+
+    private async Task AuthenticateAsync(AuthRequestMessage request)
+    {
+        var device = _devices.Authenticate(request.DeviceId, request.Secret);
+        if (device is null)
+        {
+            RequestClose(CloseCodes.AuthFailed, "this phone is not paired with this PC; pair again");
+            return;
+        }
+
+        await ActivateAsync(device, approval: null);
+    }
+
+    private async Task ActivateAsync(TrustedDevice device, PairApprovedMessage? approval)
+    {
+        if (approval is not null)
+        {
+            await SendAsync(approval, Json.PairApprovedMessage);
+        }
+
+        if (IsClosing)
+        {
+            return; // A dead connection must not take control away from the active one.
+        }
+
+        var lease = _sessions.Activate(this);
+        lock (_gate)
+        {
+            if (_phase == Phase.Closing)
+            {
+                lease.Dispose();
+                return;
+            }
+
+            _phase = Phase.Active;
+            _device = device;
+            _lease = lease;
+        }
+
+        var ready = new SessionReadyMessage(
+            $"s{lease.Id}",
+            _options.HostName,
+            (int)_options.HeartbeatInterval.TotalMilliseconds,
+            (int)_options.IdleTimeout.TotalMilliseconds);
+        await SendAsync(ready, Json.SessionReadyMessage);
+    }
+
+    private void EndSession()
+    {
+        InputLease? lease;
+        PairingAttempt? attempt;
+        lock (_gate)
+        {
+            _phase = Phase.Closing;
+            lease = _lease;
+            attempt = _attempt;
+        }
+
+        lease?.Dispose();
+        attempt?.Cancel();
+        _sessions.Untrack(this);
+    }
+
+    private async Task<(FrameKind Kind, int Length)> ReceiveMessageAsync(byte[] buffer)
+    {
+        var count = 0;
+        var tooLarge = false;
+        while (true)
+        {
+            var target = count < buffer.Length ? buffer.AsMemory(count) : _discard.AsMemory();
+            var result = await _socket.ReceiveAsync(target, _receiveDeadline.Token);
+            if (result.MessageType == WebSocketMessageType.Close)
+            {
+                return (FrameKind.Close, 0);
+            }
+
+            if (count < buffer.Length)
+            {
+                count += result.Count;
+            }
+            else if (result.Count > 0)
+            {
+                tooLarge = true; // Keep reading into the discard buffer to stay in sync with framing.
+            }
+
+            if (result.EndOfMessage)
+            {
+                if (tooLarge)
+                {
+                    return (FrameKind.TooLarge, 0);
+                }
+
+                return result.MessageType == WebSocketMessageType.Binary ? (FrameKind.Binary, 0) : (FrameKind.Text, count);
+            }
+        }
+    }
+
+    private async Task SendAsync<T>(T message, JsonTypeInfo<T> typeInfo)
+        where T : HostMessage
+    {
+        var payload = JsonSerializer.SerializeToUtf8Bytes(message, typeInfo);
+        await _sendLock.WaitAsync();
+        try
+        {
+            if (_socket.State != WebSocketState.Open)
+            {
+                return;
+            }
+
+            using var timeout = new CancellationTokenSource(_options.SendTimeout);
+            await _socket.SendAsync(payload, WebSocketMessageType.Text, endOfMessage: true, timeout.Token);
+        }
+        finally
+        {
+            _sendLock.Release();
+        }
+    }
+
+    private async Task SendCloseAsync(WebSocketCloseStatus status, string reason)
+    {
+        try
+        {
+            await _sendLock.WaitAsync();
+            try
+            {
+                if (_socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
+                {
+                    using var timeout = new CancellationTokenSource(_options.SendTimeout);
+                    await _socket.CloseOutputAsync(status, reason, timeout.Token);
+                }
+            }
+            finally
+            {
+                _sendLock.Release();
+            }
+
+            // Don't wait forever for the peer to acknowledge.
+            _receiveDeadline.CancelAfter(_options.CloseHandshakeTimeout);
+        }
+        catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or ObjectDisposedException)
+        {
+        }
+    }
+
+    private async Task CompleteCloseHandshakeAsync()
+    {
+        lock (_gate)
+        {
+            if (_phase != Phase.Closing)
+            {
+                EndReason = "closed by phone";
+            }
+        }
+
+        if (_socket.State != WebSocketState.CloseReceived)
+        {
+            return; // We initiated; the handshake is now complete.
+        }
+
+        await _sendLock.WaitAsync();
+        try
+        {
+            using var timeout = new CancellationTokenSource(_options.SendTimeout);
+            await _socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, timeout.Token);
+        }
+        finally
+        {
+            _sendLock.Release();
+        }
+    }
+
+    private enum FrameKind
+    {
+        Text,
+        Binary,
+        TooLarge,
+        Close,
+    }
+}

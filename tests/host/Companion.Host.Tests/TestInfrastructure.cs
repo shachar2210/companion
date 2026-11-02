@@ -1,0 +1,242 @@
+using System.Collections.Concurrent;
+using System.Net.WebSockets;
+using System.Text;
+using System.Text.Json;
+using Companion.Core.Input;
+using Companion.Core.Networking;
+
+namespace Companion.Host.Tests;
+
+/// <summary>Records what would have been injected into Windows.</summary>
+internal sealed class RecordingInputController : IInputController
+{
+    private readonly ConcurrentQueue<string> _events = new();
+
+    public IReadOnlyList<string> Events => [.. _events];
+
+    public bool MoveBy(int dx, int dy)
+    {
+        _events.Enqueue($"move {dx},{dy}");
+        return true;
+    }
+
+    public bool Scroll(int horizontal, int vertical)
+    {
+        _events.Enqueue($"scroll {horizontal},{vertical}");
+        return true;
+    }
+
+    public bool SetButton(MouseButton button, ButtonState state)
+    {
+        _events.Enqueue($"{button} {state}".ToLowerInvariant());
+        return true;
+    }
+}
+
+/// <summary>A real <see cref="CompanionServer"/> on a random loopback port with short timeouts.</summary>
+internal sealed class HostHarness : IAsyncDisposable
+{
+    private HostHarness(CompanionServer server, RecordingInputController input)
+    {
+        Server = server;
+        Input = input;
+    }
+
+    public CompanionServer Server { get; }
+
+    public RecordingInputController Input { get; }
+
+    public Uri SocketUri => new($"ws://127.0.0.1:{Server.BaseUri.Port}/ws");
+
+    public string Origin => $"http://127.0.0.1:{Server.BaseUri.Port}";
+
+    public static async Task<HostHarness> StartAsync(Func<CompanionServerOptions, CompanionServerOptions>? configure = null)
+    {
+        var options = new CompanionServerOptions
+        {
+            Endpoint = LanEndpoint.LoopbackOnly,
+            Port = 0,
+            HostName = "TEST-PC",
+            HelloTimeout = TimeSpan.FromSeconds(3),
+            IdleTimeout = TimeSpan.FromSeconds(3),
+            ApprovalTimeout = TimeSpan.FromSeconds(3),
+            CloseHandshakeTimeout = TimeSpan.FromSeconds(1),
+        };
+        options = configure?.Invoke(options) ?? options;
+
+        var input = new RecordingInputController();
+        var server = CompanionServer.Create(options, input);
+        await server.StartAsync(TestContext.Current.CancellationToken);
+        return new HostHarness(server, input);
+    }
+
+    public Task<PhoneClient> ConnectAsync() => PhoneClient.ConnectAsync(SocketUri, Origin);
+
+    /// <summary>Pairs a new phone through the full approval flow; returns it in the ready state.</summary>
+    public async Task<PairedPhone> PairAsync(string deviceName = "Test phone")
+    {
+        var phone = await ConnectAsync();
+        var ticket = Server.Pairing.IssueTicket();
+        await phone.SendAsync(new { v = 1, type = "pair.request", token = ticket.Token, deviceName });
+
+        var pending = await phone.ReceiveAsync();
+        Assert.Equal("pair.pending", pending.GetProperty("type").GetString());
+        var attempt = Assert.Single(Server.Pairing.PendingAttempts);
+        Assert.Equal(attempt.ConfirmationCode, pending.GetProperty("code").GetString());
+        Assert.True(attempt.Approve());
+
+        var approved = await phone.ReceiveAsync();
+        Assert.Equal("pair.approved", approved.GetProperty("type").GetString());
+        var ready = await phone.ReceiveAsync();
+        Assert.Equal("session.ready", ready.GetProperty("type").GetString());
+
+        return new PairedPhone(phone, approved.GetProperty("deviceId").GetString()!, approved.GetProperty("secret").GetString()!);
+    }
+
+    /// <summary>Reconnects an already-paired device; returns it in the ready state.</summary>
+    public async Task<PhoneClient> AuthenticateAsync(string deviceId, string secret)
+    {
+        var phone = await ConnectAsync();
+        await phone.SendAsync(new { v = 1, type = "auth.request", deviceId, secret });
+        var ready = await phone.ReceiveAsync();
+        Assert.Equal("session.ready", ready.GetProperty("type").GetString());
+        return phone;
+    }
+
+    public async ValueTask DisposeAsync() => await Server.DisposeAsync();
+}
+
+internal sealed record PairedPhone(PhoneClient Client, string DeviceId, string Secret);
+
+/// <summary>A minimal phone: a WebSocket client that speaks protocol v1.</summary>
+internal sealed class PhoneClient : IAsyncDisposable
+{
+    private readonly ClientWebSocket _socket;
+    private long _seq;
+
+    private PhoneClient(ClientWebSocket socket) => _socket = socket;
+
+    public WebSocketState State => _socket.State;
+
+    public static async Task<PhoneClient> ConnectAsync(Uri uri, string? origin)
+    {
+        var socket = new ClientWebSocket();
+        if (origin is not null)
+        {
+            socket.Options.SetRequestHeader("Origin", origin);
+        }
+
+        await socket.ConnectAsync(uri, TestContext.Current.CancellationToken);
+        return new PhoneClient(socket);
+    }
+
+    public Task SendAsync(object message) => SendRawAsync(JsonSerializer.Serialize(message));
+
+    public Task SendRawAsync(string text) =>
+        _socket.SendAsync(Encoding.UTF8.GetBytes(text), WebSocketMessageType.Text, true, TestContext.Current.CancellationToken);
+
+    public Task SendBinaryAsync(byte[] data) =>
+        _socket.SendAsync(data, WebSocketMessageType.Binary, true, TestContext.Current.CancellationToken);
+
+    public Task MoveAsync(double dx, double dy) => SendAsync(new { v = 1, type = "input.pointer.move", seq = ++_seq, dx, dy });
+
+    public Task ScrollAsync(double dx, double dy) => SendAsync(new { v = 1, type = "input.scroll", seq = ++_seq, dx, dy });
+
+    public Task ButtonAsync(string button, string state) => SendAsync(new { v = 1, type = "input.button", seq = ++_seq, button, state });
+
+    public Task ReleaseAllAsync() => SendAsync(new { v = 1, type = "input.release_all", seq = ++_seq });
+
+    public Task PingAsync(double t) => SendAsync(new { v = 1, type = "ping", t });
+
+    /// <summary>Receives the next message; fails the test if the host closes instead.</summary>
+    public async Task<JsonElement> ReceiveAsync()
+    {
+        var (text, closeStatus) = await ReceiveFrameAsync();
+        Assert.True(text is not null, $"expected a message but the host closed the connection with {closeStatus}");
+        using var document = JsonDocument.Parse(text);
+        return document.RootElement.Clone();
+    }
+
+    /// <summary>Reads until the host closes. Returns the close code, or null if the connection was dropped without one.</summary>
+    public async Task<int?> ReceiveCloseAsync()
+    {
+        try
+        {
+            while (true)
+            {
+                var (text, closeStatus) = await ReceiveFrameAsync();
+                if (text is null)
+                {
+                    return closeStatus;
+                }
+            }
+        }
+        catch (WebSocketException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Drops the TCP connection without a close handshake, like a phone losing Wi-Fi.</summary>
+    public void Abort() => _socket.Abort();
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_socket.State == WebSocketState.Open)
+        {
+            try
+            {
+                await _socket.CloseAsync(WebSocketCloseStatus.NormalClosure, null, CancellationToken.None);
+            }
+            catch (WebSocketException)
+            {
+            }
+        }
+
+        _socket.Dispose();
+    }
+
+    private async Task<(string? Text, int? CloseStatus)> ReceiveFrameAsync()
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        var buffer = new byte[4096];
+        var builder = new StringBuilder();
+        while (true)
+        {
+            var result = await _socket.ReceiveAsync(buffer, timeout.Token);
+            if (result.MessageType == WebSocketMessageType.Close)
+            {
+                if (_socket.State == WebSocketState.CloseReceived)
+                {
+                    await _socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, timeout.Token);
+                }
+
+                return (null, (int?)result.CloseStatus);
+            }
+
+            builder.Append(Encoding.UTF8.GetString(buffer, 0, result.Count));
+            if (result.EndOfMessage)
+            {
+                return (builder.ToString(), null);
+            }
+        }
+    }
+}
+
+internal static class Eventually
+{
+    public static async Task TrueAsync(Func<bool> condition, string because)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (!condition())
+        {
+            if (DateTime.UtcNow > deadline)
+            {
+                Assert.Fail($"Timed out waiting until {because}");
+            }
+
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+    }
+}

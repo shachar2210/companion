@@ -1,0 +1,55 @@
+using Companion.Core.Input;
+
+namespace Companion.Host;
+
+/// <summary>
+/// Accepts input without injecting it, for testing the host safely. Prints button transitions and a
+/// periodic count of motion/scroll events (never pointer trajectories).
+/// </summary>
+internal sealed class DryRunInputController : IInputController, IDisposable
+{
+    private readonly ConsoleUi _ui;
+    private readonly Timer _summary;
+    private int _moves;
+    private int _scrolls;
+
+    public DryRunInputController(ConsoleUi ui)
+    {
+        _ui = ui;
+        _summary = new Timer(_ => PrintSummary(), null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
+    }
+
+    public bool MoveBy(int dx, int dy)
+    {
+        Interlocked.Increment(ref _moves);
+        return true;
+    }
+
+    public bool Scroll(int horizontal, int vertical)
+    {
+        Interlocked.Increment(ref _scrolls);
+        return true;
+    }
+
+    public bool SetButton(MouseButton button, ButtonState state)
+    {
+        _ui.Info($"[dry-run] {button.ToString().ToLowerInvariant()} {state.ToString().ToLowerInvariant()}");
+        return true;
+    }
+
+    public void Dispose()
+    {
+        _summary.Dispose();
+        PrintSummary();
+    }
+
+    private void PrintSummary()
+    {
+        var moves = Interlocked.Exchange(ref _moves, 0);
+        var scrolls = Interlocked.Exchange(ref _scrolls, 0);
+        if (moves > 0 || scrolls > 0)
+        {
+            _ui.Info($"[dry-run] {moves} move(s), {scrolls} scroll(s)");
+        }
+    }
+}

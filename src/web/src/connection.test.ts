@@ -1,0 +1,291 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import fixtures from '../../shared/protocol/fixtures/protocol-v1.json'
+import { HostConnection, type SocketEvents, type SocketLike } from './connection'
+import { createCredentialStore } from './credentials'
+
+const TOKEN = 'q3Jx9Vb2LmT0yKf8Hc1sZw'
+const CREDENTIAL = { deviceId: 'Xk2pQ7vN0aLm4RtY8sWc1g', secret: 'Jb7Kq2Lx9Vn4Pz8Wm1Rt5Ys3Hd6Fg0Ac2Ue9Io7Mk4Q', pairedAt: 0 }
+
+class FakeSocket implements SocketLike {
+  readyState = 0
+  bufferedAmount = 0
+  closedWith: number | null = null
+  readonly sent: Record<string, unknown>[] = []
+  private readonly events: SocketEvents
+
+  constructor(events: SocketEvents) {
+    this.events = events
+  }
+
+  send(data: string): void {
+    this.sent.push(JSON.parse(data) as Record<string, unknown>)
+  }
+
+  close(code = 1000): void {
+    this.closedWith = code
+    this.readyState = 3
+  }
+
+  open(): void {
+    this.readyState = 1
+    this.events.open()
+  }
+
+  receive(message: Record<string, unknown>): void {
+    this.events.message(JSON.stringify({ v: 1, ...message }))
+  }
+
+  serverClose(code: number): void {
+    this.readyState = 3
+    this.events.close(code)
+  }
+
+  types(): unknown[] {
+    return this.sent.map((m) => m.type)
+  }
+}
+
+function setup({ paired = false } = {}) {
+  const sockets: FakeSocket[] = []
+  const frames: (() => void)[] = []
+  const credentials = createCredentialStore(null)
+  if (paired) credentials.save(CREDENTIAL)
+  const connection = new HostConnection({
+    url: 'ws://192.168.1.18:47615/ws',
+    deviceName: 'iPhone',
+    credentials,
+    createSocket: (_url, events) => {
+      const socket = new FakeSocket(events)
+      sockets.push(socket)
+      return socket
+    },
+    scheduleFrame: (callback) => frames.push(callback),
+    now: () => Date.now(),
+    random: () => 0.5,
+  })
+  return {
+    connection,
+    credentials,
+    sockets,
+    socket: () => sockets[sockets.length - 1]!,
+    runFrames: () => frames.splice(0).forEach((frame) => frame()),
+    status: () => connection.getSnapshot().status,
+  }
+}
+
+/** A paired connection with an active session. */
+function ready() {
+  const t = setup({ paired: true })
+  t.connection.start()
+  t.socket().open()
+  t.socket().receive({ type: 'session.ready', sessionId: 's1', hostName: 'DESKTOP-1', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000 })
+  t.socket().sent.length = 0
+  return t
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('pairing and authentication', () => {
+  it('pairs with the QR token, stores the credential and becomes ready', () => {
+    const t = setup()
+    t.connection.start(TOKEN)
+    t.socket().open()
+    expect(t.socket().sent[0]).toEqual({ v: 1, type: 'pair.request', token: TOKEN, deviceName: 'iPhone' })
+
+    t.socket().receive({ type: 'pair.pending', code: '482913', expiresInMs: 60000 })
+    expect(t.status()).toEqual({ kind: 'awaiting_approval', code: '482913' })
+
+    t.socket().receive({ type: 'pair.approved', deviceId: CREDENTIAL.deviceId, secret: CREDENTIAL.secret })
+    expect(t.credentials.load()).toMatchObject({ deviceId: CREDENTIAL.deviceId, secret: CREDENTIAL.secret })
+    expect(t.connection.getSnapshot().paired).toBe(true)
+
+    t.socket().receive({ type: 'session.ready', sessionId: 's1', hostName: 'DESKTOP-1', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000 })
+    expect(t.status()).toEqual({ kind: 'ready', hostName: 'DESKTOP-1' })
+    expect(t.connection.isReady).toBe(true)
+  })
+
+  it('authenticates with the stored credential', () => {
+    const t = setup({ paired: true })
+    t.connection.start()
+    t.socket().open()
+    expect(t.socket().sent).toEqual([{ v: 1, type: 'auth.request', deviceId: CREDENTIAL.deviceId, secret: CREDENTIAL.secret }])
+  })
+
+  it('without a token or credential, asks the user to pair and opens no socket', () => {
+    const t = setup()
+    t.connection.start()
+    expect(t.status()).toEqual({ kind: 'stopped', reason: 'not_paired' })
+    expect(t.sockets).toHaveLength(0)
+  })
+
+  it('forgets the credential when the host no longer knows this device', () => {
+    const t = ready()
+    t.socket().serverClose(4002)
+    expect(t.credentials.load()).toBeNull()
+    expect(t.connection.getSnapshot().paired).toBe(false)
+    expect(t.status()).toEqual({ kind: 'stopped', reason: 'auth_failed' })
+  })
+
+  it('ignores a stale QR code when the phone is already paired', () => {
+    const t = setup({ paired: true })
+    t.connection.start(TOKEN)
+    t.socket().open()
+    t.socket().serverClose(4003)
+    vi.advanceTimersByTime(250)
+    t.socket().open()
+    expect(t.socket().sent[0]).toMatchObject({ type: 'auth.request' })
+  })
+
+  it('stops with an update prompt when the host speaks another protocol version', () => {
+    const t = ready()
+    t.socket().receive({ v: 2, type: 'pong', t: 1 })
+    expect(t.status()).toEqual({ kind: 'stopped', reason: 'unsupported_version' })
+  })
+})
+
+describe('input path', () => {
+  it('coalesces motion into one message per animation frame', () => {
+    const t = ready()
+    t.connection.move(1, 2)
+    t.connection.move(3, 4.5)
+    expect(t.socket().sent).toEqual([])
+    t.runFrames()
+    expect(t.socket().sent).toEqual([{ v: 1, type: 'input.pointer.move', dx: 4, dy: 6.5, seq: 1 }])
+  })
+
+  it('flushes pending motion before a button, so the click lands where the pointer is', () => {
+    const t = ready()
+    t.connection.move(5, 0)
+    t.connection.click('left')
+    expect(t.socket().sent).toEqual([
+      { v: 1, type: 'input.pointer.move', dx: 5, dy: 0, seq: 1 },
+      { v: 1, type: 'input.button', button: 'left', state: 'down', seq: 2 },
+      { v: 1, type: 'input.button', button: 'left', state: 'up', seq: 3 },
+    ])
+  })
+
+  it('holds motion back while the socket is congested, but never buttons', () => {
+    const t = ready()
+    t.socket().bufferedAmount = 100_000
+    t.connection.move(1, 0)
+    t.runFrames()
+    t.runFrames()
+    expect(t.socket().sent).toEqual([])
+
+    t.connection.button('right', 'down')
+    expect(t.socket().types()).toEqual(['input.pointer.move', 'input.button'])
+
+    t.socket().bufferedAmount = 0
+    t.connection.scroll(0, 120)
+    t.runFrames()
+    expect(t.socket().sent.at(-1)).toEqual({ v: 1, type: 'input.scroll', dx: 0, dy: 120, seq: 3 })
+  })
+
+  it('splits accumulated motion that exceeds the protocol limit', () => {
+    const t = ready()
+    t.connection.move(5000, -10)
+    t.runFrames()
+    t.runFrames()
+    expect(t.socket().sent).toEqual([
+      { v: 1, type: 'input.pointer.move', dx: 4096, dy: -10, seq: 1 },
+      { v: 1, type: 'input.pointer.move', dx: 904, dy: 0, seq: 2 },
+    ])
+  })
+
+  it('discards input while there is no session', () => {
+    const t = setup({ paired: true })
+    t.connection.start()
+    t.socket().open()
+    t.connection.move(10, 10)
+    t.connection.click('left')
+    t.connection.releaseAll()
+    t.runFrames()
+    expect(t.socket().types()).toEqual(['auth.request'])
+  })
+
+  it('releases buttons and disconnects when the page is hidden, then reconnects', () => {
+    const t = ready()
+    t.connection.suspend()
+    expect(t.socket().types()).toEqual(['input.release_all'])
+    expect(t.socket().closedWith).toBe(1000)
+    expect(t.status()).toEqual({ kind: 'suspended' })
+
+    t.connection.resume()
+    expect(t.sockets).toHaveLength(2)
+  })
+
+  it('sends exactly the fields the protocol contract defines for each message type', () => {
+    const t = setup()
+    t.connection.start(TOKEN)
+    t.socket().open()
+    t.socket().receive({ type: 'pair.approved', deviceId: CREDENTIAL.deviceId, secret: CREDENTIAL.secret })
+    t.socket().receive({ type: 'session.ready', sessionId: 's1', hostName: 'PC', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000 })
+    t.connection.move(1, 1)
+    t.connection.scroll(0, 10)
+    t.runFrames()
+    t.connection.button('middle', 'down')
+    t.connection.releaseAll()
+    vi.advanceTimersByTime(2000)
+    t.socket().serverClose(1006)
+    vi.advanceTimersByTime(250)
+    t.socket().open()
+
+    const sent = t.sockets.flatMap((s) => s.sent)
+    const keysByType = new Map(fixtures.clientToHost.valid
+      .filter((c) => !('extraFields' in c))
+      .map((c) => [c.message.type, Object.keys(c.message).sort()]))
+    expect(new Set(sent.map((m) => m.type))).toEqual(new Set(keysByType.keys()))
+    for (const message of sent) {
+      expect(Object.keys(message).sort()).toEqual(keysByType.get(String(message.type)))
+    }
+  })
+})
+
+describe('heartbeat and reconnection', () => {
+  it('pings on the host-provided interval and measures the round trip', () => {
+    const t = ready()
+    vi.advanceTimersByTime(2000)
+    const ping = t.socket().sent[0]!
+    expect(ping.type).toBe('ping')
+    vi.advanceTimersByTime(25)
+    t.socket().receive({ type: 'pong', t: ping.t })
+    expect(t.connection.getSnapshot().latency).toEqual({ medianMs: 25, p95Ms: 25, samples: 1 })
+  })
+
+  it('treats a silent host as gone, even if the socket still looks open', () => {
+    const t = ready()
+    vi.advanceTimersByTime(6000)
+    expect(t.socket().closedWith).toBe(1000)
+    expect(t.status()).toMatchObject({ kind: 'reconnecting', attempt: 1 })
+    vi.advanceTimersByTime(250)
+    expect(t.sockets).toHaveLength(2)
+  })
+
+  it('backs off exponentially and resets after a successful session', () => {
+    const t = ready()
+    t.socket().serverClose(1006)
+    expect(t.status()).toEqual({ kind: 'reconnecting', attempt: 1, retryInMs: 250 })
+    vi.advanceTimersByTime(250)
+    t.socket().serverClose(1006)
+    expect(t.status()).toEqual({ kind: 'reconnecting', attempt: 2, retryInMs: 500 })
+    vi.advanceTimersByTime(500)
+    t.socket().open()
+    t.socket().receive({ type: 'session.ready', sessionId: 's2', hostName: 'DESKTOP-1', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000 })
+    t.socket().serverClose(1001)
+    expect(t.status()).toEqual({ kind: 'reconnecting', attempt: 1, retryInMs: 250 })
+  })
+
+  it('does not fight another device or tab for control', () => {
+    const t = ready()
+    t.socket().serverClose(4006)
+    vi.advanceTimersByTime(60_000)
+    expect(t.status()).toEqual({ kind: 'stopped', reason: 'replaced' })
+    expect(t.sockets).toHaveLength(1)
+  })
+})

@@ -1,0 +1,303 @@
+using System.Globalization;
+using System.Text;
+using Companion.Core.Networking;
+using Companion.Core.Pairing;
+using Companion.Windows.Networking;
+using QRCoder;
+
+namespace Companion.Host;
+
+internal sealed record ConsoleCommands(Action NewPairingCode, Action ListDevices, Action RevokeAll, Action Quit);
+
+/// <summary>
+/// The M0 developer console: security banner, pairing QR code, approval prompts and single-key
+/// commands. A tray UI replaces this in M1. All writes are serialized so lines never interleave.
+/// </summary>
+internal sealed class ConsoleUi
+{
+    private const string Keys = "Keys: [P] new pairing code   [D] devices   [R] revoke all   [Q] quit";
+
+    private readonly Lock _gate = new();
+    private readonly List<PairingAttempt> _approvals = [];
+
+    public void Info(string text) => Line(text);
+
+    public void Success(string text) => Line(text, ConsoleColor.Green);
+
+    public void Warn(string text) => Line(text, ConsoleColor.Yellow);
+
+    public void Error(string text) => Line(text, ConsoleColor.Red);
+
+    public void ShowInsecureTransportRefusal()
+    {
+        Error("Refusing to start: this M0 build only has an unencrypted development transport.");
+        Info("Run it with --insecure-dev-http to acknowledge that, and only on a private network you trust.");
+        Info(string.Empty);
+        Info(HostCommandLine.Usage);
+    }
+
+    public void ShowStartup(Uri baseUri, LanEndpoint endpoint, bool dryRun, bool webClientAvailable, NetworkProfile? profile)
+    {
+        lock (_gate)
+        {
+            Console.WriteLine();
+            Console.WriteLine("  Companion host · M0 development build");
+            Console.WriteLine();
+            Write(ConsoleColor.Yellow, """
+                  ⚠ DEVELOPMENT ONLY: UNENCRYPTED HTTP ON YOUR LOCAL NETWORK
+                    • The pairing token, the device secret and all input travel unencrypted.
+                    • Anyone who can watch or tamper with this network's traffic could control this PC.
+                    • Use only on a private network you trust. Clipboard and file transfer are not available.
+
+                """);
+            Console.WriteLine();
+            var network = endpoint.IsLoopback ? "this PC only" : $"{endpoint.InterfaceName}, /{endpoint.PrefixLength}";
+            Console.WriteLine($"  Listening   {baseUri.GetLeftPart(UriPartial.Authority)}   ({network})");
+            if (dryRun)
+            {
+                Write(ConsoleColor.Cyan, "  Input       DRY RUN: input is NOT injected into Windows\n");
+            }
+            else
+            {
+                Console.WriteLine("  Input       Windows SendInput (mouse)");
+            }
+
+            if (!webClientAvailable)
+            {
+                Write(ConsoleColor.Red, "  Web client  NOT BUILT: run `npm run build` in the repository root, then restart.\n");
+            }
+
+            if (profile is { Category: NetworkCategory.Public })
+            {
+                Console.WriteLine();
+                Write(ConsoleColor.Yellow, $"""
+                      ⚠ Windows treats the network "{profile.Name}" as Public, so Windows Firewall will
+                        probably block your phone. If this is your trusted home network, open Settings ›
+                        Network & internet › Wi-Fi (or Ethernet) › "{profile.Name}" and set "Network
+                        profile type" to Private. Then allow Companion.Host on Private networks only
+                        when Windows asks. Do not allow it on Public networks.
+                    """);
+            }
+            else if (profile is not null)
+            {
+                Console.WriteLine($"  Network     \"{profile.Name}\" ({profile.Category}). If Windows Firewall asks, allow Private networks only.");
+            }
+
+            Console.WriteLine();
+        }
+    }
+
+    public void ShowPairingCode(Uri pairingUri, DateTimeOffset expiresAt)
+    {
+        lock (_gate)
+        {
+            var expires = expiresAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
+            Console.WriteLine($"  Scan with the iPhone camera to pair (single use, valid until {expires}):");
+            Console.WriteLine();
+            WriteQrCode(pairingUri.AbsoluteUri);
+            Console.WriteLine();
+            Console.WriteLine($"  {pairingUri.AbsoluteUri}");
+            Console.WriteLine();
+            Console.WriteLine($"  {Keys}");
+            Console.WriteLine();
+        }
+    }
+
+    public void ShowDevices(IReadOnlyList<TrustedDevice> devices, string? activeDeviceId)
+    {
+        lock (_gate)
+        {
+            if (devices.Count == 0)
+            {
+                Console.WriteLine("  No paired devices.");
+                return;
+            }
+
+            foreach (var device in devices)
+            {
+                var active = device.DeviceId == activeDeviceId ? "  [connected]" : string.Empty;
+                var until = device.ExpiresAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
+                Console.WriteLine($"  • {device.Name} (trusted until {until}){active}");
+            }
+        }
+    }
+
+    /// <summary>Queues an approval prompt. Prompts are answered one at a time with Y/N.</summary>
+    public void OnPairingRequested(PairingAttempt attempt)
+    {
+        lock (_gate)
+        {
+            _approvals.Add(attempt);
+            if (_approvals.Count == 1)
+            {
+                WritePrompt(attempt);
+            }
+        }
+
+        attempt.Decision.ContinueWith(
+            t => OnPairingDecided(attempt, t.Result),
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnRanToCompletion,
+            TaskScheduler.Default);
+    }
+
+    public void StartCommandLoop(ConsoleCommands commands)
+    {
+        var thread = new Thread(() =>
+        {
+            while (ReadKey() is { } key)
+            {
+                Handle(char.ToLowerInvariant(key), commands);
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "Console commands",
+        };
+        thread.Start();
+    }
+
+    private void Handle(char key, ConsoleCommands commands)
+    {
+        PairingAttempt? pending;
+        lock (_gate)
+        {
+            pending = _approvals.FirstOrDefault();
+        }
+
+        switch (key)
+        {
+            case 'y' when pending is not null:
+                pending.Approve();
+                break;
+            case 'n' when pending is not null:
+                pending.Deny();
+                break;
+            case 'p':
+                commands.NewPairingCode();
+                break;
+            case 'd':
+                commands.ListDevices();
+                break;
+            case 'r':
+                commands.RevokeAll();
+                break;
+            case 'q':
+                Info("Stopping…");
+                commands.Quit();
+                break;
+            case 'h' or '?':
+                Info($"  {Keys}");
+                break;
+        }
+    }
+
+    private void OnPairingDecided(PairingAttempt attempt, PairingDecision decision)
+    {
+        lock (_gate)
+        {
+            var wasPrompted = _approvals.Count > 0 && ReferenceEquals(_approvals[0], attempt);
+            _approvals.Remove(attempt);
+            switch (decision)
+            {
+                case PairingDecision.Approved:
+                    Write(ConsoleColor.Green, $"  ✓ Paired \"{attempt.DeviceName}\".\n");
+                    break;
+                case PairingDecision.Denied:
+                    Write(ConsoleColor.Yellow, "  ✗ Pairing denied. Press P for a new pairing code.\n");
+                    break;
+                case PairingDecision.TimedOut:
+                    Write(ConsoleColor.Yellow, "  Pairing request expired (not approved in time). Press P for a new pairing code.\n");
+                    break;
+                case PairingDecision.Cancelled:
+                    Write(ConsoleColor.Yellow, "  Pairing request cancelled (the phone disconnected). Press P for a new pairing code.\n");
+                    break;
+            }
+
+            if (wasPrompted && _approvals.Count > 0)
+            {
+                WritePrompt(_approvals[0]);
+            }
+        }
+    }
+
+    private static void WritePrompt(PairingAttempt attempt)
+    {
+        var code = $"{attempt.ConfirmationCode[..3]} {attempt.ConfirmationCode[3..]}";
+        Console.WriteLine();
+        Write(ConsoleColor.Cyan, $"""
+              ▶ Pairing request from "{attempt.DeviceName}" at {attempt.RemoteAddress}
+                Check that the phone shows the code {code}, then approve:  [Y] approve   [N] deny
+
+            """);
+    }
+
+    private void Line(string text, ConsoleColor? color = null)
+    {
+        lock (_gate)
+        {
+            if (color is { } c)
+            {
+                Write(c, text + Environment.NewLine);
+            }
+            else
+            {
+                Console.WriteLine(text);
+            }
+        }
+    }
+
+    private static void Write(ConsoleColor color, string text)
+    {
+        Console.ForegroundColor = color;
+        Console.Write(text);
+        Console.ResetColor();
+    }
+
+    /// <summary>
+    /// Renders the QR code with half-block characters (two modules per text row), forced to dark
+    /// modules on a light background so phone cameras can read it on dark terminal themes too.
+    /// </summary>
+    private static void WriteQrCode(string text)
+    {
+        using var generator = new QRCodeGenerator();
+        using var data = generator.CreateQrCode(text, QRCodeGenerator.ECCLevel.M);
+        var matrix = data.ModuleMatrix;
+        var size = matrix.Count;
+        var row = new StringBuilder(size);
+        for (var y = 0; y < size; y += 2)
+        {
+            row.Clear();
+            for (var x = 0; x < size; x++)
+            {
+                var top = matrix[y][x];
+                var bottom = y + 1 < size && matrix[y + 1][x];
+                row.Append((top, bottom) switch
+                {
+                    (true, true) => '█',
+                    (true, false) => '▀',
+                    (false, true) => '▄',
+                    _ => ' ',
+                });
+            }
+
+            Console.Write("  ");
+            Console.BackgroundColor = ConsoleColor.White;
+            Console.ForegroundColor = ConsoleColor.Black;
+            Console.Write(row.ToString());
+            Console.ResetColor();
+            Console.WriteLine();
+        }
+    }
+
+    private static char? ReadKey()
+    {
+        if (Console.IsInputRedirected)
+        {
+            var c = Console.In.Read();
+            return c < 0 ? null : (char)c;
+        }
+
+        return Console.ReadKey(intercept: true).KeyChar;
+    }
+}

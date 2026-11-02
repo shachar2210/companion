@@ -1,0 +1,244 @@
+using System.Net;
+using System.Net.WebSockets;
+using Companion.Core.Input;
+using Companion.Core.Pairing;
+using Companion.Core.Protocol;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.StaticFiles;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace Companion.Host;
+
+/// <summary>
+/// The local server: serves the phone web client and the control WebSocket, restricts who may
+/// connect (same-subnet peers, Host and Origin allowlists) and owns pairing and session state.
+/// </summary>
+public sealed class CompanionServer : IAsyncDisposable
+{
+    private const string WebClientMissingMessage =
+        "The Companion web client has not been built. Run `npm run build` in the repository root, then restart the host.";
+
+    private readonly WebApplication _app;
+    private readonly CompanionServerOptions _options;
+    private readonly TimeProvider _time;
+    private volatile string[] _allowedHosts = [];
+
+    private CompanionServer(WebApplication app, CompanionServerOptions options, IInputController input, TimeProvider time)
+    {
+        _app = app;
+        _options = options;
+        _time = time;
+        Input = new InputDispatcher(input);
+        Pairing = new PairingService(time, options.PairingTicketLifetime);
+        Devices = new DeviceRegistry(time, options.DeviceTrustLifetime, options.MaxTrustedDevices);
+        Sessions = new SessionManager(Input, options.MaxConnections);
+        BaseUri = new Uri("http://127.0.0.1/");
+    }
+
+    public InputDispatcher Input { get; }
+
+    public PairingService Pairing { get; }
+
+    public DeviceRegistry Devices { get; }
+
+    public SessionManager Sessions { get; }
+
+    /// <summary>The origin phones load the client from, e.g. <c>http://192.168.1.18:47615/</c>. Valid after start.</summary>
+    public Uri BaseUri { get; private set; }
+
+    public bool WebClientAvailable { get; private set; }
+
+    public static CompanionServer Create(
+        CompanionServerOptions options,
+        IInputController input,
+        TimeProvider? time = null,
+        Action<ILoggingBuilder>? configureLogging = null)
+    {
+        if (options.Port == 0 && !options.Endpoint.IsLoopback)
+        {
+            throw new ArgumentException("Port 0 (any free port) is only supported for loopback-only hosts.", nameof(options));
+        }
+
+        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
+        {
+            Args = [],
+            ApplicationName = typeof(CompanionServer).Assembly.GetName().Name,
+            ContentRootPath = AppContext.BaseDirectory,
+        });
+
+        builder.Logging.ClearProviders();
+        configureLogging?.Invoke(builder.Logging);
+        builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(5));
+        builder.WebHost.ConfigureKestrel(kestrel =>
+        {
+            kestrel.AddServerHeader = false;
+            kestrel.Limits.MaxConcurrentConnections = 64;
+            kestrel.Limits.MaxRequestBodySize = 4 * 1024;
+            kestrel.Limits.MaxRequestHeadersTotalSize = 16 * 1024;
+
+            // Listen on loopback and on the one LAN address we advertise, never on 0.0.0.0, so the
+            // host is not exposed on VPN, virtual or public adapters.
+            kestrel.Listen(IPAddress.Loopback, options.Port);
+            if (!options.Endpoint.IsLoopback)
+            {
+                kestrel.Listen(options.Endpoint.Address, options.Port);
+            }
+        });
+
+        var server = new CompanionServer(builder.Build(), options, input, time ?? TimeProvider.System);
+        server.ConfigurePipeline();
+        return server;
+    }
+
+    public async Task StartAsync(CancellationToken cancellationToken = default)
+    {
+        await _app.StartAsync(cancellationToken);
+
+        var addresses = _app.Services.GetRequiredService<IServer>().Features.GetRequiredFeature<IServerAddressesFeature>().Addresses;
+        var port = new Uri(addresses.First()).Port;
+        var advertised = _options.Endpoint.IsLoopback ? "127.0.0.1" : _options.Endpoint.Address.ToString();
+        _allowedHosts = [.. new[] { $"{advertised}:{port}", $"127.0.0.1:{port}", $"localhost:{port}" }.Distinct()];
+        BaseUri = new Uri($"http://{advertised}:{port}/");
+    }
+
+    /// <summary>
+    /// The QR code URL. The token travels in the fragment, so browsers never send it in an HTTP
+    /// request line, Referer header or server log; the client reads and removes it on load.
+    /// </summary>
+    public Uri PairingUri(PairingTicket ticket) => new(BaseUri, $"/#pair={ticket.Token}");
+
+    /// <summary>Forgets all trusted devices, invalidates the QR code and disconnects everyone.</summary>
+    public int RevokeAllDevices()
+    {
+        var count = Devices.RevokeAll();
+        Pairing.Reset();
+        Sessions.CloseAll(CloseCodes.Revoked, "access was revoked on the PC");
+        return count;
+    }
+
+    public void RequestStop() => _app.Lifetime.StopApplication();
+
+    public Task StopAsync() => _app.StopAsync();
+
+    public Task WaitForShutdownAsync() => _app.WaitForShutdownAsync();
+
+    public async ValueTask DisposeAsync()
+    {
+        await _app.DisposeAsync();
+        Input.ReleaseAll();
+    }
+
+    private void ConfigurePipeline()
+    {
+        _app.Lifetime.ApplicationStopping.Register(() =>
+            Sessions.CloseAll((int)WebSocketCloseStatus.EndpointUnavailable, "host is shutting down"));
+        _app.Lifetime.ApplicationStopped.Register(Input.ReleaseAll);
+
+        _app.Use(GuardAsync);
+        _app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.Zero }); // App-level heartbeats instead.
+        _app.Map("/ws", (RequestDelegate)AcceptControlConnectionAsync);
+
+        var webRoot = _options.WebRootPath;
+        if (webRoot is not null && File.Exists(Path.Combine(webRoot, "index.html")))
+        {
+            var files = new PhysicalFileProvider(Path.GetFullPath(webRoot));
+            _app.Lifetime.ApplicationStopped.Register(files.Dispose);
+            _app.UseDefaultFiles(new DefaultFilesOptions { FileProvider = files });
+            _app.UseStaticFiles(new StaticFileOptions { FileProvider = files, OnPrepareResponse = SetCacheHeaders });
+            WebClientAvailable = true;
+        }
+        else
+        {
+            _app.MapGet("/", () => Results.Text(WebClientMissingMessage, "text/plain", statusCode: StatusCodes.Status503ServiceUnavailable));
+        }
+    }
+
+    /// <summary>
+    /// Applied to every request: rejects peers outside the local subnet and unexpected Host headers
+    /// (which also defeats DNS rebinding), then adds security headers.
+    /// </summary>
+    private Task GuardAsync(HttpContext context, RequestDelegate next)
+    {
+        if (!_options.Endpoint.AllowsPeer(context.Connection.RemoteIpAddress))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return Task.CompletedTask;
+        }
+
+        var host = context.Request.Host.Value;
+        if (host is null || !IsAllowedHost(host))
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            return Task.CompletedTask;
+        }
+
+        var headers = context.Response.Headers;
+        headers.XContentTypeOptions = "nosniff";
+        headers.XFrameOptions = "DENY";
+        headers["Referrer-Policy"] = "no-referrer";
+        headers["Cross-Origin-Opener-Policy"] = "same-origin";
+        headers["Cross-Origin-Resource-Policy"] = "same-origin";
+        headers.ContentSecurityPolicy =
+            $"default-src 'self'; connect-src 'self' ws://{host}; img-src 'self' data:; style-src 'self'; script-src 'self'; " +
+            "base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+        return next(context);
+    }
+
+    private async Task AcceptControlConnectionAsync(HttpContext context)
+    {
+        if (!context.WebSockets.IsWebSocketRequest)
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            return;
+        }
+
+        // Browsers always send Origin on WebSocket handshakes. Rejecting foreign origins stops other
+        // web pages open on the phone from driving this socket (cross-site WebSocket hijacking).
+        var origin = context.Request.Headers.Origin.ToString();
+        if (origin.Length > 0 && !IsAllowedOrigin(origin))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+
+        if (!Sessions.TryReserve())
+        {
+            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            return;
+        }
+
+        try
+        {
+            using var socket = await context.WebSockets.AcceptWebSocketAsync();
+            var remote = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+            var connection = new ControlConnection(socket, remote, _options, Sessions, Pairing, Devices, _time);
+            await connection.RunAsync();
+        }
+        finally
+        {
+            Sessions.Unreserve();
+        }
+    }
+
+    private bool IsAllowedHost(string host) => _allowedHosts.Contains(host, StringComparer.OrdinalIgnoreCase);
+
+    private bool IsAllowedOrigin(string origin) =>
+        origin.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && IsAllowedHost(origin["http://".Length..]);
+
+    private static void SetCacheHeaders(StaticFileResponseContext context)
+    {
+        // Vite content-hashes everything under /assets. index.html must never be cached, so the
+        // phone always runs the client version that matches this host's protocol.
+        context.Context.Response.Headers.CacheControl = context.Context.Request.Path.StartsWithSegments("/assets")
+            ? "public, max-age=31536000, immutable"
+            : "no-store";
+    }
+}

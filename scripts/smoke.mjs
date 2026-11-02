@@ -1,0 +1,159 @@
+// End-to-end smoke test of the real host process, safe to run on a developer PC (dry run, loopback
+// only; see testHost.mjs). Pairs through the actual console prompt, drives input over the WebSocket,
+// and checks the release-on-disconnect, re-authentication, revocation and shutdown paths.
+// Usage: npm run smoke
+import { request } from 'node:http'
+import { buildAll, startDryRunHost } from './testHost.mjs'
+
+const step = (text) => console.log(`\n▶ ${text}`)
+const pass = (text) => console.log(`  ✓ ${text}`)
+const fail = (text) => {
+  throw new Error(text)
+}
+
+function httpGet(port, path, hostHeader) {
+  return new Promise((resolve, reject) => {
+    const req = request({ host: '127.0.0.1', port, path, headers: hostHeader ? { host: hostHeader } : {} }, (res) => {
+      let body = ''
+      res.on('data', (d) => (body += d))
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body }))
+    })
+    req.on('error', reject)
+    req.end()
+  })
+}
+
+/** A tiny phone: a WebSocket with a message queue. */
+async function connectPhone(url) {
+  const socket = new WebSocket(url)
+  const queue = []
+  const waiters = []
+  let closeCode = null
+  socket.addEventListener('message', (event) => {
+    const message = JSON.parse(event.data)
+    const waiter = waiters.shift()
+    if (waiter) waiter(message)
+    else queue.push(message)
+  })
+  const closed = new Promise((resolve) =>
+    socket.addEventListener('close', (event) => {
+      closeCode = event.code
+      resolve(event.code)
+    }),
+  )
+  await new Promise((resolve, reject) => {
+    socket.addEventListener('open', resolve, { once: true })
+    socket.addEventListener('error', () => reject(new Error(`could not connect to ${url}`)), { once: true })
+  })
+  let seq = 0
+  return {
+    send: (message) => socket.send(JSON.stringify({ v: 1, ...message })),
+    input: (message) => socket.send(JSON.stringify({ v: 1, ...message, seq: ++seq })),
+    next: (timeoutMs = 8000) =>
+      queue.length > 0
+        ? Promise.resolve(queue.shift())
+        : new Promise((resolve, reject) => {
+            waiters.push(resolve)
+            setTimeout(() => reject(new Error(`no message within ${timeoutMs} ms (close code ${closeCode})`)), timeoutMs)
+          }),
+    close: () => socket.close(1000),
+    closed,
+  }
+}
+
+step('Building web client and host')
+buildAll()
+
+step('Starting host (dry run, loopback only)')
+const host = await startDryRunHost()
+const { port, token } = host
+
+try {
+  pass(`listening on port ${port}; pairing URL printed with a QR code`)
+  if (!host.output().includes('DEVELOPMENT ONLY')) fail('missing insecure-transport banner')
+  pass('insecure-transport warning shown')
+
+  step('HTTP guards')
+  const index = await httpGet(port, '/')
+  if (index.status !== 200 || !String(index.headers['content-type']).includes('text/html')) fail(`GET / returned ${index.status}`)
+  if (!String(index.headers['content-security-policy']).includes("script-src 'self'")) fail('missing CSP')
+  if (index.headers['cache-control'] !== 'no-store') fail('index.html must not be cached')
+  pass('web client served with CSP and no-store')
+  const script = /src="(\/assets\/[^"]+\.js)"/.exec(index.body)?.[1]
+  const asset = await httpGet(port, script)
+  if (asset.status !== 200 || !String(asset.headers['cache-control']).includes('immutable')) fail('hashed asset not cacheable')
+  pass('hashed assets served immutable')
+  const rebinding = await httpGet(port, '/', `attacker.example:${port}`)
+  if (rebinding.status !== 400) fail(`foreign Host header returned ${rebinding.status}`)
+  pass('foreign Host header rejected (DNS-rebinding guard)')
+
+  step('Pairing through the console prompt')
+  const phone = await connectPhone(`ws://127.0.0.1:${port}/ws`)
+  phone.send({ type: 'pair.request', token, deviceName: 'Smoke test phone' })
+  const pending = await phone.next()
+  if (pending.type !== 'pair.pending') fail(`expected pair.pending, got ${pending.type}`)
+  const spaced = `${pending.code.slice(0, 3)} ${pending.code.slice(3)}`
+  await host.waitFor((o) => o.includes(`shows the code ${spaced}`), 'the approval prompt with the matching code')
+  pass(`host shows the same confirmation code (${spaced})`)
+  host.press('y')
+  const approved = await phone.next()
+  const ready = await phone.next()
+  if (approved.type !== 'pair.approved' || ready.type !== 'session.ready') fail('pairing did not complete')
+  pass(`approved; session ready on "${ready.hostName}"`)
+
+  step('Input')
+  const movesBefore = host.count('move(s)')
+  phone.input({ type: 'input.pointer.move', dx: 12.5, dy: -3 })
+  phone.input({ type: 'input.button', button: 'left', state: 'down' })
+  phone.input({ type: 'input.button', button: 'left', state: 'up' })
+  phone.input({ type: 'input.scroll', dx: 0, dy: 120 })
+  await host.waitFor(() => host.count('[dry-run] left down') === 1 && host.count('[dry-run] left up') === 1, 'the click')
+  await host.waitFor(() => host.count('move(s)') > movesBefore, 'the motion summary', 4000)
+  pass('move, click and scroll reached the input layer')
+
+  const rtts = []
+  for (let i = 0; i < 50; i++) {
+    const t = performance.now()
+    phone.send({ type: 'ping', t })
+    const pong = await phone.next()
+    if (pong.type !== 'pong' || pong.t !== t) fail('bad pong')
+    rtts.push(performance.now() - t)
+  }
+  rtts.sort((a, b) => a - b)
+  pass(`ping/pong ok; loopback RTT p50 ${rtts[24].toFixed(2)} ms, p95 ${rtts[47].toFixed(2)} ms (same machine, not Wi-Fi)`)
+
+  step('Release on disconnect')
+  phone.input({ type: 'input.button', button: 'right', state: 'down' })
+  await host.waitFor((o) => o.includes('[dry-run] right down'), 'right button down')
+  phone.close()
+  await phone.closed
+  await host.waitFor((o) => o.includes('[dry-run] right up'), 'the right button to be released after disconnect')
+  pass('held button released when the phone disconnected')
+
+  step('Re-authentication and revocation')
+  const again = await connectPhone(`ws://127.0.0.1:${port}/ws`)
+  again.send({ type: 'auth.request', deviceId: approved.deviceId, secret: approved.secret })
+  if ((await again.next()).type !== 'session.ready') fail('re-authentication failed')
+  pass('paired phone reconnected with its credential')
+  host.press('r')
+  const revokedCode = await again.closed
+  if (revokedCode !== 4007) fail(`expected close 4007 after revoke, got ${revokedCode}`)
+  pass('revoke disconnected the phone with 4007')
+  const stale = await connectPhone(`ws://127.0.0.1:${port}/ws`)
+  stale.send({ type: 'auth.request', deviceId: approved.deviceId, secret: approved.secret })
+  if ((await stale.closed) !== 4002) fail('revoked credential was accepted')
+  pass('revoked credential rejected with 4002')
+
+  step('Shutdown')
+  host.press('q')
+  const code = await Promise.race([host.exited, new Promise((r) => setTimeout(() => r('timeout'), 10000))])
+  if (code !== 0) fail(`host exit code ${code}`)
+  if (!host.output().includes('Host stopped')) fail('missing shutdown message')
+  pass('host exited cleanly (code 0)')
+
+  console.log('\nSmoke test passed.')
+} catch (error) {
+  console.error(`\n✗ ${error.message}`)
+  host.kill()
+  process.exit(1)
+}

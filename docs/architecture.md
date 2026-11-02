@@ -1,0 +1,85 @@
+# Architecture (M0)
+
+```text
+ iPhone Safari                          Windows PC (one process: Companion.Host)
+┌──────────────────────────┐          ┌──────────────────────────────────────────────────┐
+│ React UI                 │  HTTP    │ Kestrel ── RequestGuard (same subnet, Host allow- │
+│  Touchpad ─▶ gestures.ts │ ◀──────▶ │            list, security headers, CSP)           │
+│  ButtonBar               │          │   ├─ static files: the built web client          │
+│        │                 │          │   └─ /ws ── Origin check ── ControlConnection    │
+│        ▼                 │   WS     │               │  parse + validate (Core)         │
+│  HostConnection ─────────┼────────▶ │               │  pairing / auth (Core)           │
+│  (coalesce, backpressure,│          │               ▼                                  │
+│   heartbeat, reconnect)  │          │        SessionManager ─▶ InputDispatcher (Core)  │
+└──────────────────────────┘          │                              │ lease + release  │
+                                      │                              ▼                  │
+                                      │                   Win32InputController (SendInput)│
+                                      │ ConsoleUi: QR, approve Y/N, revoke, quit         │
+                                      └──────────────────────────────────────────────────┘
+```
+
+## Components
+
+| Project | Target | Responsibility |
+|---|---|---|
+| `src/host/Companion.Core` | net10.0, no packages | Protocol parsing/validation and typed messages; `InputDispatcher` (single owner, button tracking, guaranteed release, sub-unit accumulation); pairing tickets and attempts; trusted-device registry; token bucket; LAN address rules. Pure logic, no I/O. |
+| `src/host/Companion.Windows` | net10.0-windows | Win32 adapters behind Core interfaces: `SendInput` mouse injection; network profile probe (Public/Private). Later: foreground app, clipboard listener, tray. |
+| `src/host/Companion.Host` | net10.0-windows | Composition and I/O: Kestrel, WebSocket sessions (`ControlConnection`, `SessionManager`), console UI, CLI options, dry-run input. |
+| `src/web` | React 19 + TS 7 + Vite 8 | Phone UI. Pure, unit-tested modules (`gestures`, `connection`, `protocol`, `pointerMath`) plus thin React components. |
+| `src/shared/protocol` | JSON | Contract fixtures shared by both test suites. |
+
+The only third-party runtime dependencies are React and QRCoder (console QR rendering).
+
+## Input reliability model
+
+The rule from the spec: **motion is lossy, button transitions are reliable, cleanup is guaranteed.**
+
+- **Phone.** Gestures produce motion; `HostConnection` accumulates it and sends at most one message
+  per animation frame. If the socket buffer is backed up (>8 KB unsent), motion keeps accumulating
+  instead of queueing, so latency cannot pile up behind a slow link. Buttons bypass coalescing but
+  first flush pending motion (ordering). Input is discarded while disconnected; nothing is replayed.
+- **Host.** `InputDispatcher` accepts input only from the current `InputLease`. A lease is acquired
+  when a session becomes active and disposed when it ends; acquiring a new lease or disposing one
+  releases every button it pressed. A superseded lease can never press or release anything again,
+  so a stale session cannot release a button that the new session is holding. Duplicate transitions
+  (down while down, up while up) are not sent. A release that Windows rejects stays "held" and is retried.
+- **Release triggers.** Socket close or error; idle timeout (no ping for 7 s); session replaced;
+  revocation; rate-limit violation; host shutdown (including Ctrl+C and process exit). On the phone:
+  `pointercancel` on a held button, page hidden (`visibilitychange`/`pagehide`), window blur,
+  disconnect (UI state reset, so a reconnect never resumes a drag).
+
+## Session lifecycle and threading
+
+Each WebSocket is a `ControlConnection` with one receive loop and phases
+`AwaitingHello → (AwaitingApproval) → Active → Closing`. Sends are serialized by a per-connection
+lock; closes initiated from other threads (approval result, revoke, replacement, shutdown) send a
+close frame and bound the handshake to 2 s. Pairing approval comes from the console thread through
+`PairingAttempt` (a `TaskCompletionSource`), so the receive loop keeps answering pings while the user
+decides. `InputDispatcher` serializes all injection behind one lock (SendInput is microseconds).
+
+## Decisions (M0)
+
+| Decision | Why | Revisit |
+|---|---|---|
+| Relative `SendInput` | Requested; works across monitors and with apps that read relative input. Windows applies the user's pointer speed and "Enhance pointer precision" on top. | If acceleration stacking feels wrong on hardware: compensate, or use absolute positioning. |
+| Console UI with Y/N approval | No web-based admin surface on the PC (CSRF/DNS-rebinding risk); simplest trustworthy approval. | Tray app in M1. |
+| Pairing token in the URL fragment | Fragments are not sent in requests, Referer or server logs; the client removes it on load. | Keep. |
+| Credential sent in the first socket message | Browsers cannot set WebSocket headers; query strings leak into logs; cookies invite cross-site socket hijacking. | With TLS in M1, this is the standard bearer pattern. |
+| Trust kept in memory only (12 h) | No permanent controller in a dev build; host restart means pairing again. | Persistent, revocable trust store in M1. |
+| Bind loopback + the one primary LAN address | Not 0.0.0.0: avoids exposure on VPN, virtual and public adapters. | Re-detect on network change in M1. |
+| Explicit Left/Right/Drag lock before gesture drag | Spec: reliable baseline first; gesture drag after hardware testing. | M1, after iPhone testing. |
+| Newest session wins; replaced client stays stopped | Reconnects must work even when the host has not noticed a dead socket; tabs must not fight. | Multiple controllers later; protocol already identifies devices. |
+| Host serves the web client | Same origin for page and socket; versions always match. | Depends on the HTTPS decision ([https-trusted-origin.md](https-trusted-origin.md)). |
+
+## Verifiable technical risks
+
+| Risk | Why it matters | How to verify | Status |
+|---|---|---|---|
+| iOS Safari gesture conflicts (edge-swipe back, long-press callout, double-tap zoom, rubber-banding) | Could steal touches or move the page | iPhone checklist §3 | Mitigated in CSS (`touch-action: none` on the pad only, no selection/callout, 16 px gutters, `overscroll-behavior: none`); **untested on iPhone** |
+| `pointercancel` from iOS (Control Center, calls, notifications) | A held button must not stick | Checklist §5 | Handled in code and unit tests; **untested on iPhone** |
+| Pointer acceleration stacking | This PC has "Enhance pointer precision" on (`MouseSpeed=1`); Windows accelerates injected relative motion again | Compare EPP on/off (checklist §7) | Open |
+| Wi-Fi latency and power-save jitter on the phone | Smoothness | Read median/p95 RTT in Settings; subjective feel | Instrumented; loopback RTT p50 ≈ 0.3 ms proves host overhead is negligible; **Wi-Fi unmeasured** |
+| Firewall and network profile | The dev PC's Wi-Fi is set to **Public**, so inbound connections are likely blocked | First run on the LAN | Host detects and explains this at startup; see development.md |
+| Third-party security software | A corporate VPN/endpoint-security client (with firewall filter drivers) is installed on the dev PC and may block LAN traffic, especially while connected | First run on the LAN | Open |
+| UIPI / secure desktop | Injected input cannot reach elevated windows, UAC prompts or the lock screen | Try Task Manager, UAC prompt | Documented; untested |
+| Trusted HTTPS for a LAN device | Needed for Clipboard API, WebCrypto, PWA features and confidentiality | Spike (see HTTPS doc) | Release-blocking for sensitive features; analysis done, no implementation |

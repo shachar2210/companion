@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="QRCoder" />
+    <ProjectReference Include="..\Companion.Core\Companion.Core.csproj" />
+    <ProjectReference Include="..\Companion.Windows\Companion.Windows.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Companion.Host.Tests" />
+  </ItemGroup>
+
+  <!-- The web client is built by Vite into wwwroot/ (see src/web). Debug builds remember where that is
+       so `dotnet run` serves it without copying; published builds look for wwwroot next to the exe. -->
+  <ItemGroup Condition="'$(Configuration)' == 'Debug'">
+    <AssemblyMetadata Include="Companion.DevWebRoot" Value="$(MSBuildProjectDirectory)\wwwroot" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="wwwroot\**" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

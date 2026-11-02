@@ -1,0 +1,366 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f2f3f6;
+  --surface: #ffffff;
+  --surface-pressed: #e3e6ee;
+  --pad: #fbfbfd;
+  --border: #d8dce4;
+  --text: #15171c;
+  --muted: #677084;
+  --accent: #3d6df2;
+  --accent-text: #ffffff;
+  --ok: #1f9d55;
+  --busy: #c98a00;
+  --bad: #d64545;
+  --dev: #a3500c;
+  --radius: 20px;
+  --gutter: 16px;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-size: 16px;
+  line-height: 1.4;
+  -webkit-text-size-adjust: 100%;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d0f13;
+    --surface: #1a1d24;
+    --surface-pressed: #2a2f3a;
+    --pad: #14171d;
+    --border: #2a2f39;
+    --text: #eef0f4;
+    --muted: #8b93a3;
+    --accent: #6b8cff;
+    --accent-text: #0d0f13;
+    --ok: #3ccf7d;
+    --busy: #f0b429;
+    --bad: #ff6b6b;
+    --dev: #f59e4b;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  overscroll-behavior: none;
+}
+
+/* A controller surface, not a document: no text selection, callouts or tap flashes. */
+body {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#root {
+  height: 100%;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  touch-action: manipulation;
+}
+
+.app {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  height: 100vh;
+  height: 100dvh;
+  /* Side gutters also keep touches away from Safari's edge-swipe navigation. */
+  padding: max(10px, env(safe-area-inset-top)) max(var(--gutter), env(safe-area-inset-right))
+    max(12px, env(safe-area-inset-bottom)) max(var(--gutter), env(safe-area-inset-left));
+}
+
+/* Status bar */
+.status-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  font-size: 14px;
+}
+
+.status-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--busy);
+}
+
+.status-dot[data-tone='ok'] {
+  background: var(--ok);
+}
+
+.status-dot[data-tone='bad'] {
+  background: var(--bad);
+}
+
+.status-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.latency {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dev-badge {
+  flex: none;
+  padding: 2px 7px;
+  border: 1px solid var(--dev);
+  border-radius: 6px;
+  color: var(--dev);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.icon-button {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-right: -8px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--muted);
+}
+
+/* Touchpad */
+.pad-area {
+  position: relative;
+  min-height: 0;
+}
+
+.touchpad {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background:
+    radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--muted) 22%, transparent) 1px, transparent 0) 0 0 / 22px 22px,
+    var(--pad);
+  /* Only the touchpad suppresses browser panning and zooming. */
+  touch-action: none;
+}
+
+.touchpad-hint {
+  margin: 0;
+  padding: 0 24px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.7;
+  text-align: center;
+  pointer-events: none;
+}
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  /* Opaque: the touchpad hint must not show through behind the message. */
+  background: var(--pad);
+  text-align: center;
+}
+
+.overlay-card {
+  max-width: 340px;
+}
+
+.overlay-card h1 {
+  margin: 0 0 8px;
+  font-size: 20px;
+}
+
+.overlay-card p {
+  margin: 0 0 12px;
+  color: var(--muted);
+}
+
+.pair-code {
+  color: var(--text) !important;
+  font-size: 40px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.06em;
+}
+
+.panel-action {
+  min-height: 44px;
+  padding: 0 22px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+/* Buttons */
+.button-bar {
+  display: grid;
+  grid-template-columns: 1fr 76px 1fr;
+  gap: 10px;
+  height: 88px;
+}
+
+.mouse-button,
+.drag-toggle {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-weight: 600;
+  transition: background-color 80ms;
+}
+
+.mouse-button {
+  font-size: 17px;
+}
+
+.mouse-button[data-pressed='true'] {
+  background: var(--surface-pressed);
+}
+
+.drag-toggle {
+  font-size: 13px;
+  line-height: 1.2;
+}
+
+.drag-toggle[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.mouse-button:disabled,
+.drag-toggle:disabled {
+  opacity: 0.45;
+}
+
+/* Settings sheet */
+.sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  background: rgb(0 0 0 / 0.35);
+}
+
+.sheet {
+  width: 100%;
+  max-height: 85dvh;
+  overflow-y: auto;
+  padding: 8px max(var(--gutter), env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom))
+    max(var(--gutter), env(safe-area-inset-left));
+  border-radius: var(--radius) var(--radius) 0 0;
+  background: var(--surface);
+  overscroll-behavior: contain;
+}
+
+.sheet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.sheet-header h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.slider,
+.toggle {
+  display: flex;
+  min-height: 48px;
+  border-bottom: 1px solid var(--border);
+}
+
+.slider {
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  padding: 10px 0;
+}
+
+.slider span {
+  display: flex;
+  justify-content: space-between;
+}
+
+.slider output {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.slider input {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.toggle {
+  align-items: center;
+  justify-content: space-between;
+}
+
+.toggle input {
+  width: 22px;
+  height: 22px;
+  accent-color: var(--accent);
+}
+
+.text-button {
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.sheet-note {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.danger-button {
+  width: 100%;
+  min-height: 48px;
+  margin-top: 16px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--bad);
+  color: #fff;
+  font-weight: 600;
+}
+
+.danger-button.subtle {
+  border: 1px solid var(--bad);
+  background: transparent;
+  color: var(--bad);
+}

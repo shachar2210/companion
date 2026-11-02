@@ -1,0 +1,418 @@
+import type { CredentialStore } from './credentials'
+import { LatencyTracker, type LatencySummary } from './latency'
+import {
+  CloseCode,
+  MAX_POINTER_DELTA,
+  MAX_SCROLL_DELTA,
+  encodeClientMessage,
+  parseHostMessage,
+  type ButtonState,
+  type ClientMessage,
+  type MouseButton,
+} from './protocol'
+
+export type StopReason =
+  | 'not_paired'
+  | 'pairing_invalid'
+  | 'pairing_denied'
+  | 'pairing_timeout'
+  | 'auth_failed'
+  | 'revoked'
+  | 'replaced'
+  | 'unsupported_version'
+  | 'protocol_error'
+
+export type ConnectionStatus =
+  | { kind: 'connecting' }
+  | { kind: 'awaiting_approval'; code: string }
+  | { kind: 'ready'; hostName: string }
+  | { kind: 'reconnecting'; attempt: number; retryInMs: number }
+  | { kind: 'suspended' }
+  | { kind: 'stopped'; reason: StopReason }
+
+export interface ConnectionSnapshot {
+  status: ConnectionStatus
+  paired: boolean
+  latency: LatencySummary | null
+}
+
+/** The parts of a WebSocket the connection uses; tests substitute a fake. */
+export interface SocketLike {
+  readonly readyState: number
+  readonly bufferedAmount: number
+  send(data: string): void
+  close(code?: number, reason?: string): void
+}
+
+export interface SocketEvents {
+  open(): void
+  message(data: unknown): void
+  close(code: number): void
+}
+
+export type SocketFactory = (url: string, events: SocketEvents) => SocketLike
+
+export interface ConnectionOptions {
+  url: string
+  deviceName: string
+  credentials: CredentialStore
+  createSocket?: SocketFactory
+  scheduleFrame?: (callback: () => void) => void
+  now?: () => number
+  random?: () => number
+}
+
+const OPEN = 1
+const DEFAULT_HEARTBEAT_MS = 2000
+const DEAD_AFTER_MS = 5000
+const MAX_BACKOFF_MS = 5000
+/** Above this much unsent data, motion keeps accumulating instead of queueing behind a slow link. */
+const MAX_BUFFERED_BYTES = 8 * 1024
+
+const browserSocket: SocketFactory = (url, events) => {
+  const socket = new WebSocket(url)
+  socket.onopen = () => events.open()
+  socket.onmessage = (event) => events.message(event.data)
+  socket.onclose = (event) => events.close(event.code)
+  return socket
+}
+
+type InputMessage = Extract<ClientMessage, { seq: number }>
+type WithoutSeq<T> = T extends unknown ? Omit<T, 'seq'> : never
+
+/**
+ * The phone's connection to the host. Owns the WebSocket lifecycle (pairing or authentication,
+ * heartbeat, dead-link detection, reconnect with backoff) and the input path:
+ *
+ * - Motion and scroll are lossy: accumulated and sent at most once per animation frame, and held
+ *   back while the socket is backed up, so latency cannot build up behind a slow link.
+ * - Buttons are reliable and ordered: pending motion is flushed first, then the button is sent.
+ * - Input is discarded while not connected; the host releases every button when a session ends.
+ *
+ * React reads state through subscribe/getSnapshot (useSyncExternalStore).
+ */
+export class HostConnection {
+  private readonly options: ConnectionOptions
+  private readonly createSocket: SocketFactory
+  private readonly scheduleFrame: (callback: () => void) => void
+  private readonly now: () => number
+  private readonly random: () => number
+  private readonly listeners = new Set<() => void>()
+  private readonly latency = new LatencyTracker()
+
+  private snapshot: ConnectionSnapshot
+  private socket: SocketLike | null = null
+  private pairingToken: string | null = null
+  private ready = false
+  private seq = 0
+  private attempt = 0
+  private lastHeard = 0
+  private pending = { dx: 0, dy: 0, sx: 0, sy: 0 }
+  private frameRequested = false
+  private heartbeat: ReturnType<typeof setInterval> | null = null
+  private retryTimer: ReturnType<typeof setTimeout> | null = null
+
+  constructor(options: ConnectionOptions) {
+    this.options = options
+    this.createSocket = options.createSocket ?? browserSocket
+    this.scheduleFrame = options.scheduleFrame ?? ((callback) => requestAnimationFrame(() => callback()))
+    this.now = options.now ?? (() => performance.now())
+    this.random = options.random ?? Math.random
+    this.snapshot = { status: { kind: 'connecting' }, paired: options.credentials.load() !== null, latency: null }
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  getSnapshot = (): ConnectionSnapshot => this.snapshot
+
+  get isReady(): boolean {
+    return this.ready
+  }
+
+  /** Connects using a fresh pairing token (from the QR code) if given, otherwise the stored credential. */
+  start(pairingToken?: string | null): void {
+    if (pairingToken) this.pairingToken = pairingToken
+    if (!this.pairingToken && !this.options.credentials.load()) {
+      this.stop('not_paired')
+      return
+    }
+    this.attempt = 0
+    this.connect()
+  }
+
+  /** The page was hidden: release everything and disconnect. resume() reconnects. */
+  suspend(): void {
+    const kind = this.snapshot.status.kind
+    if (kind === 'stopped' || kind === 'suspended') return
+    this.releaseAll()
+    this.teardown()
+    this.setStatus({ kind: 'suspended' })
+  }
+
+  resume(): void {
+    if (this.snapshot.status.kind === 'suspended') this.start()
+    else this.retryNow()
+  }
+
+  /** Skips the remaining backoff delay, e.g. when the network comes back. */
+  retryNow(): void {
+    if (this.snapshot.status.kind !== 'reconnecting') return
+    this.connect()
+  }
+
+  forgetPairing(): void {
+    this.options.credentials.clear()
+    this.pairingToken = null
+    this.update({ paired: false })
+    this.stop('not_paired')
+  }
+
+  dispose(): void {
+    this.teardown()
+    this.listeners.clear()
+  }
+
+  move(dx: number, dy: number): void {
+    if (!this.ready) return
+    this.pending.dx += dx
+    this.pending.dy += dy
+    this.requestFlush()
+  }
+
+  scroll(dx: number, dy: number): void {
+    if (!this.ready) return
+    this.pending.sx += dx
+    this.pending.sy += dy
+    this.requestFlush()
+  }
+
+  button(button: MouseButton, state: ButtonState): void {
+    if (!this.ready) return
+    this.flush(true)
+    this.sendInput({ type: 'input.button', button, state })
+  }
+
+  click(button: MouseButton): void {
+    this.button(button, 'down')
+    this.button(button, 'up')
+  }
+
+  releaseAll(): void {
+    if (!this.ready) return
+    this.flush(true)
+    this.sendInput({ type: 'input.release_all' })
+  }
+
+  private requestFlush(): void {
+    if (this.frameRequested) return
+    this.frameRequested = true
+    this.scheduleFrame(() => {
+      this.frameRequested = false
+      this.flush(false)
+    })
+  }
+
+  /**
+   * Sends accumulated motion and scroll. Unless forced (a button must not overtake earlier motion),
+   * nothing is sent while the socket buffer is backed up; motion keeps accumulating meanwhile.
+   * Values are rounded to 0.01 and clamped to protocol limits; the remainder stays pending.
+   */
+  private flush(force: boolean): void {
+    const socket = this.socket
+    if (!this.ready || !socket) return
+    if (!force && socket.bufferedAmount > MAX_BUFFERED_BYTES) {
+      this.requestFlush()
+      return
+    }
+
+    const p = this.pending
+    const clamped = Math.abs(p.dx) > MAX_POINTER_DELTA || Math.abs(p.dy) > MAX_POINTER_DELTA ||
+      Math.abs(p.sx) > MAX_SCROLL_DELTA || Math.abs(p.sy) > MAX_SCROLL_DELTA
+    const dx = take(p.dx, MAX_POINTER_DELTA)
+    const dy = take(p.dy, MAX_POINTER_DELTA)
+    if (dx !== 0 || dy !== 0) {
+      p.dx -= dx
+      p.dy -= dy
+      this.sendInput({ type: 'input.pointer.move', dx, dy })
+    }
+
+    const sx = take(p.sx, MAX_SCROLL_DELTA)
+    const sy = take(p.sy, MAX_SCROLL_DELTA)
+    if (sx !== 0 || sy !== 0) {
+      p.sx -= sx
+      p.sy -= sy
+      this.sendInput({ type: 'input.scroll', dx: sx, dy: sy })
+    }
+
+    // What did not fit in this message goes out next frame, even if the finger has stopped.
+    if (clamped) this.requestFlush()
+  }
+
+  private sendInput(body: WithoutSeq<InputMessage>): void {
+    this.seq += 1
+    this.send({ ...body, seq: this.seq } as InputMessage)
+  }
+
+  private send(message: ClientMessage): void {
+    if (this.socket?.readyState === OPEN) this.socket.send(encodeClientMessage(message))
+  }
+
+  private connect(): void {
+    this.teardown()
+    if (this.attempt === 0) this.setStatus({ kind: 'connecting' })
+    this.seq = 0
+    const socket: SocketLike = this.createSocket(this.options.url, {
+      open: () => socket === this.socket && this.onOpen(),
+      message: (data) => socket === this.socket && this.onMessage(data),
+      close: (code) => socket === this.socket && this.onClose(code),
+    })
+    this.socket = socket
+  }
+
+  private onOpen(): void {
+    this.lastHeard = this.now()
+    const credential = this.options.credentials.load()
+    if (this.pairingToken) {
+      this.send({ type: 'pair.request', token: this.pairingToken, deviceName: this.options.deviceName })
+    } else if (credential) {
+      this.send({ type: 'auth.request', deviceId: credential.deviceId, secret: credential.secret })
+    } else {
+      this.stop('not_paired')
+      return
+    }
+    this.startHeartbeat(DEFAULT_HEARTBEAT_MS)
+  }
+
+  private onMessage(data: unknown): void {
+    this.lastHeard = this.now()
+    if (typeof data !== 'string') return
+    const result = parseHostMessage(data)
+    if (!result.ok) {
+      // Most likely a stale page talking to an updated host.
+      this.stop(result.error === 'unsupported_version' ? 'unsupported_version' : 'protocol_error')
+      return
+    }
+
+    const message = result.message
+    switch (message.type) {
+      case 'pair.pending':
+        this.setStatus({ kind: 'awaiting_approval', code: message.code })
+        break
+      case 'pair.approved':
+        this.options.credentials.save({ deviceId: message.deviceId, secret: message.secret, pairedAt: Date.now() })
+        this.pairingToken = null
+        this.update({ paired: true })
+        break
+      case 'session.ready':
+        this.ready = true
+        this.attempt = 0
+        this.startHeartbeat(message.heartbeatIntervalMs)
+        this.setStatus({ kind: 'ready', hostName: message.hostName })
+        break
+      case 'pong':
+        this.latency.add(this.now() - message.t)
+        this.update({ latency: this.latency.summary() })
+        break
+    }
+  }
+
+  private onClose(code: number): void {
+    this.teardown()
+    switch (code) {
+      case CloseCode.authFailed:
+      case CloseCode.revoked:
+        this.options.credentials.clear()
+        this.update({ paired: false })
+        this.stop(code === CloseCode.revoked ? 'revoked' : 'auth_failed')
+        return
+      case CloseCode.pairingInvalid:
+        this.pairingToken = null
+        // A stale QR code does not matter if this phone is already paired.
+        if (this.options.credentials.load()) this.scheduleReconnect()
+        else this.stop('pairing_invalid')
+        return
+      case CloseCode.pairingDenied:
+        this.pairingToken = null
+        this.stop('pairing_denied')
+        return
+      case CloseCode.pairingTimeout:
+        this.pairingToken = null
+        this.stop('pairing_timeout')
+        return
+      case CloseCode.sessionReplaced:
+        // Do not reconnect automatically, or two tabs/devices would keep taking control from each other.
+        this.stop('replaced')
+        return
+      case CloseCode.unsupportedVersion:
+        this.stop('unsupported_version')
+        return
+      case CloseCode.protocolError:
+        this.stop('protocol_error')
+        return
+      default:
+        this.scheduleReconnect()
+    }
+  }
+
+  private startHeartbeat(intervalMs: number): void {
+    if (this.heartbeat) clearInterval(this.heartbeat)
+    const deadAfter = Math.max(DEAD_AFTER_MS, intervalMs * 2.5)
+    this.heartbeat = setInterval(() => {
+      if (this.now() - this.lastHeard > deadAfter) {
+        // Nothing heard, not even a pong: the link is dead even if the browser has not noticed yet
+        // (e.g. Wi-Fi dropped). The host's idle timeout releases any held buttons on its side.
+        this.teardown()
+        this.scheduleReconnect()
+        return
+      }
+      this.send({ type: 'ping', t: this.now() })
+    }, intervalMs)
+  }
+
+  private scheduleReconnect(): void {
+    this.attempt += 1
+    const base = Math.min(MAX_BACKOFF_MS, 250 * 2 ** (this.attempt - 1))
+    const retryInMs = Math.round(base * (0.75 + this.random() * 0.5))
+    this.setStatus({ kind: 'reconnecting', attempt: this.attempt, retryInMs })
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null
+      this.connect()
+    }, retryInMs)
+  }
+
+  private stop(reason: StopReason): void {
+    this.teardown()
+    this.setStatus({ kind: 'stopped', reason })
+  }
+
+  /** Drops the socket and all per-connection state. Its events are ignored from here on. */
+  private teardown(): void {
+    const socket = this.socket
+    this.socket = null
+    this.ready = false
+    this.pending = { dx: 0, dy: 0, sx: 0, sy: 0 }
+    if (this.heartbeat) clearInterval(this.heartbeat)
+    if (this.retryTimer) clearTimeout(this.retryTimer)
+    this.heartbeat = null
+    this.retryTimer = null
+    if (socket && socket.readyState <= OPEN) socket.close(1000)
+  }
+
+  private setStatus(status: ConnectionStatus): void {
+    this.update({ status })
+  }
+
+  private update(partial: Partial<ConnectionSnapshot>): void {
+    this.snapshot = { ...this.snapshot, ...partial }
+    for (const listener of this.listeners) listener()
+  }
+}
+
+/** The part of an accumulated value that goes out now: cut to 0.01 precision and clamped to the protocol limit. */
+function take(value: number, limit: number): number {
+  const clamped = Math.min(Math.max(value, -limit), limit)
+  return Math.trunc(clamped * 100) / 100
+}

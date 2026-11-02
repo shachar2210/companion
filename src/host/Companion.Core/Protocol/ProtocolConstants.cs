@@ -1,0 +1,36 @@
+namespace Companion.Core.Protocol;
+
+/// <summary>
+/// Wire-level constants for protocol v1. Keep in sync with
+/// <c>src/shared/protocol/fixtures/protocol-v1.json</c> (the contract tests enforce this).
+/// </summary>
+public static class ProtocolConstants
+{
+    public const int Version = 1;
+
+    /// <summary>Largest client-to-host message the host accepts, in UTF-8 bytes.</summary>
+    public const int MaxClientMessageBytes = 1024;
+
+    /// <summary>Largest pointer delta per message, in pointer units.</summary>
+    public const double MaxPointerDelta = 4096;
+
+    /// <summary>Largest scroll delta per message, in wheel units (120 = one notch).</summary>
+    public const double MaxScrollDelta = 12000;
+
+    /// <summary>JavaScript's <c>Number.MAX_SAFE_INTEGER</c>; sequence numbers must stay exact on both sides.</summary>
+    public const long MaxSeq = 9_007_199_254_740_991;
+}
+
+/// <summary>Application-defined WebSocket close codes (RFC 6455 private range 4000-4999).</summary>
+public static class CloseCodes
+{
+    public const int ProtocolError = 4000;
+    public const int UnsupportedVersion = 4001;
+    public const int AuthFailed = 4002;
+    public const int PairingInvalid = 4003;
+    public const int PairingDenied = 4004;
+    public const int PairingTimeout = 4005;
+    public const int SessionReplaced = 4006;
+    public const int Revoked = 4007;
+    public const int RateLimited = 4008;
+}
