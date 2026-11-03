@@ -82,8 +82,8 @@ public sealed class DeviceRegistryTests
         var keep = devices.TryAdd("keep", pairedSecurely: true)!;
         var drop = devices.TryAdd("drop", pairedSecurely: true)!;
 
-        Assert.Equal("drop", devices.Revoke(drop.Device.DeviceId)?.Name);
-        Assert.Null(devices.Revoke(drop.Device.DeviceId));
+        Assert.Equal("drop", Assert.Single(devices.Revoke(drop.Device.DeviceId).Removed).Name);
+        Assert.Empty(devices.Revoke(drop.Device.DeviceId).Removed);
 
         Assert.Null(devices.Authenticate(drop.Device.DeviceId, drop.Secret));
         Assert.NotNull(devices.Authenticate(keep.Device.DeviceId, keep.Secret));
@@ -97,7 +97,7 @@ public sealed class DeviceRegistryTests
         var devices = new DeviceRegistry(_time, DeviceTrustPolicy.Persistent, store);
         var credential = devices.TryAdd("iPhone", pairedSecurely: true)!;
 
-        Assert.Equal(1, devices.RevokeAll());
+        Assert.Single(devices.RevokeAll().Removed);
         Assert.Null(devices.Authenticate(credential.Device.DeviceId, credential.Secret));
         Assert.Empty(store.Load().Devices);
     }
@@ -177,19 +177,166 @@ public sealed class DeviceRegistryTests
     }
 
     [Fact]
-    public void A_failed_save_is_reported_but_the_revocation_still_holds_for_this_run()
+    public void A_saved_revocation_is_reported_as_saved_and_holds_after_a_restart()
+    {
+        var store = new MemoryDeviceStore();
+        var devices = new DeviceRegistry(_time, DeviceTrustPolicy.Persistent, store);
+        var revoked = devices.TryAdd("revoked", pairedSecurely: true)!;
+        var kept = devices.TryAdd("kept", pairedSecurely: true)!;
+
+        var result = devices.Revoke(revoked.Device.DeviceId);
+
+        Assert.Equal(RevocationPersistence.Saved, result.Persistence);
+        Assert.True(result.IsSaved);
+        Assert.False(devices.IsSuspended);
+        var restarted = new DeviceRegistry(_time, DeviceTrustPolicy.Persistent, store);
+        Assert.Null(restarted.Authenticate(revoked.Device.DeviceId, revoked.Secret));
+        Assert.NotNull(restarted.Authenticate(kept.Device.DeviceId, kept.Secret));
+    }
+
+    [Fact]
+    public void Without_a_store_revocation_needs_no_saving()
+    {
+        var devices = new DeviceRegistry(_time, DeviceTrustPolicy.Development);
+        var credential = devices.TryAdd("iPhone", pairedSecurely: false)!;
+
+        var result = devices.Revoke(credential.Device.DeviceId);
+
+        Assert.Equal(RevocationPersistence.InMemoryOnly, result.Persistence);
+        Assert.False(devices.IsSuspended);
+    }
+
+    [Fact]
+    public void A_failed_save_invalidates_the_old_store_and_suspends_all_trust_in_this_process()
+    {
+        var store = new MemoryDeviceStore();
+        var devices = new DeviceRegistry(_time, DeviceTrustPolicy.Persistent, store);
+        var revoked = devices.TryAdd("revoked", pairedSecurely: true)!;
+        var kept = devices.TryAdd("kept", pairedSecurely: true)!;
+        store.FailSaves = true;
+
+        var result = devices.Revoke(revoked.Device.DeviceId);
+
+        Assert.Equal(RevocationPersistence.StoreInvalidated, result.Persistence);
+        Assert.True(result.IsDurable);
+        Assert.False(result.IsSaved);
+        Assert.Contains("could not save", result.Problem);
+        Assert.Equal(1, store.InvalidateCount);
+
+        // Fail closed now: nobody authenticates or pairs, not even the device that was kept.
+        Assert.True(devices.IsSuspended);
+        Assert.False(devices.RevocationNotDurable);
+        Assert.Null(devices.Authenticate(kept.Device.DeviceId, kept.Secret));
+        Assert.False(devices.IsTrusted(kept.Device.DeviceId));
+        Assert.Null(devices.TryAdd("new", pairedSecurely: true));
+
+        // A restart from the invalidated store trusts nobody: the revocation holds.
+        var restarted = new DeviceRegistry(_time, DeviceTrustPolicy.Persistent, store);
+        Assert.Null(restarted.Authenticate(revoked.Device.DeviceId, revoked.Secret));
+        Assert.Null(restarted.Authenticate(kept.Device.DeviceId, kept.Secret));
+    }
+
+    [Fact]
+    public void When_saving_and_invalidating_both_fail_the_revocation_is_reported_as_not_durable()
+    {
+        var store = new MemoryDeviceStore();
+        var devices = new DeviceRegistry(_time, DeviceTrustPolicy.Persistent, store);
+        var revoked = devices.TryAdd("revoked", pairedSecurely: true)!;
+        var kept = devices.TryAdd("kept", pairedSecurely: true)!;
+        store.FailSaves = true;
+        store.FailInvalidate = true;
+
+        var result = devices.Revoke(revoked.Device.DeviceId);
+
+        Assert.Equal(RevocationPersistence.NotDurable, result.Persistence);
+        Assert.False(result.IsDurable);
+        Assert.Contains("making it unusable also failed", result.Problem);
+        Assert.True(devices.IsSuspended);
+        Assert.True(devices.RevocationNotDurable);
+        Assert.Null(devices.Authenticate(revoked.Device.DeviceId, revoked.Secret));
+        Assert.Null(devices.Authenticate(kept.Device.DeviceId, kept.Secret));
+
+        // This is the hazard the console warns about: the old store still trusts the revoked device.
+        Assert.NotNull(new DeviceRegistry(_time, DeviceTrustPolicy.Persistent, store).Authenticate(revoked.Device.DeviceId, revoked.Secret));
+    }
+
+    [Fact]
+    public void Retrying_after_the_cause_is_fixed_makes_the_revocation_durable_and_resumes_trust()
+    {
+        var store = new MemoryDeviceStore();
+        var devices = new DeviceRegistry(_time, DeviceTrustPolicy.Persistent, store);
+        var revoked = devices.TryAdd("revoked", pairedSecurely: true)!;
+        var kept = devices.TryAdd("kept", pairedSecurely: true)!;
+        store.FailSaves = true;
+        store.FailInvalidate = true;
+        devices.Revoke(revoked.Device.DeviceId);
+        var resumed = 0;
+        devices.Resumed += () => resumed++;
+
+        Assert.False(devices.RetrySave()); // Still failing.
+        Assert.True(devices.IsSuspended);
+        store.FailSaves = false;
+        store.FailInvalidate = false;
+        Assert.True(devices.RetrySave());
+
+        Assert.Equal(1, resumed);
+        Assert.False(devices.IsSuspended);
+        Assert.False(devices.RevocationNotDurable);
+        Assert.NotNull(devices.Authenticate(kept.Device.DeviceId, kept.Secret));
+        var restarted = new DeviceRegistry(_time, DeviceTrustPolicy.Persistent, store);
+        Assert.Null(restarted.Authenticate(revoked.Device.DeviceId, revoked.Secret));
+        Assert.NotNull(restarted.Authenticate(kept.Device.DeviceId, kept.Secret));
+    }
+
+    [Fact]
+    public void A_retry_that_still_cannot_save_but_can_invalidate_upgrades_to_durable()
+    {
+        var store = new MemoryDeviceStore();
+        var devices = new DeviceRegistry(_time, DeviceTrustPolicy.Persistent, store);
+        var revoked = devices.TryAdd("revoked", pairedSecurely: true)!;
+        store.FailSaves = true;
+        store.FailInvalidate = true;
+        devices.Revoke(revoked.Device.DeviceId);
+
+        store.FailInvalidate = false;
+        Assert.False(devices.RetrySave());
+
+        Assert.True(devices.IsSuspended);
+        Assert.False(devices.RevocationNotDurable);
+        Assert.Null(new DeviceRegistry(_time, DeviceTrustPolicy.Persistent, store).Authenticate(revoked.Device.DeviceId, revoked.Secret));
+    }
+
+    [Fact]
+    public void A_failed_RevokeAll_also_fails_closed()
     {
         var store = new MemoryDeviceStore();
         var devices = new DeviceRegistry(_time, DeviceTrustPolicy.Persistent, store);
         var credential = devices.TryAdd("iPhone", pairedSecurely: true)!;
+        store.FailSaves = true;
+        store.FailInvalidate = true;
+
+        var result = devices.RevokeAll();
+
+        Assert.Equal(RevocationPersistence.NotDurable, result.Persistence);
+        Assert.Single(result.Removed);
+        Assert.True(devices.IsSuspended);
+        Assert.Null(devices.Authenticate(credential.Device.DeviceId, credential.Secret));
+    }
+
+    [Fact]
+    public void A_failed_save_of_a_new_pairing_is_reported_without_suspending_trust()
+    {
+        var store = new MemoryDeviceStore();
+        var devices = new DeviceRegistry(_time, DeviceTrustPolicy.Persistent, store);
         var failures = new List<string>();
         devices.StoreFailed += failures.Add;
         store.FailSaves = true;
 
-        devices.Revoke(credential.Device.DeviceId);
+        var credential = devices.TryAdd("iPhone", pairedSecurely: true)!;
 
         Assert.Contains("could not save", Assert.Single(failures));
-        Assert.Null(devices.Authenticate(credential.Device.DeviceId, credential.Secret));
+        Assert.False(devices.IsSuspended); // Nothing revoked can come back: the store just lacks the new device.
+        Assert.NotNull(devices.Authenticate(credential.Device.DeviceId, credential.Secret));
     }
 
     [Fact]
@@ -224,6 +371,8 @@ public sealed class DeviceRegistryTests
         public DeviceStoreContents Load() => DeviceStoreContents.Failed("damaged");
 
         public void Save(IReadOnlyList<StoredDevice> devices) => throw new IOException("broken");
+
+        public void Invalidate() => throw new IOException("broken");
     }
 }
 

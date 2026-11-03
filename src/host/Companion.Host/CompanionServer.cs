@@ -36,6 +36,8 @@ public sealed class CompanionServer : IAsyncDisposable
     private readonly CompanionServerOptions _options;
     private readonly TimeProvider _time;
     private volatile string[] _allowedHosts = [];
+    private readonly Lock _retryGate = new();
+    private ITimer? _saveRetry;
 
     private CompanionServer(WebApplication app, CompanionServerOptions options, IInputController input, TimeProvider time)
     {
@@ -52,6 +54,7 @@ public sealed class CompanionServer : IAsyncDisposable
             : new DeviceRegistry(time, options.DeviceTrust ?? DeviceTrustPolicy.Persistent, options.DeviceStore);
         Sessions = new SessionManager(Input, options.MaxConnections);
         BaseUri = new Uri("http://127.0.0.1/");
+        Devices.Resumed += StopSaveRetries;
     }
 
     public InputDispatcher Input { get; }
@@ -167,7 +170,7 @@ public sealed class CompanionServer : IAsyncDisposable
     /// </summary>
     public bool TryIssuePairingTicket([NotNullWhen(true)] out PairingTicket? ticket)
     {
-        if (Devices.Count + Pairing.PendingAttempts.Count >= Devices.Capacity)
+        if (Devices.IsSuspended || Devices.Count + Pairing.PendingAttempts.Count >= Devices.Capacity)
         {
             Pairing.InvalidateTicket(); // The previous QR code must not work on a full PC either.
             ticket = null;
@@ -181,24 +184,57 @@ public sealed class CompanionServer : IAsyncDisposable
     /// <summary>
     /// Forgets one device and disconnects it at once. It is removed (and the removal saved) before its
     /// session is closed, so it cannot reconnect, and a session racing to activate rechecks its trust.
+    /// Report success to the user only if <see cref="RevocationResult.IsSaved"/>; see <see cref="FailClosed"/>.
     /// </summary>
-    public TrustedDevice? RevokeDevice(string deviceId)
+    public RevocationResult RevokeDevice(string deviceId)
     {
-        var removed = Devices.Revoke(deviceId);
+        var result = Devices.Revoke(deviceId);
         Sessions.CloseDevice(deviceId, CloseCodes.Revoked, "access was revoked on the PC");
-        return removed;
+        FailClosed(result);
+        return result;
     }
 
     /// <summary>Disconnects every phone on the LAN (the network changed or is no longer approved).</summary>
     public int CloseLanSessions(string reason) => Sessions.CloseLan((int)WebSocketCloseStatus.EndpointUnavailable, reason);
 
     /// <summary>Forgets all trusted devices, invalidates the QR code and disconnects everyone.</summary>
-    public int RevokeAllDevices()
+    public RevocationResult RevokeAllDevices()
     {
-        var count = Devices.RevokeAll();
+        var result = Devices.RevokeAll();
         Pairing.Reset();
         Sessions.CloseAll(CloseCodes.Revoked, "access was revoked on the PC");
-        return count;
+        FailClosed(result);
+        return result;
+    }
+
+    /// <summary>
+    /// After a revocation that could not be saved (SEC-1): the registry has suspended all trust, so
+    /// every remaining session is closed too, with a code that makes phones retry later rather than
+    /// forget their credential. Saving is retried every <see cref="CompanionServerOptions.TrustSaveRetryInterval"/>
+    /// until it succeeds (<see cref="DeviceRegistry.Resumed"/>).
+    /// </summary>
+    private void FailClosed(RevocationResult result)
+    {
+        if (result.IsSaved || !Devices.IsSuspended)
+        {
+            return;
+        }
+
+        Pairing.Reset();
+        Sessions.CloseAll((int)WebSocketCloseStatus.EndpointUnavailable, "trusted devices could not be saved on the PC");
+        lock (_retryGate)
+        {
+            _saveRetry ??= _time.CreateTimer(_ => { if (Devices.RetrySave()) { StopSaveRetries(); } }, null, _options.TrustSaveRetryInterval, _options.TrustSaveRetryInterval);
+        }
+    }
+
+    private void StopSaveRetries()
+    {
+        lock (_retryGate)
+        {
+            _saveRetry?.Dispose();
+            _saveRetry = null;
+        }
     }
 
     public void RequestStop() => _app.Lifetime.StopApplication();
@@ -210,6 +246,7 @@ public sealed class CompanionServer : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await _app.DisposeAsync();
+        StopSaveRetries();
         StallMonitor.Dispose();
         Input.ReleaseAll();
     }

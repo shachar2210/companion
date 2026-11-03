@@ -158,7 +158,9 @@ if (server.Devices.StoreFailureNote is { } trustNote)
 }
 
 server.Devices.StoreFailed += message =>
-    ui.Error($"  Trusted devices: {message}. Until saving works again, a device revoked now could be trusted again after a restart.");
+    ui.Error($"  Trusted devices: {message}. Recent pairings or last-use times may be lost after a restart.");
+server.Devices.Resumed += () =>
+    ui.Success("  Trusted devices saved again: the revocation is now durable, and phones can connect again.");
 
 if (lanMonitor is not null)
 {
@@ -234,18 +236,17 @@ if (commandLine.Diagnostics)
     ui.Diagnostic("diagnostics on: host stalls and slow input calls are reported here");
 }
 
+var quitConfirmed = false;
 ShowNewPairingCode();
 
 ui.StartCommandLoop(new ConsoleCommands(
     NewPairingCode: ShowNewPairingCode,
     TrustedDevices: server.Devices.List,
     ShowDevices: ShowDevices,
-    RevokeDevice: device => ui.Warn(server.RevokeDevice(device.DeviceId) is null
-        ? $"  \"{device.Name}\" was no longer trusted."
-        : $"  Revoked \"{device.Name}\": it was disconnected and must pair again."),
-    RevokeAll: () => ui.Warn($"  Revoked {server.RevokeAllDevices()} device(s) and invalidated the pairing code. Press P to pair again."),
+    RevokeDevice: device => ReportRevocation(server.RevokeDevice(device.DeviceId), $"\"{device.Name}\""),
+    RevokeAll: () => ReportRevocation(server.RevokeAllDevices(), "all devices"),
     ForgetNetworks: ForgetNetworks,
-    Quit: server.RequestStop));
+    Quit: Quit));
 
 await server.WaitForShutdownAsync();
 ui.Info("Host stopped; all synthesized buttons were released.");
@@ -254,7 +255,13 @@ return 0;
 
 void ShowNewPairingCode()
 {
-    if (!server.TryIssuePairingTicket(out var ticket))
+    if (!server.TryIssuePairingTicket(out var ticket) && server.Devices.IsSuspended)
+    {
+        ui.Error("  Pairing is paused: trusted devices could not be saved (see above). The host retries every few seconds.");
+        return;
+    }
+
+    if (ticket is null)
     {
         ShowDevices(server.Devices.List());
         ui.ShowDeviceLimit(server.Devices.Capacity);
@@ -262,6 +269,56 @@ void ShowNewPairingCode()
     }
 
     ui.ShowPairingCode(server.PairingUri(ticket), ticket.ExpiresAt);
+}
+
+// A revocation is reported as done only when it is saved (SEC-1). Otherwise the console says what
+// does and doesn't hold after a restart, and how to recover.
+void ReportRevocation(RevocationResult result, string what)
+{
+    var path = server.Devices.StoreLocation;
+    switch (result.Persistence)
+    {
+        case RevocationPersistence.Saved or RevocationPersistence.InMemoryOnly when result.Removed.Count == 0:
+            ui.Warn($"  Nothing to revoke ({what}): no matching trusted device.");
+            break;
+        case RevocationPersistence.Saved or RevocationPersistence.InMemoryOnly:
+            ui.Warn($"  Revoked {what} ({result.Removed.Count} device(s)): disconnected; they must pair again.");
+            break;
+        case RevocationPersistence.StoreInvalidated:
+            ui.Error($"""
+                  Revoked {what}, but the trusted-device list could not be saved: {result.Problem}.
+                  The old file was made unusable instead, so the revocation holds after a restart, but then
+                  EVERY phone must pair again. Until saving works, all phones are disconnected and pairing
+                  is paused; the host retries every few seconds and says when it is saved.
+                """);
+            break;
+        case RevocationPersistence.NotDurable:
+            ui.Error($"""
+                  REVOCATION NOT DURABLE: {what} is revoked in this running host only.
+                  The trusted-device file could not be rewritten, moved, deleted or emptied: {result.Problem}.
+                  If the host restarts now, a revoked device would be trusted again. All phones are
+                  disconnected and pairing is paused until this is fixed. Do NOT restart the host yet:
+                    1. Fix the cause (free disk space, close programs that have the file open, or restore
+                       write access to its folder). The host retries every few seconds and says when the
+                       revocation is durable.
+                    2. If it cannot be fixed: quit (Q twice), then delete {path ?? "the trusted-device file"}
+                       by hand before starting the host again. Every phone then pairs again.
+                """);
+            break;
+    }
+}
+
+void Quit()
+{
+    if (server.Devices.RevocationNotDurable && !quitConfirmed)
+    {
+        quitConfirmed = true;
+        ui.Error($"  A revocation is not durable yet: after a restart the revoked device would be trusted again. Delete {server.Devices.StoreLocation} before restarting. Press Q again to quit anyway.");
+        return;
+    }
+
+    ui.Info("Stopping…");
+    server.RequestStop();
 }
 
 void ShowDevices(IReadOnlyList<TrustedDevice> devices) =>

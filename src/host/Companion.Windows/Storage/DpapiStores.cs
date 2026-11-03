@@ -44,6 +44,8 @@ public sealed class DpapiDeviceStore(string directory) : IDeviceStore
             CryptographicOperations.ZeroMemory(data);
         }
     }
+
+    public void Invalidate() => _file.Invalidate();
 }
 
 /// <summary>Approved networks in <c>&lt;state dir&gt;\approved-networks.dpapi</c>, encrypted for the current Windows user.</summary>

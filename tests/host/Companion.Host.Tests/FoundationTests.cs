@@ -66,7 +66,7 @@ public sealed class TrustTests
         Assert.Equal(CloseCodes.SessionReplaced, await b.Client.ReceiveCloseAsync());
 
         // Revoking B (not connected) leaves A's session alone.
-        Assert.Equal("Phone B", host.Server.RevokeDevice(b.DeviceId)?.Name);
+        Assert.Equal("Phone B", Assert.Single(host.Server.RevokeDevice(b.DeviceId).Removed).Name);
         await phoneA.PingAsync(1);
         Assert.Equal("pong", (await phoneA.ReceiveAsync()).GetProperty("type").GetString());
         Assert.Equal(CloseCodes.AuthFailed, await host.AuthenticateExpectingCloseAsync(b.DeviceId, b.Secret));
@@ -395,6 +395,146 @@ public sealed class NetworkIdentityProbeTests
         Assert.NotEqual(Guid.Empty, identity.NetworkId);
         Assert.Equal(identity, Companion.Windows.Networking.NetworkProfileProbe.TryGetIdentity(primary.InterfaceId)); // Stable.
     }
+}
+
+/// <summary>
+/// SEC-1: a revocation that cannot be saved must fail closed and never be undone by a restart.
+/// Failures are real Windows ones: the trust file held open exclusively (replace, rename, delete and
+/// truncate all fail), or a directory squatting on the temporary file's path (the write fails).
+/// </summary>
+public sealed class RevocationDurabilityTests : IDisposable
+{
+    private const string Name = "companion.test";
+    private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("companion-sec1-test-");
+    private readonly TestCertificateFiles _files = TestCertificateFiles.Create([Name]);
+
+    private string TrustFile => Path.Combine(_directory.FullName, "trusted-devices.dpapi");
+
+    [Fact]
+    public void A_failed_write_leaves_the_previous_file_intact()
+    {
+        var file = new ProtectedFile(Path.Combine(_directory.FullName, "data.dpapi"), "test");
+        file.Write("old"u8);
+        Directory.CreateDirectory(file.Path + ".tmp"); // The temporary file cannot be created.
+
+        Assert.Throws<IOException>(() => file.Write("new"u8));
+
+        Assert.Equal("old"u8.ToArray(), file.Read().Data);
+    }
+
+    [Fact]
+    public void A_failed_replacement_leaves_the_previous_file_intact_and_no_temporary_file()
+    {
+        var file = new ProtectedFile(Path.Combine(_directory.FullName, "data.dpapi"), "test");
+        file.Write("old"u8);
+
+        using (new FileStream(file.Path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.Throws<IOException>(() => file.Write("new"u8));
+        }
+
+        Assert.Equal("old"u8.ToArray(), file.Read().Data);
+        Assert.False(File.Exists(file.Path + ".tmp"));
+    }
+
+    [Fact]
+    public void Invalidating_deletes_the_file_and_reports_when_every_fallback_fails()
+    {
+        var file = new ProtectedFile(Path.Combine(_directory.FullName, "data.dpapi"), "test");
+        file.Write("old"u8);
+
+        using (new FileStream(file.Path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var error = Assert.Throws<IOException>(file.Invalidate);
+            Assert.Contains("still usable", error.Message);
+        }
+
+        file.Invalidate();
+        Assert.False(File.Exists(file.Path));
+        file.Invalidate(); // Nothing left: still fine.
+    }
+
+    [Fact]
+    public async Task When_nothing_can_be_written_the_revocation_is_not_durable_all_phones_are_refused_and_a_retry_fixes_it()
+    {
+        using var tls = TlsCertificate.Load(_files.CertificatePath, _files.KeyPath, DateTimeOffset.UtcNow);
+        PairedPhone revoked, kept;
+        await using (var host = await StartAsync(tls))
+        {
+            revoked = await host.PairAsync("revoked");
+            kept = await host.PairAsync("kept");
+            Assert.Equal(CloseCodes.SessionReplaced, await revoked.Client.ReceiveCloseAsync());
+            await using var keptAgain = await host.AuthenticateAsync(kept.DeviceId, kept.Secret);
+            await kept.Client.DisposeAsync();
+
+            RevocationResult result;
+            using (new FileStream(TrustFile, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                result = host.Server.RevokeDevice(revoked.DeviceId);
+
+                Assert.Equal(RevocationPersistence.NotDurable, result.Persistence);
+                Assert.True(host.Server.Devices.RevocationNotDurable);
+
+                // Fail closed: the remaining phone is disconnected too, but told to retry rather than to
+                // forget its credential, and it is refused the same way while the problem lasts.
+                Assert.Equal((int)WebSocketCloseStatus.EndpointUnavailable, await keptAgain.ReceiveCloseAsync());
+                await using var refused = await host.ConnectAsync();
+                await refused.SendAsync(new { v = 1, type = "auth.request", deviceId = kept.DeviceId, secret = kept.Secret });
+                Assert.Equal((int)WebSocketCloseStatus.EndpointUnavailable, await refused.ReceiveCloseAsync());
+                Assert.False(host.Server.TryIssuePairingTicket(out _));
+                Assert.False(host.Server.Devices.RetrySave()); // Still locked.
+            }
+
+            // The cause is gone: the retry saves the list without the revoked device.
+            Assert.True(host.Server.Devices.RetrySave());
+            Assert.False(host.Server.Devices.IsSuspended);
+            await using var back = await host.AuthenticateAsync(kept.DeviceId, kept.Secret);
+        }
+
+        await using var restarted = await StartAsync(tls);
+        Assert.Equal(CloseCodes.AuthFailed, await restarted.AuthenticateExpectingCloseAsync(revoked.DeviceId, revoked.Secret));
+        await using var survivor = await restarted.AuthenticateAsync(kept.DeviceId, kept.Secret);
+        await revoked.Client.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task When_only_the_write_fails_the_old_file_is_removed_so_a_restart_trusts_nobody()
+    {
+        using var tls = TlsCertificate.Load(_files.CertificatePath, _files.KeyPath, DateTimeOffset.UtcNow);
+        PairedPhone revoked, kept;
+        await using (var host = await StartAsync(tls))
+        {
+            revoked = await host.PairAsync("revoked");
+            kept = await host.PairAsync("kept");
+            Directory.CreateDirectory(TrustFile + ".tmp"); // Every write fails from now on.
+
+            var result = host.Server.RevokeDevice(revoked.DeviceId);
+
+            Assert.Equal(RevocationPersistence.StoreInvalidated, result.Persistence);
+            Assert.True(result.IsDurable);
+            Assert.False(File.Exists(TrustFile));
+            Assert.Equal((int)WebSocketCloseStatus.EndpointUnavailable, await kept.Client.ReceiveCloseAsync());
+        }
+
+        await using var restarted = await StartAsync(tls); // The write is still blocked: nothing to load.
+        Assert.Equal(CloseCodes.AuthFailed, await restarted.AuthenticateExpectingCloseAsync(revoked.DeviceId, revoked.Secret));
+        Assert.Equal(CloseCodes.AuthFailed, await restarted.AuthenticateExpectingCloseAsync(kept.DeviceId, kept.Secret));
+        await revoked.Client.DisposeAsync();
+        await kept.Client.DisposeAsync();
+    }
+
+    public void Dispose()
+    {
+        _files.Dispose();
+        _directory.Delete(recursive: true);
+    }
+
+    private Task<HostHarness> StartAsync(TlsCertificate tls) => HostHarness.StartAsync(o => o with
+    {
+        Tls = tls,
+        DeviceStore = new DpapiDeviceStore(_directory.FullName),
+        TrustSaveRetryInterval = TimeSpan.FromHours(1), // The tests retry by hand.
+    });
 }
 
 public sealed class DpapiStoreTests : IDisposable

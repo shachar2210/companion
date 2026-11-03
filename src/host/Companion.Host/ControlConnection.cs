@@ -18,6 +18,10 @@ public sealed class ControlConnection
 {
     private static readonly HostMessageJsonContext Json = HostMessageJsonContext.Default;
 
+    /// <summary>"Unavailable, try again": phones reconnect with backoff and keep their credential.</summary>
+    private const int TrustSuspendedCode = (int)WebSocketCloseStatus.EndpointUnavailable;
+    private const string TrustSuspendedReason = "trusted devices could not be saved on the PC";
+
     private readonly WebSocket _socket;
     private readonly CompanionServerOptions _options;
     private readonly SessionManager _sessions;
@@ -398,7 +402,9 @@ public sealed class ControlConnection
                     var credential = _devices.TryAdd(attempt.DeviceName, pairedSecurely: _options.Tls is not null);
                     if (credential is null)
                     {
-                        RequestClose(CloseCodes.PairingDenied, "this PC already trusts the maximum number of devices");
+                        RequestClose(CloseCodes.PairingDenied, _devices.IsSuspended
+                            ? "pairing is paused: trusted devices could not be saved on the PC"
+                            : "this PC already trusts the maximum number of devices");
                         return;
                     }
 
@@ -424,6 +430,13 @@ public sealed class ControlConnection
     private async Task AuthenticateAsync(AuthRequestMessage request)
     {
         var device = _devices.Authenticate(request.DeviceId, request.Secret);
+        if (device is null && _devices.IsSuspended)
+        {
+            // Fail closed without making the phone forget a credential that may still be valid (SEC-1).
+            RequestClose(TrustSuspendedCode, TrustSuspendedReason);
+            return;
+        }
+
         if (device is null)
         {
             RequestClose(CloseCodes.AuthFailed, "this phone is not paired with this PC; pair again");
@@ -467,7 +480,15 @@ public sealed class ControlConnection
         // set means a revoke that raced with this authentication cannot leave the session running.
         if (!_devices.IsTrusted(device.DeviceId))
         {
-            RequestClose(CloseCodes.Revoked, "access was revoked on the PC");
+            if (_devices.IsSuspended)
+            {
+                RequestClose(TrustSuspendedCode, TrustSuspendedReason);
+            }
+            else
+            {
+                RequestClose(CloseCodes.Revoked, "access was revoked on the PC");
+            }
+
             return;
         }
 

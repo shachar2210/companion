@@ -106,7 +106,7 @@ unassigned characters, because it is shown in the PC's approval prompt.
 
 | code | meaning | client behavior |
 |---|---|---|
-| 1001 | host shutting down, or LAN access closed because the PC's network changed | reconnect with backoff |
+| 1001 | host shutting down; LAN access closed because the PC's network changed; or trust suspended because a revocation couldn't be saved | reconnect with backoff (keep the credential) |
 | 1003 / 1009 | binary frame / message too big | (client bug) |
 | 4000 | protocol error | stop; offer "Try again" |
 | 4001 | unsupported protocol version | stop; offer "Reload" |

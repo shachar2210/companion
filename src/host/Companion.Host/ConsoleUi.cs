@@ -304,7 +304,6 @@ internal sealed class ConsoleUi
                 commands.ForgetNetworks();
                 break;
             case 'q':
-                Info("Stopping…");
                 commands.Quit();
                 break;
             case 'h' or '?':

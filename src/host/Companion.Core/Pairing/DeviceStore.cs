@@ -30,8 +30,18 @@ public interface IDeviceStore
     /// </summary>
     DeviceStoreContents Load();
 
-    /// <summary>Replaces the stored devices atomically. Throws <see cref="IOException"/> on failure.</summary>
+    /// <summary>
+    /// Replaces the stored devices atomically and durably: on failure the previous contents stay intact.
+    /// Throws <see cref="IOException"/> on failure.
+    /// </summary>
     void Save(IReadOnlyList<StoredDevice> devices);
+
+    /// <summary>
+    /// Fallback when <see cref="Save"/> fails after a revocation: makes the stored devices unusable, so
+    /// a restart trusts no device (delete, else move aside, else empty in place). Succeeds if nothing is
+    /// stored. Throws <see cref="IOException"/> if every attempt fails.
+    /// </summary>
+    void Invalidate();
 }
 
 /// <summary>A store that lives only as long as the object, for tests and tools.</summary>
@@ -46,6 +56,25 @@ public sealed class MemoryDeviceStore : IDeviceStore
 
     /// <summary>When set, <see cref="Save"/> throws, to simulate a full or locked disk.</summary>
     public bool FailSaves { get; set; }
+
+    /// <summary>When set, <see cref="Invalidate"/> throws too (writing, renaming and deleting all fail).</summary>
+    public bool FailInvalidate { get; set; }
+
+    public int InvalidateCount { get; private set; }
+
+    public void Invalidate()
+    {
+        lock (_gate)
+        {
+            if (FailInvalidate)
+            {
+                throw new IOException("simulated invalidation failure");
+            }
+
+            _devices = [];
+            InvalidateCount++;
+        }
+    }
 
     public DeviceStoreContents Load()
     {

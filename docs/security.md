@@ -18,6 +18,7 @@
 | Damaged or tampered trust file | Nothing is trusted partially: an unreadable file, or one bad entry, means **no device is trusted**, a console warning, and the file moved aside to `.unreadable` | `DpapiStoreTests`, `DeviceStoreFormatTests`, `DeviceRegistryTests` |
 | Forgotten devices keep access | Trust ends after **90 days without use**. Last use is saved at most every 12 h (fewer disk writes), so after a restart expiry can come up to 12 h early, never late | `DeviceRegistryTests` (fake clock), `TrustTests.A_stored_device_unused_for_90_days…` |
 | A lost phone stays trusted | **X** then the device number revokes one device: it is removed and saved first, then its session is closed with `4007` (releasing its buttons). A session racing to authenticate rechecks trust after activation. **R** still revokes all | `TrustTests.Revoking_one_device…`, smoke test |
+| A revocation undone by a restart because it couldn't be saved (SEC-1) | Saves are atomic and durable (temp file, write-through, one `MoveFileEx` replace). "Revoked" is shown only once the save succeeded. If it fails: **all trust is suspended in this process** (every session closed; phones not revoked get `1001` and keep their credential; no pairing), and the old file is made unusable (delete → rename → empty in place), so a restart trusts no one. If all of that fails, the console shows **REVOCATION NOT DURABLE** with a recovery procedure, and Q asks for confirmation. Saving is retried every 10 s; success resumes trust | `DeviceRegistryTests` (failure injection), `RevocationDurabilityTests` (real files held open or blocked, host restarts) |
 | Silent eviction of a trusted device | At most **4 devices**. A full PC shows the list and issues no pairing code until one is revoked; approving a pairing that lost the race for the last slot is refused (`4004`) | `TrustTests.A_full_PC…`, `TrustTests.Approving_a_pairing_after…` |
 | Keyboard or clipboard over unencrypted HTTP | **Feature gating on the host:** features only for TLS sessions, of devices paired over TLS, from this PC or an approved network. Every message type declares the feature it needs; a message needing a missing feature closes the session (`4009`). No feature exists yet, so `session.ready.features` is always empty | `FeaturePolicyTests`, `MessageGateTests`, contract fixtures |
 | Host reachable on a café or hotel network | **Approved networks:** the LAN listener only runs on networks approved on the PC, recognized by the Windows network ID (derived from the network's signature, e.g. the gateway's MAC address), not by its name or Public/Private category. Unapproved or unidentifiable networks: this PC only | `LanAccessPolicyTests`, `ApprovedNetworksTests` |
@@ -32,10 +33,10 @@
   from the air.
 - **Other software running as you** can read the DPAPI files, like any of your data. Out of scope,
   as before.
-- **Open, security-critical (SEC-1, must be fixed before merging into main):** if saving fails
-  during a revocation (full disk, locked file), the revoked device is gone only in memory and could
-  be trusted again after a restart. The console reports the failure in red, but the revocation is
-  not durable. See [m1.0a-report.md](m1.0a-report.md#open-security-critical-issue-must-be-fixed-before-merging-into-main).
+- **A revocation that can't be made durable at all.** If writing, renaming, deleting and emptying
+  the trust file all fail, a crash, Ctrl+C or a closed console window (which can't ask for
+  confirmation) leaves the old file usable. Delete it before starting the host again, as the console
+  instructs. Until then the running host trusts no one ([m1.0a-report.md](m1.0a-report.md#sec-1-durable-revocation-found-2026-11-03-fixed-before-the-merge)).
 - **Network changes reopen automatically only for the same address.** A new DHCP address, or a new
   network, needs a host restart (and an approval, for a new network).
 

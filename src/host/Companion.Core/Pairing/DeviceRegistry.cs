@@ -28,6 +28,36 @@ public sealed record DeviceTrustPolicy(TimeSpan Lifetime, bool ExpiresAfterLastU
     public static DeviceTrustPolicy Persistent { get; } = new(TimeSpan.FromDays(90), ExpiresAfterLastUse: true, Capacity: 4, TimeSpan.FromHours(12));
 }
 
+/// <summary>Whether a revocation will still hold after the host restarts.</summary>
+public enum RevocationPersistence
+{
+    /// <summary>The new device list was saved.</summary>
+    Saved,
+
+    /// <summary>No store (development transport): nothing persists, so nothing can come back.</summary>
+    InMemoryOnly,
+
+    /// <summary>Saving failed, but the old store was made unusable: after a restart no phone is trusted.</summary>
+    StoreInvalidated,
+
+    /// <summary>
+    /// Saving failed and the old store could not be made unusable either: a restart now would trust the
+    /// revoked device again. Trust stays suspended until a save succeeds.
+    /// </summary>
+    NotDurable,
+}
+
+/// <param name="Removed">The devices that were revoked (empty if none matched).</param>
+/// <param name="Problem">Why saving failed; null when it did not.</param>
+public sealed record RevocationResult(IReadOnlyList<TrustedDevice> Removed, RevocationPersistence Persistence, string? Problem)
+{
+    /// <summary>True when a host restart cannot bring a revoked device back.</summary>
+    public bool IsDurable => Persistence != RevocationPersistence.NotDurable;
+
+    /// <summary>True when the revocation was saved normally (or nothing needs saving).</summary>
+    public bool IsSaved => Persistence is RevocationPersistence.Saved or RevocationPersistence.InMemoryOnly;
+}
+
 /// <summary>
 /// Trusted devices. Only a SHA-256 hash of each secret is kept; secrets are 256-bit random values, so a
 /// fast hash is sufficient.
@@ -37,6 +67,13 @@ public sealed record DeviceTrustPolicy(TimeSpan Lifetime, bool ExpiresAfterLastU
 /// everything is forgotten when the host exits. A store that cannot be read means no device is
 /// trusted (<see cref="LoadProblem"/>); nothing is trusted partially.
 /// </para>
+/// <para>
+/// Revocation fails closed (SEC-1). If the new device list cannot be saved, the registry
+/// <see cref="IsSuspended">suspends all trust</see> in this process (no authentication, no pairing)
+/// and makes the old store unusable, so no revoked device can come back after a restart. If even that
+/// fails, the result says the revocation is <see cref="RevocationPersistence.NotDurable"/>. Trust
+/// resumes only once a save succeeds (<see cref="RetrySave"/>).
+/// </para>
 /// </summary>
 public sealed class DeviceRegistry
 {
@@ -45,6 +82,9 @@ public sealed class DeviceRegistry
     private readonly IDeviceStore? _store;
     private readonly Lock _gate = new();
     private readonly Dictionary<string, Entry> _devices = new(StringComparer.Ordinal);
+    private bool _suspended;
+    private bool _notDurable;
+    private bool _resumed;
 
     public DeviceRegistry(TimeProvider time, DeviceTrustPolicy policy, IDeviceStore? store = null)
     {
@@ -98,19 +138,49 @@ public sealed class DeviceRegistry
     /// <summary>Where trusted devices are kept, for messages; null when they are kept in memory only.</summary>
     public string? StoreLocation => _store?.Location;
 
-    /// <summary>Raised (outside any lock) when saving failed; the in-memory state is still authoritative for this run.</summary>
+    /// <summary>
+    /// Raised (outside any lock) when a save that does not affect revocation failed (a new pairing or a
+    /// last-use time). The in-memory state is authoritative for this run; nothing revoked can come back.
+    /// </summary>
     public event Action<string>? StoreFailed;
+
+    /// <summary>Raised (outside any lock) when a save succeeds after a failed revocation: trust is no longer suspended.</summary>
+    public event Action? Resumed;
 
     public int Capacity => _policy.Capacity;
 
     public bool IsPersistent => _store is not null;
 
+    /// <summary>True after a revocation could not be saved: no device authenticates and none can pair until a save succeeds.</summary>
+    public bool IsSuspended
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _suspended;
+            }
+        }
+    }
+
+    /// <summary>True while the old store may still be usable, i.e. a restart now could bring a revoked device back.</summary>
+    public bool RevocationNotDurable
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _notDurable;
+            }
+        }
+    }
+
     /// <summary>Number of trusted, unexpired devices.</summary>
     public int Count => List().Count;
 
     /// <summary>
-    /// Adds a device and returns its credential, or null if the registry is full. A full registry never
-    /// evicts a device: the owner revokes one explicitly first.
+    /// Adds a device and returns its credential, or null if the registry is full or suspended. A full
+    /// registry never evicts a device: the owner revokes one explicitly first.
     /// </summary>
     public DeviceCredential? TryAdd(string name, bool pairedSecurely)
     {
@@ -118,26 +188,31 @@ public sealed class DeviceRegistry
         var secret = SecureTokens.Create(32);
         var entry = new Entry(SecureTokens.Create(16), name, SecureTokens.Hash(secret), now, now, pairedSecurely) { SavedLastSeenAt = now };
 
-        string? failure;
+        string? failure = null;
+        var added = false;
         lock (_gate)
         {
             var changed = RemoveExpired(now);
-            if (_devices.Count >= _policy.Capacity)
+            if (!_suspended && _devices.Count < _policy.Capacity)
             {
-                failure = changed ? Save() : null;
-                Report(failure);
-                return null;
+                _devices[entry.DeviceId] = entry;
+                added = true;
+                failure = Save();
             }
-
-            _devices[entry.DeviceId] = entry;
-            failure = Save();
+            else if (changed)
+            {
+                failure = Save();
+            }
         }
 
-        Report(failure);
-        return new DeviceCredential(entry.ToDevice(_policy), secret);
+        Notify(failure);
+        return added ? new DeviceCredential(entry.ToDevice(_policy), secret) : null;
     }
 
-    /// <summary>Returns the device if the credential is valid and unexpired, otherwise null. Records the use.</summary>
+    /// <summary>
+    /// Returns the device if the credential is valid and unexpired, otherwise null. Records the use.
+    /// Always null while trust is suspended; check <see cref="IsSuspended"/> to tell the two apart.
+    /// </summary>
     public TrustedDevice? Authenticate(string deviceId, string secret)
     {
         var presentedHash = SecureTokens.Hash(secret);
@@ -146,7 +221,7 @@ public sealed class DeviceRegistry
         lock (_gate)
         {
             var now = _time.GetUtcNow();
-            if (_devices.TryGetValue(deviceId, out var entry))
+            if (!_suspended && _devices.TryGetValue(deviceId, out var entry))
             {
                 if (now >= entry.ExpiresAt(_policy))
                 {
@@ -166,15 +241,16 @@ public sealed class DeviceRegistry
             }
         }
 
-        Report(failure);
+        Notify(failure);
         return device;
     }
 
+    /// <summary>False for every device while trust is suspended.</summary>
     public bool IsTrusted(string deviceId)
     {
         lock (_gate)
         {
-            return _devices.TryGetValue(deviceId, out var entry) && _time.GetUtcNow() < entry.ExpiresAt(_policy);
+            return !_suspended && _devices.TryGetValue(deviceId, out var entry) && _time.GetUtcNow() < entry.ExpiresAt(_policy);
         }
     }
 
@@ -193,43 +269,112 @@ public sealed class DeviceRegistry
             devices = [.. _devices.Values.OrderBy(e => e.PairedAt).Select(e => e.ToDevice(_policy))];
         }
 
-        Report(failure);
+        Notify(failure);
         return devices;
     }
 
-    /// <summary>Forgets one device. Returns it, or null if it was not trusted.</summary>
-    public TrustedDevice? Revoke(string deviceId)
+    /// <summary>
+    /// Forgets one device. Check <see cref="RevocationResult.Persistence"/> before telling anyone the
+    /// revocation succeeded: only <see cref="RevocationResult.IsDurable"/> results survive a restart.
+    /// </summary>
+    public RevocationResult Revoke(string deviceId)
     {
-        string? failure = null;
-        TrustedDevice? removed = null;
+        RevocationResult result;
         lock (_gate)
         {
-            if (_devices.Remove(deviceId, out var entry))
+            result = _devices.Remove(deviceId, out var entry)
+                ? PersistRevocation([entry.ToDevice(_policy)])
+                : new RevocationResult([], CurrentPersistence(), null);
+        }
+
+        Notify(null);
+        return result;
+    }
+
+    /// <summary>Forgets every device. See <see cref="Revoke"/> for what the result means.</summary>
+    public RevocationResult RevokeAll()
+    {
+        RevocationResult result;
+        lock (_gate)
+        {
+            IReadOnlyList<TrustedDevice> removed = [.. _devices.Values.Select(e => e.ToDevice(_policy))];
+            _devices.Clear();
+            result = PersistRevocation(removed);
+        }
+
+        Notify(null);
+        return result;
+    }
+
+    /// <summary>
+    /// While suspended, tries to save the current devices again (and, if the old store is still usable,
+    /// to make it unusable). Returns true when trust is no longer suspended.
+    /// </summary>
+    public bool RetrySave()
+    {
+        lock (_gate)
+        {
+            if (!_suspended)
             {
-                removed = entry.ToDevice(_policy);
-                failure = Save();
+                return true;
+            }
+
+            if (Save() is not null && _notDurable)
+            {
+                TryInvalidate(out _);
             }
         }
 
-        Report(failure);
-        return removed;
+        Notify(null);
+        return !IsSuspended;
     }
 
-    /// <summary>Forgets every device. Returns how many were removed.</summary>
-    public int RevokeAll()
+    /// <summary>Saves after a removal; on failure suspends trust and invalidates the old store. Call under the lock.</summary>
+    private RevocationResult PersistRevocation(IReadOnlyList<TrustedDevice> removed)
     {
-        string? failure;
-        int count;
-        lock (_gate)
+        if (_store is null)
         {
-            count = _devices.Count;
-            _devices.Clear();
-            failure = Save();
+            return new RevocationResult(removed, RevocationPersistence.InMemoryOnly, null);
         }
 
-        Report(failure);
-        return count;
+        var failure = Save();
+        if (failure is null)
+        {
+            return new RevocationResult(removed, RevocationPersistence.Saved, null);
+        }
+
+        // Fail closed: nobody authenticates or pairs in this process until a save succeeds.
+        _suspended = true;
+        if (TryInvalidate(out var invalidateError))
+        {
+            return new RevocationResult(removed, RevocationPersistence.StoreInvalidated, failure);
+        }
+
+        return new RevocationResult(removed, RevocationPersistence.NotDurable, $"{failure}; making it unusable also failed: {invalidateError}");
     }
+
+    private bool TryInvalidate(out string? error)
+    {
+        try
+        {
+            _store!.Invalidate();
+            _notDurable = false;
+            error = null;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _notDurable = true;
+            error = ex.Message;
+            return false;
+        }
+    }
+
+    private RevocationPersistence CurrentPersistence() =>
+        _store is null ? RevocationPersistence.InMemoryOnly
+        : _notDurable ? RevocationPersistence.NotDurable
+        : _suspended ? RevocationPersistence.StoreInvalidated
+        : RevocationPersistence.Saved;
 
     private bool RemoveExpired(DateTimeOffset now)
     {
@@ -242,7 +387,10 @@ public sealed class DeviceRegistry
         return expired.Count > 0;
     }
 
-    /// <summary>Writes the securely paired devices to the store. Call under the lock; returns an error message or null.</summary>
+    /// <summary>
+    /// Writes the securely paired devices to the store. Call under the lock; returns an error message or
+    /// null. A successful save ends a suspension, since the store then holds exactly the current devices.
+    /// </summary>
     private string? Save()
     {
         if (_store is null)
@@ -265,14 +413,34 @@ public sealed class DeviceRegistry
             entry.SavedLastSeenAt = entry.LastSeenAt;
         }
 
+        if (_suspended)
+        {
+            _suspended = false;
+            _notDurable = false;
+            _resumed = true;
+        }
+
         return null;
     }
 
-    private void Report(string? failure)
+    /// <summary>Raises the pending events outside the lock.</summary>
+    private void Notify(string? failure)
     {
+        bool resumed;
+        lock (_gate)
+        {
+            resumed = _resumed;
+            _resumed = false;
+        }
+
         if (failure is not null)
         {
             StoreFailed?.Invoke(failure);
+        }
+
+        if (resumed)
+        {
+            Resumed?.Invoke();
         }
     }
 

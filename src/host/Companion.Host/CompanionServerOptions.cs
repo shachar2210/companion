@@ -60,6 +60,9 @@ public sealed record CompanionServerOptions
 
     public TimeSpan CloseHandshakeTimeout { get; init; } = TimeSpan.FromSeconds(2);
 
+    /// <summary>After a revocation could not be saved, how often saving is retried (SEC-1).</summary>
+    public TimeSpan TrustSaveRetryInterval { get; init; } = TimeSpan.FromSeconds(10);
+
     /// <summary>
     /// Per-connection rate budgets (see <see cref="RateBudgets"/>): motion is dropped when over budget;
     /// control, keyboard and transfer each have their own budget and close the session when exceeded,

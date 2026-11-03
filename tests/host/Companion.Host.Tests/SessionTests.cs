@@ -205,7 +205,7 @@ public sealed class SessionTests
         await phone.ButtonAsync("left", "down");
         await Eventually.TrueAsync(() => host.Input.Events.Contains("left down"), "the button is held");
 
-        Assert.Equal(1, host.Server.RevokeAllDevices());
+        Assert.Single(host.Server.RevokeAllDevices().Removed);
 
         Assert.Equal(CloseCodes.Revoked, await phone.ReceiveCloseAsync());
         Assert.Contains("left up", host.Input.Events);

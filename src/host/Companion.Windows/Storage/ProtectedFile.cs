@@ -94,7 +94,12 @@ public sealed partial class ProtectedFile(string path, string purpose)
                 stream.Flush(flushToDisk: true);
             }
 
-            File.Move(temporary, Path, overwrite: true);
+            // One rename replaces the old file: readers see the old or the new contents, never a mix.
+            // Write-through makes the rename itself durable before this returns.
+            if (!MoveFileEx(temporary, Path, MoveFileReplaceExisting | MoveFileWriteThrough))
+            {
+                throw new IOException($"could not replace {Path}: {new Win32Exception(Marshal.GetLastPInvokeError()).Message}");
+            }
         }
         catch (UnauthorizedAccessException ex)
         {
@@ -104,6 +109,51 @@ public sealed partial class ProtectedFile(string path, string purpose)
         {
             TryDelete(temporary);
         }
+    }
+
+    /// <summary>
+    /// Makes the file unusable when it can no longer be rewritten: deletes it, else renames it to
+    /// <c>&lt;name&gt;.invalidated</c>, else empties it in place (an empty file cannot be decrypted). A
+    /// missing file is already unusable. Throws <see cref="IOException"/> if all three fail.
+    /// </summary>
+    public void Invalidate()
+    {
+        var errors = new List<string>();
+        try
+        {
+            File.Delete(Path); // No error if it does not exist.
+            if (!File.Exists(Path))
+            {
+                return;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            errors.Add($"delete: {ex.Message}");
+        }
+
+        try
+        {
+            File.Move(Path, Path + ".invalidated", overwrite: true);
+            return;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            errors.Add($"rename: {ex.Message}");
+        }
+
+        try
+        {
+            using var stream = new FileStream(Path, FileMode.Truncate, FileAccess.Write, FileShare.None, 1, FileOptions.WriteThrough);
+            stream.Flush(flushToDisk: true);
+            return;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            errors.Add($"empty: {ex.Message}");
+        }
+
+        throw new IOException($"{Path} is still usable ({string.Join("; ", errors)})");
     }
 
     private static void TryDelete(string file)
@@ -184,4 +234,11 @@ public sealed partial class ProtectedFile(string path, string purpose)
 
     [LibraryImport("kernel32.dll")]
     private static partial nint LocalFree(nint memory);
+
+    private const uint MoveFileReplaceExisting = 0x1;
+    private const uint MoveFileWriteThrough = 0x8;
+
+    [LibraryImport("kernel32.dll", EntryPoint = "MoveFileExW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool MoveFileEx(string existingFileName, string newFileName, uint flags);
 }
