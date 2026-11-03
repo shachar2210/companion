@@ -39,12 +39,17 @@ describe('protocol v1 contract (src/shared/protocol/fixtures/protocol-v1.json)',
     expect([...sent].sort()).toEqual(Object.keys(fixtures.clientMessageTypes).filter((k) => k !== '$comment').sort())
   })
 
-  it('keeps touchpad messages ungated within 1 KB and gates every transfer message behind the clipboard feature', () => {
+  it('keeps touchpad messages ungated within 1 KB and gates transfer and keyboard messages behind their features', () => {
+    const keyboard = ['input.text', 'input.key', 'input.key_hold', 'action.run']
     for (const [type, rule] of Object.entries(fixtures.clientMessageTypes)) {
       if (type === '$comment' || typeof rule === 'string') continue
       if (type.startsWith('transfer.') || type === 'clipboard.get') {
         expect(rule.feature, type).toBe('clipboard')
         expect(rule.budget, type).toBe('transfer')
+      } else if (keyboard.includes(type)) {
+        expect(rule.feature, type).toBe('keyboard')
+        expect(rule.budget, type).toBe('keyboard')
+        expect(rule.maxBytes, type).toBeLessThanOrEqual(fixtures.limits.preAuthFrameBytes)
       } else {
         expect(rule.maxBytes, type).toBeLessThanOrEqual(fixtures.limits.preAuthFrameBytes)
         expect(rule.feature, type).toBeNull()

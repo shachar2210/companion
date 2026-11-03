@@ -54,6 +54,7 @@ internal sealed class TransferSession
     private readonly ITransferChannel _channel;
     private readonly Action<TransferReport>? _report;
     private readonly Action? _injecting;
+    private readonly KeyboardLabArchive? _lab;
     private readonly Func<string?> _deviceName;
     private readonly CancellationTokenSource _ended = new();
     private readonly Lock _gate = new();
@@ -65,9 +66,17 @@ internal sealed class TransferSession
     private string? _cancelDelivery;
 
     /// <param name="injecting">Called just before Ctrl+V or typing is injected (the console then ignores its keys).</param>
+    /// <param name="lab">Where keyboard-lab recordings go (development only); null when the lab is off.</param>
     public TransferSession(
-        IClipboard clipboard, TimeProvider time, ITransferChannel channel, Func<string?> deviceName, Action<TransferReport>? report, Action? injecting = null)
+        IClipboard clipboard,
+        TimeProvider time,
+        ITransferChannel channel,
+        Func<string?> deviceName,
+        Action<TransferReport>? report,
+        Action? injecting = null,
+        KeyboardLabArchive? lab = null)
     {
+        _lab = lab;
         _clipboard = clipboard;
         _time = time;
         _channel = channel;
@@ -252,6 +261,14 @@ internal sealed class TransferSession
                 case TransferDelivery.Type:
                     error = await TypeAsync(transfer, token);
                     break;
+                case TransferDelivery.Lab:
+                    // Development only: a file on the PC, never the clipboard or the keyboard. Written on
+                    // the thread pool: this method runs on the receive loop until its first real await.
+                    var lab = _lab;
+                    error = lab is null
+                        ? TransferErrors.NotAvailable
+                        : await Task.Run(() => lab.Save(transfer.Text, _time.GetUtcNow()).Error, token);
+                    break;
             }
         }
         catch (OperationCanceledException)
@@ -397,7 +414,8 @@ internal sealed class TransferSession
         await _channel.SendPartAsync(id, 0, outbound.Parts, outbound.TextOf(0));
     }
 
-    private static string? Code(TextInputOutcome outcome) => outcome switch
+    /// <summary>The protocol code for an input outcome (also used for <c>input.refused</c>); null when it was sent.</summary>
+    internal static string? Code(TextInputOutcome outcome) => outcome switch
     {
         TextInputOutcome.Sent => null,
         TextInputOutcome.ModifierHeld => TransferErrors.ModifierHeld,

@@ -1,4 +1,4 @@
-# Security (M0 → M1.1)
+# Security (M0 → M1.2)
 
 > **Two transports.** With `--tls-cert`/`--tls-key` the host serves HTTPS/WSS with a publicly trusted
 > certificate ([s1-https.md](s1-https.md)). With `--insecure-dev-http` it serves the unencrypted
@@ -68,6 +68,31 @@
   Clipboard can sync it to the user's other Apple devices).
 - **Typing partially.** Cancel or a disconnect stops Type it between chunks; characters already
   typed stay.
+
+## M1.2 (in progress): keyboard and actions
+
+The host side is built and tested; the `keyboard` feature is **not granted** in this build, so every
+keyboard message still closes the session (`4009`). These protections apply once it is
+([m1.2-keyboard.md](m1.2-keyboard.md)).
+
+| Threat | Mitigation | Tested by |
+|---|---|---|
+| Keyboard input over the development transport, or before the feature ships | Every keyboard message needs `keyboard`, gated exactly like `clipboard` (TLS session, device paired over TLS, approved network), and this build grants it to no one | `KeyboardSessionTests.The_keyboard_is_built_but_not_offered_yet…`, `…development_transport…`, smoke test |
+| A modifier left down on the PC (Ctrl, Alt, Win) | Keys and shortcuts are atomic `SendInput` batches. Only `input.key_hold` leaves a modifier down; the input lease tracks it and releases it on every end path, masked so a lone Win or Alt opens nothing; a release Windows refused is retried | `KeyboardDispatchTests`, `KeyboardSessionTests` (one test per end path), `KeyboardBatchTests.Every_chord_leaves_no_key_down` |
+| Text turning into shortcuts | No text, Paste or Type it while the session holds a modifier; Ctrl, Alt or Win held on the PC refuses text | `KeyboardDispatchTests`, `KeyboardSessionTests.Text_is_refused…` |
+| Typing replayed into the wrong window after a reconnect | The phone never queues keyboard input; the host keeps nothing between sessions | `connection.test.ts` |
+| Actions as a way to run commands | A closed set of action kinds (only `keys`); unknown kinds are a protocol error; no field can name a program, path, command or URL; the built-in catalog is data with no extra rights | Contract fixtures (a `shell` kind is refused), `ActionCatalogTests` |
+| Keystrokes landing in Companion's own console | Console commands pause before every keyboard message | `KeyboardSessionTests.Keyboard_input_pauses_the_console…` |
+| Typed text or key names in logs | Records redact text and keys in `ToString`; `input.refused` carries codes; the dry run prints counts | `KeyboardSessionTests.Typed_text_and_key_names_never_appear_in_any_log`, `ProtocolContractTests` |
+| Flooding | Keyboard budget (burst 120, 60/s) closes the session, releasing everything; every keyboard message ≤ 1 KB | `KeyboardSessionTests.Flooding…`, `ProtocolContractTests.The_largest_keyboard_message_fits…` |
+| Keyboard-lab recordings (S2, development only) | Only with `--keyboard-lab`, over TLS with the `clipboard` feature; content validated; the PC chooses the file name and never overwrites; the phone records only its test field, blocks paste and sends only on tap; nothing printed | `KeyboardLabTests`, browser check |
+
+**Not protected (known limits):**
+- **Keys held on the PC's own keyboard** combine with the phone's shortcuts, as with a second keyboard.
+- **Elevated apps, UAC prompts and the lock screen** don't receive injected input; this is reported
+  (`input.refused`) when the focused app's level can be read.
+- **The Alt+Tab switcher:** if the connection drops while it's open, releasing Alt picks the highlighted
+  window, as on a real keyboard.
 
 ## M0 notes
 

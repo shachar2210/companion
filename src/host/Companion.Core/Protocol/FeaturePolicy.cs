@@ -14,8 +14,11 @@ public readonly record struct SessionSecurity(bool EncryptedTransport, bool Devi
 public static class FeaturePolicy
 {
     /// <summary>
-    /// Features this build implements. <see cref="Feature.Clipboard"/> (M1.1) covers text transfer both
-    /// ways: Get PC clipboard, Copy to PC, Paste in PC app and Type it. Keyboard comes with M1.2.
+    /// Features this build grants. <see cref="Feature.Clipboard"/> (M1.1) covers text transfer both
+    /// ways: Get PC clipboard, Copy to PC, Paste in PC app and Type it. <see cref="Feature.Keyboard"/>
+    /// (M1.2: <c>input.text</c>, <c>input.key</c>, <c>input.key_hold</c>, <c>action.run</c>) is validated and
+    /// executed by the host, but granted only once the phone's keyboard is complete (after the S2 iPhone
+    /// experiment); until then every keyboard message closes the session with 4009.
     /// </summary>
     public static IReadOnlyList<Feature> Implemented { get; } = [Feature.Clipboard];
 

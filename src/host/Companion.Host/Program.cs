@@ -133,6 +133,7 @@ var options = new CompanionServerOptions
     DeviceStore = tls is null ? null : new DpapiDeviceStore(stateDirectory),
     LanGate = lanMonitor,
     Clipboard = clipboard,
+    KeyboardLabDirectory = commandLine.KeyboardLab is { } lab ? Path.GetFullPath(lab) : null,
 };
 
 await using var server = CompanionServer.Create(options, input, configureLogging: logging => logging
@@ -249,6 +250,13 @@ if (tls is not null)
 networkNotes = [.. networkNotes, new(false, tls is not null
     ? "Transfer    text both ways with paired phones, only when the phone asks; the clipboard is never read otherwise"
     : "Transfer    off: text transfer needs HTTPS (--tls-cert)")];
+
+if (options.KeyboardLabDirectory is { } labDirectory)
+{
+    networkNotes = [.. networkNotes, new(tls is null, tls is not null
+        ? $"Lab         keyboard lab (S2): open {new Uri(server.BaseUri, "/?lab")} on the phone; recordings are saved in {labDirectory}"
+        : "Lab         keyboard lab recordings need HTTPS (--tls-cert); they can't be saved over this transport")];
+}
 
 networkNotes = [.. networkNotes, new(false, server.Devices.IsPersistent
     ? $"Trust       {server.Devices.Count} trusted device(s), kept encrypted for this Windows user in {server.Devices.StoreLocation}"

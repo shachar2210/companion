@@ -1,4 +1,6 @@
+using Companion.Core.Actions;
 using Companion.Core.Input;
+using Companion.Core.Keyboard;
 
 namespace Companion.Core.Protocol;
 
@@ -61,7 +63,48 @@ public sealed record ZoomMessage(long Seq, int Steps) : InputMessage(Seq)
     public override bool IsLossy => true;
 }
 
+/// <summary>Releases every mouse button and held modifier (the phone lost focus, or the user asked).</summary>
 public sealed record ReleaseAllMessage(long Seq) : InputMessage(Seq)
+{
+    public override bool IsLossy => false;
+}
+
+/// <summary>
+/// Text from the phone's keyboard (<c>input.text</c>): press Backspace <paramref name="Back"/> times,
+/// then type <paramref name="Text"/> as Unicode characters whatever the PC's layout (line feed presses
+/// Enter, tab presses Tab). Reliable and ordered with all other input. Never logged: the text is redacted.
+/// </summary>
+public sealed record TextInputMessage(long Seq, int Back, string Text) : InputMessage(Seq)
+{
+    public override bool IsLossy => false;
+
+    public override string ToString() => $"TextInput {{ Seq = {Seq}, Back = {Back}, Text = *** ({Text.Length} chars) }}";
+}
+
+/// <summary>
+/// One key with <paramref name="Modifiers"/> held around it, pressed <paramref name="Repeat"/> times as one
+/// atomic batch (<c>input.key</c>), so no modifier stays down afterwards. Key names stay out of logs.
+/// </summary>
+public sealed record KeyMessage(long Seq, Key Key, Modifiers Modifiers, int Repeat) : InputMessage(Seq)
+{
+    public override bool IsLossy => false;
+
+    public override string ToString() => $"Key {{ Seq = {Seq}, Key = ***, Repeat = {Repeat} }}";
+}
+
+/// <summary>
+/// Holds one modifier down across messages, or releases it (<c>input.key_hold</c>): the Alt+Tab
+/// switcher, Ctrl+click. Tracked by the input lease and released at every session end, like a mouse button.
+/// </summary>
+public sealed record KeyHoldMessage(long Seq, Modifiers Modifier, ButtonState State) : InputMessage(Seq)
+{
+    public override bool IsLossy => false;
+
+    public override string ToString() => $"KeyHold {{ Seq = {Seq}, Modifier = ***, State = {State} }}";
+}
+
+/// <summary>Runs a typed action from the closed set (<c>action.run</c>); see <see cref="ActionDefinition"/>.</summary>
+public sealed record ActionRunMessage(long Seq, ActionDefinition Action) : InputMessage(Seq)
 {
     public override bool IsLossy => false;
 }
@@ -77,6 +120,12 @@ public enum TransferDelivery
 
     /// <summary>Type it into the focused app as Unicode characters, without touching the clipboard.</summary>
     Type,
+
+    /// <summary>
+    /// Development only (the S2 keyboard lab): save a lab recording as a file on the PC. Accepted only
+    /// when the host runs with <c>--keyboard-lab</c>; never touches the clipboard or input.
+    /// </summary>
+    Lab,
 }
 
 /// <summary>

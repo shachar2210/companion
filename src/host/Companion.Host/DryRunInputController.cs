@@ -1,11 +1,12 @@
 using Companion.Core.Input;
+using Companion.Core.Keyboard;
 
 namespace Companion.Host;
 
 /// <summary>
 /// Accepts input without injecting it, for testing the host safely. Prints button transitions, paste
-/// shortcuts, the number of typed characters and a periodic count of motion/scroll events (never
-/// pointer trajectories or typed text).
+/// shortcuts, counts of typed characters, keys and modifiers, and a periodic count of motion/scroll
+/// events (never pointer trajectories, typed text or key names).
 /// </summary>
 internal sealed class DryRunInputController : IInputController, IDisposable
 {
@@ -61,6 +62,26 @@ internal sealed class DryRunInputController : IInputController, IDisposable
     {
         _ui.Info($"[dry-run] typed {chunk.Length} character(s)");
         return TextInputOutcome.Sent;
+    }
+
+    /// <summary>Counts only: neither the text nor the deleted characters are printed.</summary>
+    public TextInputOutcome Edit(int back, string chunk)
+    {
+        _ui.Info($"[dry-run] keyboard: {back} backspace(s), {chunk.Length} character(s)");
+        return TextInputOutcome.Sent;
+    }
+
+    /// <summary>Counts only: key names stay out of the output.</summary>
+    public TextInputOutcome SendChords(IReadOnlyList<KeyChord> chords, Modifiers held)
+    {
+        _ui.Info($"[dry-run] keyboard: {chords.Count} shortcut(s), {chords.Sum(c => c.Key is null ? 0 : c.Repeat)} key press(es)");
+        return TextInputOutcome.Sent;
+    }
+
+    public bool SetModifiers(Modifiers modifiers, ButtonState state, bool masked)
+    {
+        _ui.Info($"[dry-run] keyboard: {KeyTable.Each(modifiers).Count()} modifier(s) {state.ToString().ToLowerInvariant()}");
+        return true;
     }
 
     public void Dispose()

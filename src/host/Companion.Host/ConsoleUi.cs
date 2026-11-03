@@ -213,6 +213,9 @@ internal sealed class ConsoleUi
             case TransferDelivery.Type:
                 Info($"  Typed text from {device} ({size}).");
                 break;
+            case TransferDelivery.Lab:
+                Info($"  Keyboard lab recording from {device} saved ({size}).");
+                break;
             default:
                 Info($"  Text from {device} copied to the PC clipboard ({size}).");
                 break;
@@ -235,6 +238,9 @@ internal sealed class ConsoleUi
         TransferErrors.ElevatedTarget => "the focused app runs as administrator, so Windows blocks input into it",
         TransferErrors.NoTarget => "no app has the keyboard focus",
         TransferErrors.InputFailed => "Windows refused the keystrokes",
+        TransferErrors.NotAvailable => "this host doesn't offer it (keyboard lab recordings need --keyboard-lab)",
+        TransferErrors.Invalid => "it was not what the PC expected",
+        TransferErrors.WriteFailed => "the file could not be written",
         _ => "failed",
     };
 

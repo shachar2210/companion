@@ -38,6 +38,7 @@ public sealed class CompanionServer : IAsyncDisposable
     private readonly TimeProvider _time;
     private volatile string[] _allowedHosts = [];
     private readonly Lock _retryGate = new();
+    private readonly KeyboardLabArchive? _lab;
     private ITimer? _saveRetry;
 
     private CompanionServer(WebApplication app, CompanionServerOptions options, IInputController input, TimeProvider time)
@@ -56,6 +57,7 @@ public sealed class CompanionServer : IAsyncDisposable
         Sessions = new SessionManager(Input, options.MaxConnections);
         BaseUri = new Uri("http://127.0.0.1/");
         Devices.Resumed += StopSaveRetries;
+        _lab = options.KeyboardLabDirectory is { } lab ? new KeyboardLabArchive(lab) : null;
     }
 
     public InputDispatcher Input { get; }
@@ -350,7 +352,7 @@ public sealed class CompanionServer : IAsyncDisposable
             var remote = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
             var connection = new ControlConnection(
                 socket, remote, ArrivedViaLan(context), _options, Sessions, Pairing, Devices, _time, Clock, StallMonitor,
-                _options.Clipboard ?? UnavailableClipboard.Instance, report => TransferFinished?.Invoke(report), () => TextInjecting?.Invoke());
+                _options.Clipboard ?? UnavailableClipboard.Instance, report => TransferFinished?.Invoke(report), () => TextInjecting?.Invoke(), _lab);
             await connection.RunAsync();
         }
         finally

@@ -1,8 +1,10 @@
 using System.Net.WebSockets;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
+using Companion.Core.Actions;
 using Companion.Core.Clipboard;
 using Companion.Core.Input;
+using Companion.Core.Keyboard;
 using Companion.Core.Pairing;
 using Companion.Core.Protocol;
 using Companion.Core.Transfers;
@@ -37,6 +39,7 @@ public sealed class ControlConnection : ITransferChannel
     private readonly CancellationTokenSource _receiveDeadline = new();
     private readonly MessageGate _messageGate;
     private readonly TransferSession _transfers;
+    private readonly Action? _keysInjecting;
     private readonly byte[] _discard = new byte[1024];
 
     // The receive buffer: 1 KB until the session is active, then 32 KB (see ReceiveMessageAsync).
@@ -68,7 +71,8 @@ public sealed class ControlConnection : ITransferChannel
         HostStallMonitor stalls,
         IClipboard clipboard,
         Action<TransferReport>? transferReport,
-        Action? textInjecting = null)
+        Action? textInjecting = null,
+        KeyboardLabArchive? lab = null)
     {
         _socket = socket;
         RemoteAddress = remoteAddress;
@@ -82,7 +86,8 @@ public sealed class ControlConnection : ITransferChannel
         _stalls = stalls;
         _pongWindowStart = clock.Now();
         _messageGate = new MessageGate(options.Budgets, time);
-        _transfers = new TransferSession(clipboard, time, this, () => Device?.Name, transferReport, textInjecting);
+        _keysInjecting = textInjecting;
+        _transfers = new TransferSession(clipboard, time, this, () => Device?.Name, transferReport, textInjecting, lab);
     }
 
     private enum Phase
@@ -269,7 +274,7 @@ public sealed class ControlConnection : ITransferChannel
                 await SendAsync(CreatePong(ping, receivedAt), Json.PongMessage);
                 break;
             case (Phase.Active, InputMessage input):
-                ApplyInput(input);
+                await ApplyInputAsync(input);
                 break;
             case (Phase.Active, TransferTextMessage text):
                 await _transfers.OnTextAsync(text);
@@ -311,7 +316,12 @@ public sealed class ControlConnection : ITransferChannel
     Task ITransferChannel.SendPartAsync(string id, int part, int parts, string text) =>
         SendPayloadAsync(TransferText.PartMessage(id, part, parts, text));
 
-    private void ApplyInput(InputMessage input)
+    /// <summary>
+    /// Applies input in arrival order on the receive loop, keyboard included, so keys, text and clicks
+    /// reach the PC in exactly the order the phone sent them. Keyboard input the PC could not type is
+    /// reported back (<c>input.refused</c>, a code only), never retried.
+    /// </summary>
+    private async Task ApplyInputAsync(InputMessage input)
     {
         if (input.Seq <= _lastSeq)
         {
@@ -320,6 +330,7 @@ public sealed class ControlConnection : ITransferChannel
         }
 
         _lastSeq = input.Seq;
+        TextInputOutcome? keyboard = null;
         InputLease lease;
         lock (_gate)
         {
@@ -344,8 +355,33 @@ public sealed class ControlConnection : ITransferChannel
                 lease.StartDrag(drag.Dx, drag.Dy);
                 break;
             case ReleaseAllMessage:
-                lease.ReleaseButtons();
+                lease.ReleaseHeld();
                 break;
+            case TextInputMessage text:
+                _keysInjecting?.Invoke();
+                keyboard = lease.Edit(text.Back, text.Text);
+                break;
+            case KeyMessage key:
+                _keysInjecting?.Invoke();
+                keyboard = lease.SendChords([new KeyChord(key.Modifiers, key.Key, key.Repeat)]);
+                break;
+            case KeyHoldMessage hold:
+                _keysInjecting?.Invoke();
+                lease.SetModifier(hold.Modifier, hold.State);
+                break;
+            case ActionRunMessage run:
+                _keysInjecting?.Invoke();
+                keyboard = run.Action switch
+                {
+                    KeysAction keys => lease.SendChords(keys.Chords),
+                    _ => TextInputOutcome.Failed,
+                };
+                break;
+        }
+
+        if (keyboard is { } outcome && TransferSession.Code(outcome) is { } code)
+        {
+            await SendAsync(new InputRefusedMessage(input.Seq, code), Json.InputRefusedMessage);
         }
     }
 
@@ -508,10 +544,12 @@ public sealed class ControlConnection : ITransferChannel
             _phase = Phase.Active;
             _device = device;
             _lease = lease;
-            _features = FeaturePolicy.Grant(new SessionSecurity(
-                EncryptedTransport: _options.Tls is not null,
-                DevicePairedSecurely: device.PairedSecurely,
-                NetworkApproved: !ViaLan || _options.LanGate?.IsOpen == true));
+            _features = FeaturePolicy.Grant(
+                new SessionSecurity(
+                    EncryptedTransport: _options.Tls is not null,
+                    DevicePairedSecurely: device.PairedSecurely,
+                    NetworkApproved: !ViaLan || _options.LanGate?.IsOpen == true),
+                _options.Features);
         }
 
         // Revocation removes the device first, then closes its sessions. Checking again after _device is

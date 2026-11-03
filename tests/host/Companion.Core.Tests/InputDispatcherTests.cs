@@ -1,4 +1,5 @@
 using Companion.Core.Input;
+using Companion.Core.Keyboard;
 
 namespace Companion.Core.Tests;
 
@@ -73,7 +74,7 @@ public sealed class InputDispatcherTests
         first.SetButton(MouseButton.Right, ButtonState.Down);
         first.Dispose(); // Must not release anything the second lease holds.
         second.SetButton(MouseButton.Left, ButtonState.Down);
-        first.ReleaseButtons();
+        first.ReleaseHeld();
 
         Assert.Equal(["Left Down", "Left Up", "Left Down"], _controller.Buttons);
         Assert.Empty(_controller.Moves);
@@ -87,7 +88,7 @@ public sealed class InputDispatcherTests
         using var lease = _dispatcher.Acquire();
         lease.SetButton(MouseButton.Middle, ButtonState.Down);
 
-        lease.ReleaseButtons();
+        lease.ReleaseHeld();
         lease.Move(1, 0);
 
         Assert.Equal(["Middle Down", "Middle Up"], _controller.Buttons);
@@ -236,6 +237,25 @@ public sealed class InputDispatcherTests
         {
             OnCall?.Invoke();
             Buttons.Add($"{button} DragStart");
+            return true;
+        }
+
+        public TextInputOutcome Edit(int back, string chunk)
+        {
+            OnCall?.Invoke();
+            Texts.Add(chunk);
+            return TextInputOutcome.Sent;
+        }
+
+        public TextInputOutcome SendChords(IReadOnlyList<KeyChord> chords, Modifiers held)
+        {
+            OnCall?.Invoke();
+            return TextInputOutcome.Sent;
+        }
+
+        public bool SetModifiers(Modifiers modifiers, ButtonState state, bool masked)
+        {
+            OnCall?.Invoke();
             return true;
         }
 

@@ -280,10 +280,14 @@ describe('input path', () => {
     t.connection.start(TOKEN)
     t.socket().open()
     t.socket().receive({ type: 'pair.approved', deviceId: CREDENTIAL.deviceId, secret: CREDENTIAL.secret })
-    t.socket().receive({ type: 'session.ready', sessionId: 's1', hostName: 'PC', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000, secure: true, features: ['clipboard'] })
+    t.socket().receive({ type: 'session.ready', sessionId: 's1', hostName: 'PC', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000, secure: true, features: ['clipboard', 'keyboard'] })
     t.connection.move(1, 1)
     t.connection.scroll(0, 10)
     t.runFrames()
+    t.connection.typeText('hi', 1)
+    t.connection.pressKey('KeyS', ['ctrl'])
+    t.connection.holdModifier('alt', 'down')
+    t.connection.runAction({ kind: 'keys', chords: [['ctrl', 'KeyC']] })
     t.connection.button('middle', 'down')
     t.connection.zoom(1)
     t.connection.dragStart(1, 0)
@@ -379,5 +383,113 @@ describe('heartbeat and reconnection', () => {
     vi.advanceTimersByTime(60_000)
     expect(t.status()).toEqual({ kind: 'stopped', reason: 'replaced' })
     expect(t.sockets).toHaveLength(1)
+  })
+})
+
+describe('keyboard (M1.2)', () => {
+  /** A ready session over HTTPS whose host granted the keyboard. */
+  function keyboardReady() {
+    const t = setup({ paired: true })
+    t.connection.start()
+    t.socket().open()
+    t.socket().receive({ type: 'session.ready', sessionId: 's1', hostName: 'PC', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000, secure: true, features: ['clipboard', 'keyboard'] })
+    t.socket().sent.length = 0
+    return t
+  }
+
+  it('sends nothing unless the host granted the keyboard', () => {
+    const t = ready()
+    expect(t.connection.keyboardEnabled).toBe(false)
+    expect(t.connection.typeText('hello')).toBe(false)
+    expect(t.connection.pressKey('Enter')).toBe(false)
+    expect(t.connection.holdModifier('alt', 'down')).toBe(false)
+    expect(t.connection.runAction({ kind: 'keys', chords: [['ctrl', 'KeyC']] })).toBe(false)
+    expect(t.socket().sent).toEqual([])
+  })
+
+  it('sends text, keys, holds and actions in order, after pending motion', () => {
+    const t = keyboardReady()
+    expect(t.connection.keyboardEnabled).toBe(true)
+
+    t.connection.move(4, 0)
+    t.connection.typeText('teh')
+    t.connection.typeText('the ', 3)
+    t.connection.pressKey('ArrowLeft', ['shift'], 2)
+    t.connection.holdModifier('alt', 'down')
+    t.connection.runAction({ kind: 'keys', chords: [['alt', 'Tab']] })
+
+    expect(t.socket().sent).toEqual([
+      { v: 1, type: 'input.pointer.move', seq: 1, dx: 4, dy: 0 },
+      { v: 1, type: 'input.text', seq: 2, back: 0, text: 'teh' },
+      { v: 1, type: 'input.text', seq: 3, back: 3, text: 'the ' },
+      { v: 1, type: 'input.key', seq: 4, key: 'ArrowLeft', mods: ['shift'], repeat: 2 },
+      { v: 1, type: 'input.key_hold', seq: 5, key: 'alt', state: 'down' },
+      { v: 1, type: 'action.run', seq: 6, action: { kind: 'keys', chords: [['alt', 'Tab']] } },
+    ])
+  })
+
+  it('splits long edits into protocol-sized messages and cleans the text', () => {
+    const t = keyboardReady()
+
+    t.connection.typeText('x'.repeat(300) + '\r\n', 70)
+
+    expect(t.socket().sent.map((m) => [m.back, String(m.text).length])).toEqual([
+      [64, 0],
+      [6, 256],
+      [0, 45],
+    ])
+    expect(t.socket().sent.at(-1)!.text).toBe('x'.repeat(44) + '\n')
+  })
+
+  it('refuses what the host would refuse, sending nothing', () => {
+    const t = keyboardReady()
+    expect(t.connection.pressKey('ctrl' as never)).toBe(false)
+    expect(t.connection.pressKey('KeyA', ['cmd' as never])).toBe(false)
+    expect(t.connection.pressKey('KeyA', [], 33)).toBe(false)
+    expect(t.connection.holdModifier('KeyA' as never, 'down')).toBe(false)
+    expect(t.connection.runAction({ kind: 'keys', chords: [['KeyC', 'ctrl']] } as never)).toBe(false)
+    expect(t.connection.holdModifier('alt', 'pressed' as never)).toBe(false)
+    expect(t.connection.typeText('')).toBe(true) // Nothing to do.
+    expect(t.socket().sent).toEqual([])
+  })
+
+  it('never queues typing while disconnected, so nothing replays after reconnecting', () => {
+    const t = keyboardReady()
+    t.socket().serverClose(1006)
+
+    expect(t.connection.typeText('typed while away')).toBe(false)
+    expect(t.connection.pressKey('Enter')).toBe(false)
+    vi.advanceTimersByTime(250)
+    t.socket().open()
+    t.socket().receive({ type: 'session.ready', sessionId: 's2', hostName: 'PC', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000, secure: true, features: ['clipboard', 'keyboard'] })
+
+    expect(t.sockets.flatMap((s) => s.types())).not.toContain('input.text')
+    expect(t.sockets.flatMap((s) => s.types())).not.toContain('input.key')
+  })
+
+  it('reports a refusal from the PC and forgets it when a new session starts', () => {
+    const t = keyboardReady()
+    t.connection.typeText('abc')
+    t.socket().receive({ type: 'input.refused', seq: 1, error: 'elevated_target' })
+    expect(t.connection.getSnapshot().keyboardRefusal).toMatchObject({ seq: 1, error: 'elevated_target' })
+
+    t.socket().serverClose(1006)
+    vi.advanceTimersByTime(250)
+    t.socket().open()
+    t.socket().receive({ type: 'session.ready', sessionId: 's2', hostName: 'PC', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000, secure: true, features: ['keyboard'] })
+    expect(t.connection.getSnapshot().keyboardRefusal).toBeNull()
+  })
+
+  it('sends only the action definition, not the catalog entry around it', () => {
+    const t = keyboardReady()
+    const entry = { id: 'copy', label: 'Copy', group: 'edit', kind: 'keys' as const, chords: [['ctrl', 'KeyC'] as const] }
+    t.connection.runAction(entry)
+    expect(t.socket().sent).toEqual([{ v: 1, type: 'action.run', seq: 1, action: { kind: 'keys', chords: [['ctrl', 'KeyC']] } }])
+  })
+
+  it('loses the keyboard with the session', () => {
+    const t = keyboardReady()
+    t.socket().serverClose(1006)
+    expect(t.connection.keyboardEnabled).toBe(false)
   })
 })

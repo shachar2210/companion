@@ -39,7 +39,8 @@ public sealed record RateBudgets(BudgetSpec Motion, BudgetSpec Control, BudgetSp
     /// Motion: a 120 Hz client uses about half the sustained rate. Control: buttons, release, pings,
     /// hello. Transfer: every transfer message (parts, acknowledgements, cancels, clipboard requests);
     /// the burst covers the largest transfer (at most 128 parts), and parts are paced one at a time by
-    /// acknowledgements anyway. Keyboard: reserved for M1.2; nothing draws from it yet.
+    /// acknowledgements anyway. Keyboard (M1.2): typed text, keys, holds and actions; a fast typist sends
+    /// about 10 messages a second, and iOS key repeat about 20.
     /// </summary>
     public static RateBudgets Default { get; } = new(
         Motion: new(250, 250),
@@ -59,6 +60,7 @@ public static class MessagePolicy
     private static readonly MessageRule Control = new(MessageBudget.Control, ProtocolConstants.DefaultMessageBytes, null);
     private static readonly MessageRule TransferPart = new(MessageBudget.Transfer, ProtocolConstants.MaxFrameBytes, Feature.Clipboard);
     private static readonly MessageRule TransferControl = new(MessageBudget.Transfer, ProtocolConstants.DefaultMessageBytes, Feature.Clipboard);
+    private static readonly MessageRule KeyboardInput = new(MessageBudget.Keyboard, ProtocolConstants.DefaultMessageBytes, Feature.Keyboard);
 
     /// <summary>Rules by wire type name.</summary>
     public static IReadOnlyDictionary<string, MessageRule> ByType { get; } = new Dictionary<string, MessageRule>(StringComparer.Ordinal)
@@ -72,6 +74,10 @@ public static class MessagePolicy
         ["input.button"] = Control,
         ["input.drag_start"] = Control,
         ["input.release_all"] = Control,
+        ["input.text"] = KeyboardInput,
+        ["input.key"] = KeyboardInput,
+        ["input.key_hold"] = KeyboardInput,
+        ["action.run"] = KeyboardInput,
         ["transfer.text"] = TransferPart,
         ["transfer.ack"] = TransferControl,
         ["transfer.cancel"] = TransferControl,
@@ -89,6 +95,10 @@ public static class MessagePolicy
         ButtonMessage => "input.button",
         DragStartMessage => "input.drag_start",
         ReleaseAllMessage => "input.release_all",
+        TextInputMessage => "input.text",
+        KeyMessage => "input.key",
+        KeyHoldMessage => "input.key_hold",
+        ActionRunMessage => "action.run",
         TransferTextMessage => "transfer.text",
         TransferAckMessage => "transfer.ack",
         TransferCancelMessage => "transfer.cancel",

@@ -1,6 +1,7 @@
 import type { CredentialStore } from './credentials'
 import { DIAGNOSTIC_PING_MS, type Diagnostics } from './diagnostics'
 import { LatencyTracker, type LatencySummary } from './latency'
+import { isAction, isKeyName, isModifier, orderModifiers, planEdit, MAX_KEY_REPEAT, type ActionDefinition, type KeyName, type Modifier } from './keys'
 import { TransferClient } from './transfer'
 import {
   CloseCode,
@@ -34,10 +35,19 @@ export type ConnectionStatus =
   | { kind: 'suspended' }
   | { kind: 'stopped'; reason: StopReason }
 
+/** The PC could not type keyboard input (elevated app focused, a modifier held, nothing focused). */
+export interface KeyboardRefusal {
+  seq: number
+  error: string
+  at: number
+}
+
 export interface ConnectionSnapshot {
   status: ConnectionStatus
   paired: boolean
   latency: LatencySummary | null
+  /** The latest keyboard refusal in this session; the PC's text may no longer match what was typed. */
+  keyboardRefusal: KeyboardRefusal | null
 }
 
 /** The parts of a WebSocket the connection uses; tests substitute a fake. */
@@ -92,8 +102,11 @@ type WithoutSeq<T> = T extends unknown ? Omit<T, 'seq'> : never
  *
  * - Motion and scroll are lossy: accumulated and sent at most once per animation frame, and held
  *   back while the socket is backed up, so latency cannot build up behind a slow link.
- * - Buttons and zoom steps are sent immediately and in order: pending motion is flushed first.
- * - Input is discarded while not connected; the host releases every button when a session ends.
+ * - Buttons, zoom steps and keyboard input are sent immediately and in order: pending motion is
+ *   flushed first.
+ * - Input is discarded while not connected, never queued: a replay after reconnecting could type
+ *   into whatever window has the focus by then. The host releases every button and held key when a
+ *   session ends.
  *
  * React reads state through subscribe/getSnapshot (useSyncExternalStore).
  */
@@ -113,6 +126,7 @@ export class HostConnection {
   private socket: SocketLike | null = null
   private pairingToken: string | null = null
   private ready = false
+  private features: readonly string[] = []
   private seq = 0
   private attempt = 0
   private lastHeard = 0
@@ -129,7 +143,7 @@ export class HostConnection {
     this.scheduleFrame = options.scheduleFrame ?? ((callback) => requestAnimationFrame(() => callback()))
     this.now = options.now ?? (() => performance.now())
     this.random = options.random ?? Math.random
-    this.snapshot = { status: { kind: 'connecting' }, paired: options.credentials.load() !== null, latency: null }
+    this.snapshot = { status: { kind: 'connecting' }, paired: options.credentials.load() !== null, latency: null, keyboardRefusal: null }
     this.transfers = new TransferClient(
       { send: (message) => this.send(message), bufferedAmount: () => this.socket?.bufferedAmount ?? 0 },
       {
@@ -151,6 +165,11 @@ export class HostConnection {
 
   get isReady(): boolean {
     return this.ready
+  }
+
+  /** The session is ready and the host granted the keyboard (HTTPS only). */
+  get keyboardEnabled(): boolean {
+    return this.ready && this.features.includes('keyboard')
   }
 
   /** Connects using a fresh pairing token (from the QR code) if given, otherwise the stored credential. */
@@ -253,6 +272,45 @@ export class HostConnection {
       this.sendInput({ type: 'input.zoom', steps: chunk })
       rest -= chunk
     }
+  }
+
+  /**
+   * Deletes `back` characters before the PC's cursor, then types `text` (Unicode, whatever the PC's
+   * layout; LF presses Enter). Split into protocol-sized messages, sent in order. Returns false, sending
+   * nothing, without the keyboard feature.
+   */
+  typeText(text: string, back = 0): boolean {
+    if (!this.keyboardEnabled) return false
+    const edits = planEdit(back, text)
+    if (edits.length === 0) return true
+    this.flush(true)
+    for (const edit of edits) this.sendInput({ type: 'input.text', back: edit.back, text: edit.text })
+    return true
+  }
+
+  /** One key with modifiers held around it, pressed `repeat` times on the PC as one atomic batch. */
+  pressKey(key: KeyName, modifiers: readonly Modifier[] = [], repeat = 1): boolean {
+    if (!this.keyboardEnabled || !isKeyName(key) || !modifiers.every(isModifier)) return false
+    if (!Number.isInteger(repeat) || repeat < 1 || repeat > MAX_KEY_REPEAT) return false
+    this.flush(true)
+    this.sendInput({ type: 'input.key', key, mods: orderModifiers(modifiers), repeat })
+    return true
+  }
+
+  /** Holds a modifier down on the PC until released, or the session ends (the host releases it then). */
+  holdModifier(modifier: Modifier, state: ButtonState): boolean {
+    if (!this.keyboardEnabled || !isModifier(modifier) || (state !== 'down' && state !== 'up')) return false
+    this.flush(true)
+    this.sendInput({ type: 'input.key_hold', key: modifier, state })
+    return true
+  }
+
+  /** Runs a typed action (a shortcut); the host validates it again. Only the definition is sent, never UI fields. */
+  runAction(action: ActionDefinition): boolean {
+    if (!this.keyboardEnabled || !isAction(action)) return false
+    this.flush(true)
+    this.sendInput({ type: 'action.run', action: { kind: action.kind, chords: action.chords } })
+    return true
   }
 
   private requestFlush(): void {
@@ -368,11 +426,16 @@ export class HostConnection {
         break
       case 'session.ready':
         this.transfers.sessionStarted(message.features, message.secure)
+        this.features = message.features
+        this.update({ keyboardRefusal: null })
         this.ready = true
         this.attempt = 0
         this.hostHeartbeatMs = message.heartbeatIntervalMs
         this.startHeartbeat()
         this.setStatus({ kind: 'ready', hostName: message.hostName, secure: message.secure, features: message.features })
+        break
+      case 'input.refused':
+        this.update({ keyboardRefusal: { seq: message.seq, error: message.error, at: this.now() } })
         break
       case 'pong': {
         const receivedAt = this.now()
@@ -462,6 +525,7 @@ export class HostConnection {
     const socket = this.socket
     this.socket = null
     this.ready = false
+    this.features = []
     this.transfers.sessionEnded()
     this.pending = { dx: 0, dy: 0, sx: 0, sy: 0 }
     this.backlogSince = null

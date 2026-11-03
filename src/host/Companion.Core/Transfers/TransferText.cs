@@ -54,10 +54,19 @@ public static class TransferErrors
     /// <summary>Windows refused the synthesized input.</summary>
     public const string InputFailed = "input_failed";
 
+    /// <summary>This host doesn't offer what was asked (e.g. a lab recording without <c>--keyboard-lab</c>).</summary>
+    public const string NotAvailable = "not_available";
+
+    /// <summary>The content is not what the delivery expects (e.g. a lab recording that isn't one).</summary>
+    public const string Invalid = "invalid";
+
+    /// <summary>The PC could not write the file.</summary>
+    public const string WriteFailed = "write_failed";
+
     public static IReadOnlyList<string> All { get; } =
     [
         Busy, Duplicate, OutOfOrder, TooLarge, Timeout, Cancelled, Empty, NotText, Private, ClipboardBusy,
-        ClipboardFailed, ModifierHeld, ElevatedTarget, NoTarget, InputFailed,
+        ClipboardFailed, ModifierHeld, ElevatedTarget, NoTarget, InputFailed, NotAvailable, Invalid, WriteFailed,
     ];
 
     /// <summary>Warnings on a successful Paste in PC app: the text is on the PC clipboard, but Ctrl+V was not pressed.</summary>

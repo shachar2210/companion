@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using Companion.Core.Actions;
 using Companion.Core.Input;
+using Companion.Core.Keyboard;
 
 namespace Companion.Core.Protocol;
 
@@ -50,6 +52,7 @@ public static class ClientMessageParser
         ["clipboard"] = TransferDelivery.Clipboard,
         ["paste"] = TransferDelivery.Paste,
         ["type"] = TransferDelivery.Type,
+        ["lab"] = TransferDelivery.Lab,
     };
 
     public static ParseResult Parse(ReadOnlyMemory<byte> utf8Json)
@@ -106,6 +109,11 @@ public static class ClientMessageParser
                 "input.drag_start" => new DragStartMessage(
                     fields.Seq(), fields.Number("dx", ProtocolConstants.MaxPointerDelta), fields.Number("dy", ProtocolConstants.MaxPointerDelta)),
                 "input.release_all" => new ReleaseAllMessage(fields.Seq()),
+                "input.text" => TextInput(fields),
+                "input.key" => new KeyMessage(
+                    fields.Seq(), fields.Choice("key", KeyTable.Keys), fields.ModifierList("mods"), fields.OptionalInteger("repeat", 1, 1, KeyTable.MaxRepeat)),
+                "input.key_hold" => new KeyHoldMessage(fields.Seq(), fields.Choice("key", KeyTable.ModifierNames), fields.Choice("state", States)),
+                "action.run" => new ActionRunMessage(fields.Seq(), fields.Action("action")),
                 "transfer.text" => TransferText(fields),
                 "transfer.ack" => new TransferAckMessage(fields.TransferId(), fields.Integer("part", 0, ProtocolConstants.MaxTransferParts - 1)),
                 "transfer.cancel" => new TransferCancelMessage(fields.TransferId()),
@@ -136,6 +144,19 @@ public static class ClientMessageParser
         }
 
         return new TransferTextMessage(id, deliver, part, parts, fields.TransferText("text"));
+    }
+
+    private static TextInputMessage TextInput(FieldReader fields)
+    {
+        var seq = fields.Seq();
+        var back = fields.OptionalInteger("back", 0, 0, KeyTable.MaxBack);
+        var text = fields.TypedText("text");
+        if (fields.Error is null && back == 0 && text.Length == 0)
+        {
+            fields.Reject("'text' may be empty only when 'back' deletes something");
+        }
+
+        return new TextInputMessage(seq, back, text);
     }
 
     /// <summary>
@@ -202,6 +223,10 @@ public static class ClientMessageParser
             return Fail<int>($"'{name}' must be a non-zero integer within the allowed range");
         }
 
+        /// <summary>Like <see cref="Integer"/>, but <paramref name="fallback"/> when the field is absent.</summary>
+        public int OptionalInteger(string name, int fallback, int min, int max) =>
+            root.TryGetProperty(name, out _) ? Integer(name, min, max) : fallback;
+
         /// <summary>An integer in [<paramref name="min"/>, <paramref name="max"/>] (no fractions).</summary>
         public int Integer(string name, int min, int max)
         {
@@ -217,7 +242,7 @@ public static class ClientMessageParser
             return Fail<int>($"'{name}' must be an integer within the allowed range");
         }
 
-        public T Choice<T>(string name, Dictionary<string, T> allowed)
+        public T Choice<T>(string name, IReadOnlyDictionary<string, T> allowed)
         {
             if (root.TryGetProperty(name, out var element)
                 && element.ValueKind == JsonValueKind.String
@@ -267,6 +292,134 @@ public static class ClientMessageParser
             }
 
             return Fail<string>($"'{name}' must be text without NUL, at most {ProtocolConstants.PartTextBytes.ToString(CultureInfo.InvariantCulture)} UTF-8 bytes per part");
+        }
+
+        /// <summary>An optional array of distinct modifier names; none when absent.</summary>
+        public Modifiers ModifierList(string name)
+        {
+            if (!root.TryGetProperty(name, out var element))
+            {
+                return Modifiers.None;
+            }
+
+            var modifiers = Modifiers.None;
+            if (element.ValueKind == JsonValueKind.Array && element.GetArrayLength() <= KeyTable.ModifierOrder.Count)
+            {
+                foreach (var item in element.EnumerateArray())
+                {
+                    if (!TryModifier(item, out var modifier) || (modifiers & modifier) != 0)
+                    {
+                        return Fail<Modifiers>($"'{name}' must list distinct modifiers (ctrl, alt, shift, win)");
+                    }
+
+                    modifiers |= modifier;
+                }
+
+                return modifiers;
+            }
+
+            return Fail<Modifiers>($"'{name}' must list distinct modifiers (ctrl, alt, shift, win)");
+        }
+
+        /// <summary>
+        /// Text to type: at most <see cref="KeyTable.MaxTextUnits"/> UTF-16 units, well-formed (lone surrogates
+        /// fail when read), with no control characters except line feed and tab (<see cref="KeyTable.IsTypeable"/>).
+        /// </summary>
+        public string TypedText(string name)
+        {
+            if (root.TryGetProperty(name, out var element)
+                && element.ValueKind == JsonValueKind.String
+                && TryGetString(element, out var value)
+                && value.Length <= KeyTable.MaxTextUnits
+                && KeyTable.IsTypeable(value))
+            {
+                return value;
+            }
+
+            return Fail<string>($"'{name}' must be at most {KeyTable.MaxTextUnits.ToString(CultureInfo.InvariantCulture)} UTF-16 units of text without control characters other than line feed and tab");
+        }
+
+        /// <summary>
+        /// A typed action from the closed set of kinds. Only <c>keys</c> exists: 1-4 chords, each up to four
+        /// distinct modifiers followed by at most one key from the key table.
+        /// </summary>
+        public ActionDefinition Action(string name)
+        {
+            if (!root.TryGetProperty(name, out var action) || action.ValueKind != JsonValueKind.Object)
+            {
+                return Fail<ActionDefinition>($"'{name}' must be an action object");
+            }
+
+            if (!action.TryGetProperty("kind", out var kind) || kind.ValueKind != JsonValueKind.String || !TryGetString(kind, out var kindName))
+            {
+                return Fail<ActionDefinition>("the action's 'kind' must be a string");
+            }
+
+            return kindName switch
+            {
+                "keys" => Keys(action),
+                _ => Fail<ActionDefinition>("unsupported action kind"),
+            };
+        }
+
+        private ActionDefinition Keys(JsonElement action)
+        {
+            const string Rule = "'chords' must hold 1-4 chords of distinct modifiers followed by at most one key";
+            if (!action.TryGetProperty("chords", out var chords)
+                || chords.ValueKind != JsonValueKind.Array
+                || chords.GetArrayLength() is < 1 or > KeysAction.MaxChords)
+            {
+                return Fail<ActionDefinition>(Rule);
+            }
+
+            var list = new List<KeyChord>(chords.GetArrayLength());
+            foreach (var chord in chords.EnumerateArray())
+            {
+                if (chord.ValueKind != JsonValueKind.Array || chord.GetArrayLength() is < 1 or > 5)
+                {
+                    return Fail<ActionDefinition>(Rule);
+                }
+
+                var modifiers = Modifiers.None;
+                Key? key = null;
+                foreach (var item in chord.EnumerateArray())
+                {
+                    if (key is not null)
+                    {
+                        return Fail<ActionDefinition>(Rule); // The key comes last.
+                    }
+
+                    if (TryModifier(item, out var modifier))
+                    {
+                        if ((modifiers & modifier) != 0)
+                        {
+                            return Fail<ActionDefinition>(Rule);
+                        }
+
+                        modifiers |= modifier;
+                    }
+                    else if (item.ValueKind == JsonValueKind.String && TryGetString(item, out var text) && KeyTable.Keys.TryGetValue(text, out var named))
+                    {
+                        key = named;
+                    }
+                    else
+                    {
+                        return Fail<ActionDefinition>(Rule);
+                    }
+                }
+
+                list.Add(new KeyChord(modifiers, key));
+            }
+
+            return new KeysAction(list);
+        }
+
+        private static bool TryModifier(JsonElement item, out Modifiers modifier)
+        {
+            modifier = Modifiers.None;
+            return item.ValueKind == JsonValueKind.String
+                && TryGetString(item, out var text)
+                && KeyTable.ModifierNames.TryGetValue(text, out modifier);
         }
 
         /// <summary>Records a cross-field validation failure.</summary>

@@ -1,0 +1,29 @@
+{
+  "$comment": "Built-in actions (M1.2). Each 'action' is exactly what the phone sends in action.run, and the host validates it like any other: a catalog entry has no extra rights. Labels and groups are for the phone's UI. Only the 'keys' kind exists (docs/m1-plan.md §6). Shared by the C# and TypeScript tests; change it here, then make both pass.",
+  "version": 1,
+  "groups": [
+    { "id": "edit", "label": "Edit" },
+    { "id": "windows", "label": "Windows" },
+    { "id": "media", "label": "Media" }
+  ],
+  "actions": [
+    { "id": "copy", "label": "Copy", "group": "edit", "action": { "kind": "keys", "chords": [["ctrl", "KeyC"]] } },
+    { "id": "cut", "label": "Cut", "group": "edit", "action": { "kind": "keys", "chords": [["ctrl", "KeyX"]] } },
+    { "id": "paste", "label": "Paste", "group": "edit", "action": { "kind": "keys", "chords": [["ctrl", "KeyV"]] } },
+    { "id": "undo", "label": "Undo", "group": "edit", "action": { "kind": "keys", "chords": [["ctrl", "KeyZ"]] } },
+    { "id": "redo", "label": "Redo", "group": "edit", "action": { "kind": "keys", "chords": [["ctrl", "KeyY"]] } },
+    { "id": "select-all", "label": "Select all", "group": "edit", "action": { "kind": "keys", "chords": [["ctrl", "KeyA"]] } },
+    { "id": "find", "label": "Find", "group": "edit", "action": { "kind": "keys", "chords": [["ctrl", "KeyF"]] } },
+    { "id": "switch-app", "label": "Switch app", "group": "windows", "action": { "kind": "keys", "chords": [["alt", "Tab"]] } },
+    { "id": "show-desktop", "label": "Show desktop", "group": "windows", "action": { "kind": "keys", "chords": [["win", "KeyD"]] } },
+    { "id": "task-view", "label": "Task view", "group": "windows", "action": { "kind": "keys", "chords": [["win", "Tab"]] } },
+    { "id": "start", "label": "Start", "group": "windows", "action": { "kind": "keys", "chords": [["win"]] } },
+    { "id": "task-manager", "label": "Task Manager", "group": "windows", "action": { "kind": "keys", "chords": [["ctrl", "shift", "Escape"]] } },
+    { "id": "play-pause", "label": "Play/Pause", "group": "media", "action": { "kind": "keys", "chords": [["MediaPlayPause"]] } },
+    { "id": "next-track", "label": "Next", "group": "media", "action": { "kind": "keys", "chords": [["MediaTrackNext"]] } },
+    { "id": "previous-track", "label": "Previous", "group": "media", "action": { "kind": "keys", "chords": [["MediaTrackPrevious"]] } },
+    { "id": "volume-up", "label": "Volume up", "group": "media", "action": { "kind": "keys", "chords": [["AudioVolumeUp"]] } },
+    { "id": "volume-down", "label": "Volume down", "group": "media", "action": { "kind": "keys", "chords": [["AudioVolumeDown"]] } },
+    { "id": "mute", "label": "Mute", "group": "media", "action": { "kind": "keys", "chords": [["AudioVolumeMute"]] } }
+  ]
+}

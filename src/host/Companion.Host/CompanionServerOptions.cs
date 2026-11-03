@@ -67,6 +67,19 @@ public sealed record CompanionServerOptions
     /// </summary>
     public IClipboard? Clipboard { get; init; }
 
+    /// <summary>
+    /// Development only (S2): the folder where keyboard-lab recordings from the phone are saved.
+    /// Null (the default) refuses them.
+    /// </summary>
+    public string? KeyboardLabDirectory { get; init; }
+
+    /// <summary>
+    /// The features this host can grant (<see cref="FeaturePolicy.Implemented"/>). Tests add features that
+    /// are built on the host but not yet offered (the M1.2 keyboard, until the phone's side is complete);
+    /// the rule of who gets them (<see cref="FeaturePolicy.Grant(SessionSecurity, IEnumerable{Feature})"/>) never changes.
+    /// </summary>
+    internal IReadOnlyList<Feature> Features { get; init; } = FeaturePolicy.Implemented;
+
     /// <summary>After a revocation could not be saved, how often saving is retried (SEC-1).</summary>
     public TimeSpan TrustSaveRetryInterval { get; init; } = TimeSpan.FromSeconds(10);
 

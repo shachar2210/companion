@@ -57,8 +57,12 @@ Input is accepted only after `session.ready`. Pings are allowed in any state aft
 | `input.zoom` | `seq`, `steps`: non-zero integer, \|steps\| ≤ 10; positive zooms in (from a pinch) | lossy |
 | `input.button` | `seq`, `button`: `left`\|`right`\|`middle`, `state`: `down`\|`up` | reliable |
 | `input.drag_start` | `seq`, `dx`, `dy`: direction of the drag's first motion (pointer units, \|dx\|, \|dy\| ≤ 4096). Presses left for a gesture drag; released by `input.button` left up | reliable |
-| `input.release_all` | `seq` | reliable |
-| `transfer.text` | `id` (1-32 of `[A-Za-z0-9_-]`, unique per session), `deliver`: `clipboard`\|`paste`\|`type`, `part`, `parts` (1-128), `text`: one part (no NUL, well-formed, ≤ 16 KB) | transfer; needs `clipboard` |
+| `input.release_all` | `seq`: releases every held button and held modifier | reliable |
+| `input.text` | `seq`, `back` (0-64, optional, default 0): Backspaces first; `text` (0-256 UTF-16 units, well-formed, no control characters except LF and TAB; empty only with `back` > 0) | reliable; keyboard; needs `keyboard` |
+| `input.key` | `seq`, `key`: a key name (below), `mods` (optional): distinct `ctrl`\|`alt`\|`shift`\|`win`, `repeat` (1-32, optional, default 1) | reliable; keyboard; needs `keyboard` |
+| `input.key_hold` | `seq`, `key`: `ctrl`\|`alt`\|`shift`\|`win`, `state`: `down`\|`up` | reliable; keyboard; needs `keyboard` |
+| `action.run` | `seq`, `action`: `{"kind":"keys","chords":[[mod…, key?], …]}` (1-4 chords) | reliable; keyboard; needs `keyboard` |
+| `transfer.text` | `id` (1-32 of `[A-Za-z0-9_-]`, unique per session), `deliver`: `clipboard`\|`paste`\|`type`\|`lab`, `part`, `parts` (1-128), `text`: one part (no NUL, well-formed, ≤ 16 KB) | transfer; needs `clipboard` |
 | `transfer.ack` | `id`, `part`: the phone received this part of the PC clipboard | transfer; needs `clipboard` |
 | `transfer.cancel` | `id`: abandon a transfer in either direction | transfer; needs `clipboard` |
 | `clipboard.get` | `id`: send me the PC clipboard's text (only ever on a tap) | transfer; needs `clipboard` |
@@ -77,6 +81,7 @@ unassigned characters, because it is shown in the PC's approval prompt.
 | `transfer.text` | `id` (of the `clipboard.get`), `source`: `clipboard`, `part`, `parts`, `text` |
 | `transfer.ack` | `id`, `part`: the host received this part from the phone |
 | `transfer.result` | `id`, `ok`; `error`: a code (below); `warning`: on a successful Paste in PC app, why Ctrl+V was not pressed; `bytes`: the refused size for `too_large` |
+| `input.refused` | `seq` of keyboard input the PC did not type; `error`: `modifier_held`, `elevated_target`, `no_target` or `input_failed`. Never the text or key |
 
 ## Semantics
 
@@ -103,7 +108,8 @@ unassigned characters, because it is shown in the PC's approval prompt.
   approved network. The development transport never gets one, not even on loopback. Each client
   message type declares the feature it needs (`clientMessageTypes`); every touchpad message needs
   none. A message that needs a feature the session lacks closes it with `4009`. Since M1.1 every
-  transfer message needs `clipboard`.
+  transfer message needs `clipboard`; since M1.2 every keyboard message needs `keyboard`, which the
+  host does not grant yet (below).
 - **Head-of-line blocking.** All messages share one TCP connection, so a large frame delays the ones
   behind it. Transfers are therefore stop-and-wait in both directions (below): at most one part of
   about 16 KB is ever queued ahead of pointer input or a pong.
@@ -150,7 +156,59 @@ beyond the PC clipboard itself. Limits are in the fixtures' `transfers` section.
   `cancelled`, `empty`, `not_text`, `private` (the copying app marked the content private),
   `clipboard_busy`, `clipboard_failed`, and for typing `modifier_held`, `elevated_target`,
   `no_target`, `input_failed`. The last four are *warnings* on a successful Paste in PC app: the text
-  is on the PC clipboard, but Ctrl+V was not pressed. Results never contain transferred text.
+  is on the PC clipboard, but Ctrl+V was not pressed. For the keyboard lab: `not_available`, `invalid`,
+  `write_failed`. Results never contain transferred text.
+
+## Keyboard (M1.2, host side built; not yet granted)
+
+The host validates and executes keyboard input, but grants the `keyboard` feature only once the
+phone's keyboard is complete, after the S2 iPhone experiment ([s2-keyboard-lab.md](s2-keyboard-lab.md)).
+Until then every keyboard message closes the session with `4009`. Limits and the key table are in the
+fixtures' `keyboard` section; the engineering notes are in [m1.2-keyboard.md](m1.2-keyboard.md).
+
+- **Text is Unicode.** `input.text` presses Backspace `back` times, then types `text` as characters
+  (`KEYEVENTF_UNICODE`), so Hebrew, emoji and accents arrive exactly whatever the PC's keyboard layout.
+  LF presses Enter and TAB presses Tab, as real keys. Longer text is several messages, sent in order.
+- **Keys are virtual keys.** Key names are W3C `code` names (`KeyA`…`KeyZ`, `Digit0`…`Digit9`,
+  `F1`…`F24`, `Enter`, `Tab`, `Space`, `Backspace`, `Delete`, `Escape`, `Insert`, arrows, `Home`,
+  `End`, `PageUp`, `PageDown`, `PrintScreen`, `ContextMenu`, punctuation, media and volume keys). The
+  PC presses the Windows virtual key printed on each, so shortcuts don't depend on its layout:
+  `KeyC` with `ctrl` copies on a Hebrew layout too. Lock keys are not in the table.
+- **Atomic.** One `input.key` (its modifiers, the key `repeat` times, the modifiers released in
+  reverse) or one `action.run` (all its chords) is one `SendInput` batch: nothing stays held after
+  it, and no other input interleaves. A modifier the PC already has down (held by this session, or
+  on the PC's own keyboard) is neither pressed nor released.
+- **Holds.** `input.key_hold` holds one modifier across messages (the Alt+Tab switcher, Ctrl+click).
+  The input lease tracks it like a mouse button: duplicate transitions are ignored, and every session
+  end (disconnect, idle timeout, replacement, revocation, `4000`/`4008`/`4009`, host shutdown,
+  `input.release_all`) releases it. Those releases first tap an unassigned key (0xE8), so a lone Win
+  or Alt doesn't open Start or a menu, and Alt+Shift doesn't switch the input language. The user's own
+  `up` is a plain release.
+- **No text while a modifier is held.** While this session holds a modifier, `input.text` (and Paste
+  in PC app, Type it) are refused with `modifier_held`: Ctrl with characters would be shortcuts. Ctrl,
+  Alt or Windows held on the PC's own keyboard refuses text too.
+- **Refusals.** Keyboard input the PC could not type (the focused app runs as administrator, nothing
+  has the focus, a modifier held, Windows refused it) gets `input.refused` with its `seq` and a code.
+  The phone's idea of the text may no longer match the PC's, so it starts its text over. Nothing is
+  retried.
+- **Never queued.** The phone drops keyboard input while not connected; nothing typed is replayed
+  after reconnecting, because it could land in whatever window has the focus by then.
+- **Actions.** `action.run` carries a typed definition from a closed set of kinds; only `keys` exists
+  (1-4 chords, each up to four distinct modifiers followed by at most one key, e.g. `[["win"]]` taps Win
+  to open Start). Nothing can express a program, path, command or URL. The built-in catalog
+  (`src/shared/actions/catalog-v1.json`) is data for the phone's UI; the host validates its entries
+  like any other action.
+- **Never logged.** Message records redact text and key names in `ToString`; the console and the
+  dry run print counts only.
+
+## Keyboard lab (S2, development only)
+
+`transfer.text` with `deliver`: `lab` saves a keyboard-lab recording from the phone's `?lab` page as a
+file in the folder given to `--keyboard-lab`. It follows every transfer rule (TLS, the `clipboard`
+feature, parts and limits) and never touches the clipboard or the keyboard. The content must be a lab
+recording (JSON with `"kind": "companion-keyboard-lab"`, `"version": 1`), else `invalid`; the PC
+chooses the file name and never overwrites a file (`write_failed` if it can't write). Without
+`--keyboard-lab` the result is `not_available`.
 
 ## Close codes
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { ButtonBar } from './components/ButtonBar'
 import { ConnectionPanel } from './components/ConnectionPanel'
 import { SettingsSheet } from './components/SettingsSheet'
@@ -9,12 +9,16 @@ import type { HostConnection } from './connection'
 import { startFrameMonitor, type Diagnostics } from './diagnostics'
 import { loadSettings, saveSettings, type Settings } from './settings'
 
+// The S2 keyboard lab (development only, ?lab) loads on demand, so the normal page never carries it.
+const LabPanel = lazy(() => import('./lab/LabPanel'))
+
 /**
  * Default layout: status bar, a large touchpad and explicit buttons. The touchpad never moves or
  * resizes when the connection state changes; status is shown in an overlay on top of it. The
- * Transfer panel takes the buttons' place while open, so the pad stays usable above it.
+ * Transfer panel takes the buttons' place while open, so the pad stays usable above it; with ?lab,
+ * the keyboard lab does.
  */
-export function App({ connection, diagnostics }: { connection: HostConnection; diagnostics: Diagnostics }) {
+export function App({ connection, diagnostics, lab = false }: { connection: HostConnection; diagnostics: Diagnostics; lab?: boolean }) {
   const snapshot = useSyncExternalStore(connection.subscribe, connection.getSnapshot)
   const diagnosticsSnapshot = useSyncExternalStore(diagnostics.subscribe, diagnostics.getSnapshot)
   const [settings, setSettings] = useState<Settings>(loadSettings)
@@ -101,14 +105,18 @@ export function App({ connection, diagnostics }: { connection: HostConnection; d
         showLatency={settings.showLatency}
         diagnosticEvents={settings.diagnostics ? diagnosticsSnapshot.total : null}
         transferOpen={transferOpen}
-        onToggleTransfer={toggleTransfer}
+        onToggleTransfer={lab ? undefined : toggleTransfer}
         onOpenSettings={() => setSettingsOpen(true)}
       />
       <main className="pad-area">
         <Touchpad connection={connection} diagnostics={diagnostics} settings={settings} actions={touchpadActions} />
         <ConnectionPanel snapshot={snapshot} connection={connection} />
       </main>
-      {transferOpen ? (
+      {lab ? (
+        <Suspense fallback={null}>
+          <LabPanel connection={connection} />
+        </Suspense>
+      ) : transferOpen ? (
         <TransferSheet
           connection={connection}
           tab={transferTab}

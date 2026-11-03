@@ -7,7 +7,7 @@
 //   The second form serves HTTPS/WSS with that certificate; Chrome maps its hostname to 127.0.0.1 and
 //   must accept the certificate as publicly trusted.
 import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildAll, poll, startDryRunHost } from './testHost.mjs'
@@ -73,7 +73,7 @@ async function launchBrowser(extraArgs = []) {
 
 step('Building web client and host')
 buildAll()
-const host = await startDryRunHost({ tls })
+const host = await startDryRunHost({ tls, keyboardLab: true })
 const browser = await launchBrowser(tls ? [`--host-resolver-rules=MAP ${host.hostName} 127.0.0.1`] : [])
 const cdp = browser.send
 
@@ -455,6 +455,68 @@ try {
 
     if (host.output().includes('CANARY')) throw new Error('transferred text appeared in the host output')
     pass('no transferred text appeared in the host output')
+  }
+
+  step('Keyboard lab (S2, development only: ?lab)')
+  await cdp('Page.navigate', { url: `${host.baseUrl}/?lab` })
+  await until("document.querySelector('.lab-panel') !== null && document.querySelector('.touchpad') !== null", 'the keyboard lab below the touchpad')
+  await until(`${statusText}.startsWith('Connected')`, 'the lab page connected')
+  if (await evaluate("document.querySelector('.transfer-toggle') !== null")) throw new Error('the lab page should not offer the Transfer panel')
+  const labButton = (label) => `[...document.querySelectorAll('.lab-panel button')].find((b) => b.textContent.trim() === ${JSON.stringify(label)})`
+  const centerOf = (expression) => evaluate(`(() => { const r = (${expression}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+  const tapAt = async ({ x, y }) => {
+    await touch('touchStart', [[x, y]])
+    await touch('touchEnd', [])
+  }
+  const labField = "document.querySelector('.lab-field')"
+
+  await tapAt(await centerOf(labButton('Start')))
+  await until(`${labButton('Stop')} !== undefined`, 'recording to start')
+  await evaluate(`${labField}.focus()`)
+  await cdp('Input.insertText', { text: 'The quick' })
+  await cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 })
+  await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 })
+  await until(`${labField}.value === 'The quic'`, 'typing and Backspace in the lab field')
+  // A synthetic paste carrying text: the lab cancels it and never records its content.
+  await evaluate(`(() => { const data = new DataTransfer(); data.setData('text/plain', 'CANARY-paste'); ${labField}.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })) })()`)
+  await tapAt(await centerOf(labButton('Esc')))
+  if (!(await evaluate(`document.activeElement === ${labField}`))) throw new Error('a lab test button took the focus from the field')
+  await tapAt(await center('.touchpad'))
+  await until("document.querySelector('.lab-log')?.textContent.includes('pad')", 'the pad touch in the live log')
+  await tapAt(await centerOf(labButton('Stop')))
+  await until("document.querySelector('.lab-findings') !== null", 'the findings after Stop')
+  await sleep(300)
+  if (await evaluate(`${labButton('Stop')} !== undefined`)) throw new Error('the tap on Stop started a new recording')
+  const findings = await evaluate("document.querySelector('.lab-findings').textContent")
+  if (!findings.includes('input events') || !findings.includes('Touchpad touched 1 time')) throw new Error(`unexpected findings: ${findings}`)
+  await screenshot('11-keyboard-lab.png')
+  pass('records only its own field (typing, Backspace, a blocked paste, a test button that keeps the focus, a pad touch); Stop by tap does not restart')
+
+  if (tls) {
+    await evaluate(`${labButton('Save on PC')}.scrollIntoView({ block: 'center' })`)
+    await tapAt(await centerOf(labButton('Save on PC')))
+    let saveStatus = ''
+    await poll(
+      async () => (saveStatus = await evaluate("document.querySelector('.lab-result .transfer-status')?.textContent ?? '(no status)'")) === 'Saved on the PC.',
+      'the recording saved on the PC',
+      8000,
+      () => ` The panel says: ${saveStatus}`,
+    )
+    const files = readdirSync(host.labDir)
+    if (files.length !== 1 || !/^s2-english-\d{8}-\d{6}-\d+\.json$/.test(files[0])) throw new Error(`unexpected lab files: ${files.join(', ')}`)
+    const saved = JSON.parse(readFileSync(join(host.labDir, files[0]), 'utf8'))
+    const has = (test) => saved.events.some(test)
+    if (saved.kind !== 'companion-keyboard-lab' || saved.scenario !== 'english' || saved.final.value !== 'The quic') throw new Error('the saved recording is not the one made')
+    if (!has((e) => e.type === 'input' && e.inputType === 'insertText') || !has((e) => e.type === 'pad') || !has((e) => e.type === 'strip')) throw new Error('events missing from the saved recording')
+    if (!has((e) => e.type === 'paste' && e.prevented === true) || JSON.stringify(saved).includes('CANARY-paste')) throw new Error('the blocked paste was not recorded safely')
+    await host.waitFor((o) => /Keyboard lab recording from .+ saved/.test(o), 'the console line for the saved recording')
+    if (host.output().includes('The quic')) throw new Error('lab text appeared in the host output')
+    pass(`Save on PC wrote ${files[0]} (${saved.events.length} events) to the --keyboard-lab folder; no lab text in the host output`)
+  } else {
+    if (!(await evaluate(`${labButton('Save on PC')}.disabled`))) throw new Error('Save on PC must be disabled over HTTP')
+    await until("document.querySelector('.lab-result .transfer-hint')?.textContent.includes('HTTPS')", 'the HTTPS explanation')
+    if (readdirSync(host.labDir).length !== 0) throw new Error('a recording was saved over HTTP')
+    pass('over HTTP the lab records on the phone but cannot save: Save on PC needs HTTPS')
   }
 
   console.log(`\nBrowser check passed (Chromium ${browserPath.includes('msedge') ? 'Edge' : 'Chrome'}). Screenshots: ${outDir}`)

@@ -14,7 +14,7 @@
     "transfer": { "burst": 256, "perSecond": 128, "whenExceeded": "close" }
   },
   "features": {
-    "$comment": "Feature names that session.ready may grant. The host grants them only over TLS, to a device paired over TLS, from this PC or an approved network. 'clipboard' (M1.1) covers text transfer both ways; 'keyboard' comes with M1.2.",
+    "$comment": "Feature names that session.ready may grant. The host grants them only over TLS, to a device paired over TLS, from this PC or an approved network. 'clipboard' (M1.1) covers text transfer both ways. 'keyboard' (M1.2) covers input.text, input.key, input.key_hold and action.run; the host validates and executes them, but grants the feature only once the phone's keyboard is complete.",
     "known": ["keyboard", "clipboard"],
     "implemented": ["clipboard"]
   },
@@ -32,18 +32,32 @@
     "transfer.text": { "budget": "transfer", "maxBytes": 32768, "feature": "clipboard" },
     "transfer.ack": { "budget": "transfer", "maxBytes": 1024, "feature": "clipboard" },
     "transfer.cancel": { "budget": "transfer", "maxBytes": 1024, "feature": "clipboard" },
-    "clipboard.get": { "budget": "transfer", "maxBytes": 1024, "feature": "clipboard" }
+    "clipboard.get": { "budget": "transfer", "maxBytes": 1024, "feature": "clipboard" },
+    "input.text": { "budget": "keyboard", "maxBytes": 1024, "feature": "keyboard" },
+    "input.key": { "budget": "keyboard", "maxBytes": 1024, "feature": "keyboard" },
+    "input.key_hold": { "budget": "keyboard", "maxBytes": 1024, "feature": "keyboard" },
+    "action.run": { "budget": "keyboard", "maxBytes": 1024, "feature": "keyboard" }
   },
   "transfers": {
-    "$comment": "Text transfer (M1.1). Senders split text so that each part's JSON-escaped text (escaped as JSON.stringify does) is at most partTextBytes UTF-8 bytes, and send the next part only after transfer.ack for the previous one. maxTextBytes is the UTF-8 size of the whole text; maxTypeChars counts UTF-16 units. A transfer that sees no part or acknowledgement for idleTimeoutMs is abandoned. Results carry error and warning codes, never text. A warning on a successful Paste in PC app means the text is on the PC clipboard but Ctrl+V was not pressed.",
+    "$comment": "Text transfer (M1.1). Senders split text so that each part's JSON-escaped text (escaped as JSON.stringify does) is at most partTextBytes UTF-8 bytes, and send the next part only after transfer.ack for the previous one. maxTextBytes is the UTF-8 size of the whole text; maxTypeChars counts UTF-16 units. A transfer that sees no part or acknowledgement for idleTimeoutMs is abandoned. Results carry error and warning codes, never text. The 'lab' delivery saves a keyboard-lab recording (development only, S2) on the PC when the host runs with --keyboard-lab; otherwise it fails with not_available. A warning on a successful Paste in PC app means the text is on the PC clipboard but Ctrl+V was not pressed.",
     "maxTextBytes": 262144,
     "partTextBytes": 16384,
     "maxParts": 128,
     "maxTypeChars": 2000,
     "maxIdLength": 32,
     "idleTimeoutMs": 30000,
-    "errors": ["busy", "duplicate", "out_of_order", "too_large", "timeout", "cancelled", "empty", "not_text", "private", "clipboard_busy", "clipboard_failed", "modifier_held", "elevated_target", "no_target", "input_failed"],
+    "errors": ["busy", "duplicate", "out_of_order", "too_large", "timeout", "cancelled", "empty", "not_text", "private", "clipboard_busy", "clipboard_failed", "modifier_held", "elevated_target", "no_target", "input_failed", "not_available", "invalid", "write_failed"],
     "warnings": ["elevated_target", "no_target", "modifier_held", "input_failed"]
+  },
+  "keyboard": {
+    "$comment": "Keyboard input (M1.2), gated by the 'keyboard' feature. input.text presses Backspace 'back' times, then types 'text' as Unicode whatever the PC's layout (LF presses Enter, TAB presses Tab; no other control characters). Keys are W3C 'code' names, sent as the Windows virtual key printed on them, so shortcuts don't depend on the PC's layout. A key or chord is one atomic batch: nothing stays held, except modifiers held with input.key_hold, which every session end releases. Keyboard input the PC could not type is reported with input.refused (a code, never the text or key).",
+    "maxTextUnits": 256,
+    "maxBack": 64,
+    "maxRepeat": 32,
+    "maxChords": 4,
+    "modifiers": ["ctrl", "alt", "shift", "win"],
+    "keys": ["KeyA", "KeyB", "KeyC", "KeyD", "KeyE", "KeyF", "KeyG", "KeyH", "KeyI", "KeyJ", "KeyK", "KeyL", "KeyM", "KeyN", "KeyO", "KeyP", "KeyQ", "KeyR", "KeyS", "KeyT", "KeyU", "KeyV", "KeyW", "KeyX", "KeyY", "KeyZ", "Digit0", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "F13", "F14", "F15", "F16", "F17", "F18", "F19", "F20", "F21", "F22", "F23", "F24", "Enter", "Tab", "Space", "Backspace", "Delete", "Escape", "Insert", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown", "PrintScreen", "ContextMenu", "Minus", "Equal", "BracketLeft", "BracketRight", "Backslash", "Semicolon", "Quote", "Backquote", "Comma", "Period", "Slash", "MediaPlayPause", "MediaTrackNext", "MediaTrackPrevious", "MediaStop", "AudioVolumeUp", "AudioVolumeDown", "AudioVolumeMute"],
+    "errors": ["modifier_held", "elevated_target", "no_target", "input_failed"]
   },
   "closeCodes": {
     "protocolError": 4000,
@@ -78,11 +92,26 @@
       { "name": "text for the PC clipboard", "message": { "v": 1, "type": "transfer.text", "id": "t1", "deliver": "clipboard", "part": 0, "parts": 1, "text": "https://example.com/a?b=1" } },
       { "name": "text to paste, multiline Hebrew and emoji", "message": { "v": 1, "type": "transfer.text", "id": "t2", "deliver": "paste", "part": 0, "parts": 1, "text": "שלום עולם\nsecond line 👋\tend" } },
       { "name": "text to type, second of three parts", "message": { "v": 1, "type": "transfer.text", "id": "p-9_x", "deliver": "type", "part": 1, "parts": 3, "text": "part two" } },
+      { "name": "keyboard lab recording", "message": { "v": 1, "type": "transfer.text", "id": "lab-1", "deliver": "lab", "part": 0, "parts": 1, "text": "{\"kind\":\"companion-keyboard-lab\",\"version\":1}" } },
       { "name": "empty text part", "message": { "v": 1, "type": "transfer.text", "id": "t3", "deliver": "clipboard", "part": 0, "parts": 1, "text": "" } },
       { "name": "text with quotes, backslashes and a control character", "message": { "v": 1, "type": "transfer.text", "id": "t4", "deliver": "clipboard", "part": 0, "parts": 1, "text": "say \"hi\" \\ path \u0007 bell" } },
       { "name": "acknowledgement of a part from the PC", "message": { "v": 1, "type": "transfer.ack", "id": "r1", "part": 0 } },
       { "name": "cancel a transfer", "message": { "v": 1, "type": "transfer.cancel", "id": "t1" } },
-      { "name": "get the PC clipboard", "message": { "v": 1, "type": "clipboard.get", "id": "r1" } }
+      { "name": "get the PC clipboard", "message": { "v": 1, "type": "clipboard.get", "id": "r1" } },
+      { "name": "typed text, Hebrew and emoji", "message": { "v": 1, "type": "input.text", "seq": 120, "text": "Hello שלום 👋" } },
+      { "name": "autocorrect replacing a word", "message": { "v": 1, "type": "input.text", "seq": 121, "back": 4, "text": "the " } },
+      { "name": "backspace only", "message": { "v": 1, "type": "input.text", "seq": 122, "back": 3, "text": "" } },
+      { "name": "text with a line break and a tab", "message": { "v": 1, "type": "input.text", "seq": 123, "back": 0, "text": "line one\nline two\tend" } },
+      { "name": "text at the length limit, 256 Hebrew letters", "message": { "v": 1, "type": "input.text", "seq": 124, "back": 64, "text": "שששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששש" } },
+      { "name": "a key", "message": { "v": 1, "type": "input.key", "seq": 130, "key": "Enter" } },
+      { "name": "a key with a modifier, repeated", "message": { "v": 1, "type": "input.key", "seq": 131, "key": "ArrowLeft", "mods": ["shift"], "repeat": 3 } },
+      { "name": "a media key with no modifiers listed", "message": { "v": 1, "type": "input.key", "seq": 132, "key": "MediaPlayPause", "mods": [] } },
+      { "name": "a key with every modifier", "message": { "v": 1, "type": "input.key", "seq": 133, "key": "KeyS", "mods": ["ctrl", "alt", "shift", "win"], "repeat": 1 } },
+      { "name": "hold alt", "message": { "v": 1, "type": "input.key_hold", "seq": 140, "key": "alt", "state": "down" } },
+      { "name": "release alt", "message": { "v": 1, "type": "input.key_hold", "seq": 141, "key": "alt", "state": "up" } },
+      { "name": "a two-chord keys action", "message": { "v": 1, "type": "action.run", "seq": 150, "action": { "kind": "keys", "chords": [["ctrl", "KeyK"], ["ctrl", "KeyC"]] } } },
+      { "name": "a keys action of a modifier alone (Start)", "message": { "v": 1, "type": "action.run", "seq": 151, "action": { "kind": "keys", "chords": [["win"]] } } },
+      { "name": "a keys action of a key alone, at the chord limit", "message": { "v": 1, "type": "action.run", "seq": 152, "action": { "kind": "keys", "chords": [["Escape"], ["ctrl", "shift", "Escape"], ["AudioVolumeUp"], ["alt", "Tab"]] } } }
     ],
     "invalid": [
       { "name": "malformed JSON", "raw": "{\"v\":1,\"type\":", "error": "malformed" },
@@ -133,7 +162,45 @@
       { "name": "transfer id longer than 32 characters", "raw": "{\"v\":1,\"type\":\"clipboard.get\",\"id\":\"abcdefghijklmnopqrstuvwxyz0123456\"}", "error": "invalid_field" },
       { "name": "empty transfer id", "raw": "{\"v\":1,\"type\":\"transfer.cancel\",\"id\":\"\"}", "error": "invalid_field" },
       { "name": "acknowledgement without a part", "raw": "{\"v\":1,\"type\":\"transfer.ack\",\"id\":\"r1\"}", "error": "invalid_field" },
-      { "name": "clipboard request without an id", "raw": "{\"v\":1,\"type\":\"clipboard.get\"}", "error": "invalid_field" }
+      { "name": "clipboard request without an id", "raw": "{\"v\":1,\"type\":\"clipboard.get\"}", "error": "invalid_field" },
+      { "name": "typed text longer than 256 UTF-16 units", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"text\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}", "error": "invalid_field" },
+      { "name": "typed text with a control character", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"text\":\"a\\u0007b\"}", "error": "invalid_field" },
+      { "name": "typed text with a carriage return", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"text\":\"a\\r\\nb\"}", "error": "invalid_field" },
+      { "name": "typed text with DEL", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"text\":\"ab\"}", "error": "invalid_field" },
+      { "name": "typed text with NUL", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"text\":\"a\\u0000b\"}", "error": "invalid_field" },
+      { "name": "typed text with a lone surrogate", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"text\":\"a\\ud83db\"}", "error": "invalid_field" },
+      { "name": "typed text that is not a string", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"text\":42}", "error": "invalid_field" },
+      { "name": "typed text without text", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"back\":2}", "error": "invalid_field" },
+      { "name": "empty text without backspaces", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"back\":0,\"text\":\"\"}", "error": "invalid_field" },
+      { "name": "too many backspaces", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"back\":65,\"text\":\"\"}", "error": "invalid_field" },
+      { "name": "negative backspaces", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"back\":-1,\"text\":\"a\"}", "error": "invalid_field" },
+      { "name": "fractional backspaces", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"back\":1.5,\"text\":\"a\"}", "error": "invalid_field" },
+      { "name": "typed text without seq", "raw": "{\"v\":1,\"type\":\"input.text\",\"text\":\"a\"}", "error": "invalid_field" },
+      { "name": "an unknown key", "raw": "{\"v\":1,\"type\":\"input.key\",\"seq\":1,\"key\":\"KeyAA\"}", "error": "invalid_field" },
+      { "name": "a key name in the wrong case", "raw": "{\"v\":1,\"type\":\"input.key\",\"seq\":1,\"key\":\"keya\"}", "error": "invalid_field" },
+      { "name": "a key given as a number", "raw": "{\"v\":1,\"type\":\"input.key\",\"seq\":1,\"key\":65}", "error": "invalid_field" },
+      { "name": "a modifier sent as the key", "raw": "{\"v\":1,\"type\":\"input.key\",\"seq\":1,\"key\":\"ctrl\"}", "error": "invalid_field" },
+      { "name": "a lock key that is not in the table", "raw": "{\"v\":1,\"type\":\"input.key\",\"seq\":1,\"key\":\"CapsLock\"}", "error": "invalid_field" },
+      { "name": "the same modifier twice", "raw": "{\"v\":1,\"type\":\"input.key\",\"seq\":1,\"key\":\"KeyC\",\"mods\":[\"ctrl\",\"ctrl\"]}", "error": "invalid_field" },
+      { "name": "an unknown modifier", "raw": "{\"v\":1,\"type\":\"input.key\",\"seq\":1,\"key\":\"KeyC\",\"mods\":[\"cmd\"]}", "error": "invalid_field" },
+      { "name": "modifiers that are not a list", "raw": "{\"v\":1,\"type\":\"input.key\",\"seq\":1,\"key\":\"KeyC\",\"mods\":\"ctrl\"}", "error": "invalid_field" },
+      { "name": "a key repeated zero times", "raw": "{\"v\":1,\"type\":\"input.key\",\"seq\":1,\"key\":\"ArrowLeft\",\"repeat\":0}", "error": "invalid_field" },
+      { "name": "a key repeated too often", "raw": "{\"v\":1,\"type\":\"input.key\",\"seq\":1,\"key\":\"ArrowLeft\",\"repeat\":33}", "error": "invalid_field" },
+      { "name": "holding a key that is not a modifier", "raw": "{\"v\":1,\"type\":\"input.key_hold\",\"seq\":1,\"key\":\"KeyA\",\"state\":\"down\"}", "error": "invalid_field" },
+      { "name": "holding with an unknown state", "raw": "{\"v\":1,\"type\":\"input.key_hold\",\"seq\":1,\"key\":\"alt\",\"state\":\"pressed\"}", "error": "invalid_field" },
+      { "name": "an action of an unknown kind", "raw": "{\"v\":1,\"type\":\"action.run\",\"seq\":1,\"action\":{\"kind\":\"shell\",\"command\":\"calc\"}}", "error": "invalid_field" },
+      { "name": "an action without a kind", "raw": "{\"v\":1,\"type\":\"action.run\",\"seq\":1,\"action\":{\"chords\":[[\"ctrl\",\"KeyC\"]]}}", "error": "invalid_field" },
+      { "name": "an action that is not an object", "raw": "{\"v\":1,\"type\":\"action.run\",\"seq\":1,\"action\":\"copy\"}", "error": "invalid_field" },
+      { "name": "a keys action without chords", "raw": "{\"v\":1,\"type\":\"action.run\",\"seq\":1,\"action\":{\"kind\":\"keys\"}}", "error": "invalid_field" },
+      { "name": "a keys action with no chords", "raw": "{\"v\":1,\"type\":\"action.run\",\"seq\":1,\"action\":{\"kind\":\"keys\",\"chords\":[]}}", "error": "invalid_field" },
+      { "name": "a keys action with five chords", "raw": "{\"v\":1,\"type\":\"action.run\",\"seq\":1,\"action\":{\"kind\":\"keys\",\"chords\":[[\"Tab\"],[\"Tab\"],[\"Tab\"],[\"Tab\"],[\"Tab\"]]}}", "error": "invalid_field" },
+      { "name": "an empty chord", "raw": "{\"v\":1,\"type\":\"action.run\",\"seq\":1,\"action\":{\"kind\":\"keys\",\"chords\":[[]]}}", "error": "invalid_field" },
+      { "name": "a chord with the key before its modifier", "raw": "{\"v\":1,\"type\":\"action.run\",\"seq\":1,\"action\":{\"kind\":\"keys\",\"chords\":[[\"KeyC\",\"ctrl\"]]}}", "error": "invalid_field" },
+      { "name": "a chord with two keys", "raw": "{\"v\":1,\"type\":\"action.run\",\"seq\":1,\"action\":{\"kind\":\"keys\",\"chords\":[[\"KeyA\",\"KeyB\"]]}}", "error": "invalid_field" },
+      { "name": "a chord with the same modifier twice", "raw": "{\"v\":1,\"type\":\"action.run\",\"seq\":1,\"action\":{\"kind\":\"keys\",\"chords\":[[\"ctrl\",\"ctrl\",\"KeyC\"]]}}", "error": "invalid_field" },
+      { "name": "a chord with an unknown name", "raw": "{\"v\":1,\"type\":\"action.run\",\"seq\":1,\"action\":{\"kind\":\"keys\",\"chords\":[[\"ctrl\",\"Hyper\"]]}}", "error": "invalid_field" },
+      { "name": "a chord nested one level too deep", "raw": "{\"v\":1,\"type\":\"action.run\",\"seq\":1,\"action\":{\"kind\":\"keys\",\"chords\":[[[\"ctrl\",\"KeyC\"]]]}}", "error": "malformed" },
+      { "name": "an action without seq", "raw": "{\"v\":1,\"type\":\"action.run\",\"action\":{\"kind\":\"keys\",\"chords\":[[\"ctrl\",\"KeyC\"]]}}", "error": "invalid_field" }
     ]
   },
   "hostToClient": {
@@ -149,7 +216,8 @@
       { "name": "transfer delivered", "message": { "v": 1, "type": "transfer.result", "id": "t1", "ok": true } },
       { "name": "transfer refused as private", "message": { "v": 1, "type": "transfer.result", "id": "r1", "ok": false, "error": "private" } },
       { "name": "transfer too large, with its size", "message": { "v": 1, "type": "transfer.result", "id": "r1", "ok": false, "error": "too_large", "bytes": 1048576 } },
-      { "name": "paste delivered with a warning", "message": { "v": 1, "type": "transfer.result", "id": "t2", "ok": true, "warning": "elevated_target" } }
+      { "name": "paste delivered with a warning", "message": { "v": 1, "type": "transfer.result", "id": "t2", "ok": true, "warning": "elevated_target" } },
+      { "name": "keyboard input refused", "message": { "v": 1, "type": "input.refused", "seq": 121, "error": "elevated_target" } }
     ],
     "invalid": [
       { "name": "malformed JSON", "raw": "{", "error": "malformed" },
@@ -170,7 +238,9 @@
       { "name": "transfer text without text", "raw": "{\"v\":1,\"type\":\"transfer.text\",\"id\":\"r1\",\"source\":\"clipboard\",\"part\":0,\"parts\":1}", "error": "invalid_field" },
       { "name": "transfer result without ok", "raw": "{\"v\":1,\"type\":\"transfer.result\",\"id\":\"t1\"}", "error": "invalid_field" },
       { "name": "transfer result with a non-string error", "raw": "{\"v\":1,\"type\":\"transfer.result\",\"id\":\"t1\",\"ok\":false,\"error\":7}", "error": "invalid_field" },
-      { "name": "acknowledgement with a fractional part", "raw": "{\"v\":1,\"type\":\"transfer.ack\",\"id\":\"t1\",\"part\":0.5}", "error": "invalid_field" }
+      { "name": "acknowledgement with a fractional part", "raw": "{\"v\":1,\"type\":\"transfer.ack\",\"id\":\"t1\",\"part\":0.5}", "error": "invalid_field" },
+      { "name": "input refusal without seq", "raw": "{\"v\":1,\"type\":\"input.refused\",\"error\":\"no_target\"}", "error": "invalid_field" },
+      { "name": "input refusal with a non-string error", "raw": "{\"v\":1,\"type\":\"input.refused\",\"seq\":1,\"error\":3}", "error": "invalid_field" }
     ]
   }
 }

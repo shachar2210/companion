@@ -53,6 +53,7 @@ In PowerShell with the default execution policy, type `npm.cmd` instead of `npm`
 | `--diagnostics` | off | Print host stalls and slow `SendInput` calls ([diagnostics.md](diagnostics.md)). |
 | `--web-root <dir>` | auto-detect | Built web client directory. |
 | `--state-dir <dir>` | `%LOCALAPPDATA%\Companion` | Where trusted devices (HTTPS only) and approved networks are kept, encrypted with DPAPI for this Windows user. The smoke and browser checks use a throwaway directory. |
+| `--keyboard-lab <dir>` | off | Development only (S2): save keyboard-lab recordings from the phone's `?lab` page as files in `<dir>`. Needs HTTPS; never touches the clipboard or the keyboard ([s2-keyboard-lab.md](s2-keyboard-lab.md)). |
 
 Console keys: **Y/N** approve or deny a pairing request · **P** new pairing QR · **D** list devices
 (numbered) · **X** then a number: revoke that device · **R** revoke all · **F** forget approved networks ·

@@ -1,10 +1,13 @@
+using Companion.Core.Keyboard;
+using Companion.Core.Transfers;
+
 namespace Companion.Core.Input;
 
 /// <summary>
 /// Serializes all synthesized input and enforces a single active controller. Input is accepted
 /// only through the current <see cref="InputLease"/>; acquiring a new lease or disposing the
-/// current one releases every button pressed through it, so no session can leave a button stuck
-/// down, and a superseded session can never press or release anything again.
+/// current one releases every button and modifier held through it, so no session can leave a button
+/// or a key stuck down, and a superseded session can never press or release anything again.
 /// </summary>
 public sealed class InputDispatcher(IInputController controller, TimeProvider? time = null)
 {
@@ -16,6 +19,7 @@ public sealed class InputDispatcher(IInputController controller, TimeProvider? t
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly Lock _gate = new();
     private readonly bool[] _held = new bool[AllButtons.Length];
+    private Modifiers _heldModifiers;
     private InputLease? _owner;
     private long _lastLeaseId;
     private TimeSpan _slowestCall;
@@ -34,7 +38,7 @@ public sealed class InputDispatcher(IInputController controller, TimeProvider? t
     {
         lock (_gate)
         {
-            ReleaseHeldButtons();
+            ReleaseHeld();
             _pointerX = _pointerY = _wheelX = _wheelY = 0;
             _slowestCall = TimeSpan.Zero;
             _owner = new InputLease(this, ++_lastLeaseId);
@@ -42,12 +46,12 @@ public sealed class InputDispatcher(IInputController controller, TimeProvider? t
         }
     }
 
-    /// <summary>Releases every held button regardless of owner, e.g. at shutdown. Safe to call repeatedly.</summary>
+    /// <summary>Releases every held button and modifier regardless of owner, e.g. at shutdown. Safe to call repeatedly.</summary>
     public void ReleaseAll()
     {
         lock (_gate)
         {
-            ReleaseHeldButtons();
+            ReleaseHeld();
         }
     }
 
@@ -59,6 +63,18 @@ public sealed class InputDispatcher(IInputController controller, TimeProvider? t
             lock (_gate)
             {
                 return _held.Contains(true);
+            }
+        }
+    }
+
+    /// <summary>Modifiers held down through <see cref="InputLease.SetModifier"/> and not yet released.</summary>
+    public Modifiers HeldModifiers
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _heldModifiers;
             }
         }
     }
@@ -163,6 +179,102 @@ public sealed class InputDispatcher(IInputController controller, TimeProvider? t
         Report(slow);
     }
 
+    /// <summary>
+    /// Holds or releases one modifier across messages, tracked exactly like a mouse button: duplicate
+    /// transitions are ignored, a press the OS refused is not recorded, and a release the OS refused
+    /// stays held so every later release path retries it.
+    /// </summary>
+    internal void SetModifier(InputLease lease, Modifiers modifier, ButtonState state)
+    {
+        if (!KeyTable.ModifierOrder.Contains(modifier))
+        {
+            throw new ArgumentOutOfRangeException(nameof(modifier), "one modifier expected");
+        }
+
+        TimeSpan? slow = null;
+        lock (_gate)
+        {
+            var wantDown = state == ButtonState.Down;
+            if (ReferenceEquals(_owner, lease) && ((_heldModifiers & modifier) != 0) != wantDown)
+            {
+                // The user's own release is plain, like a real key: Win pressed and released opens Start.
+                var start = _time.GetTimestamp();
+                if (controller.SetModifiers(modifier, state, masked: false))
+                {
+                    _heldModifiers = wantDown ? _heldModifiers | modifier : _heldModifiers & ~modifier;
+                }
+
+                slow = Measure(start);
+            }
+        }
+
+        Report(slow);
+    }
+
+    /// <summary>
+    /// Shortcuts and special keys: each chord is pressed and released in one atomic batch, so none of
+    /// its modifiers stays down afterwards. Modifiers this session holds stay held.
+    /// </summary>
+    internal TextInputOutcome SendChords(InputLease lease, IReadOnlyList<KeyChord> chords)
+    {
+        TimeSpan? slow = null;
+        var outcome = TextInputOutcome.Failed;
+        lock (_gate)
+        {
+            if (ReferenceEquals(_owner, lease))
+            {
+                var start = _time.GetTimestamp();
+                outcome = controller.SendChords(chords, _heldModifiers);
+                slow = Measure(start);
+            }
+        }
+
+        Report(slow);
+        return outcome;
+    }
+
+    /// <summary>
+    /// Typing from the phone's keyboard: Backspace <paramref name="back"/> times, then <paramref name="text"/>,
+    /// in batches of at most <see cref="TypingPlan.MaxChunk"/> characters (the Backspaces go with the
+    /// first). Refused while this session holds a modifier: Ctrl with text would be shortcuts.
+    /// </summary>
+    internal TextInputOutcome Edit(InputLease lease, int back, string text)
+    {
+        TimeSpan? slow = null;
+        var outcome = TextInputOutcome.Failed;
+        lock (_gate)
+        {
+            if (ReferenceEquals(_owner, lease))
+            {
+                if (_heldModifiers != Modifiers.None)
+                {
+                    outcome = TextInputOutcome.ModifierHeld;
+                }
+                else
+                {
+                    var start = _time.GetTimestamp();
+                    outcome = TextInputOutcome.Sent;
+                    var pending = back;
+                    IReadOnlyList<string> chunks = text.Length == 0 ? [string.Empty] : TypingPlan.Chunks(text);
+                    foreach (var chunk in chunks)
+                    {
+                        outcome = controller.Edit(pending, chunk);
+                        pending = 0;
+                        if (outcome != TextInputOutcome.Sent)
+                        {
+                            break;
+                        }
+                    }
+
+                    slow = Measure(start);
+                }
+            }
+        }
+
+        Report(slow);
+        return outcome;
+    }
+
     /// <summary>Ctrl+V in the focused app, for Paste in PC app. Nothing stays held afterwards.</summary>
     internal TextInputOutcome Paste(InputLease lease)
     {
@@ -172,9 +284,16 @@ public sealed class InputDispatcher(IInputController controller, TimeProvider? t
         {
             if (ReferenceEquals(_owner, lease))
             {
-                var start = _time.GetTimestamp();
-                outcome = controller.Paste();
-                slow = Measure(start);
+                if (_heldModifiers != Modifiers.None)
+                {
+                    outcome = TextInputOutcome.ModifierHeld; // Ctrl+V would become another shortcut.
+                }
+                else
+                {
+                    var start = _time.GetTimestamp();
+                    outcome = controller.Paste();
+                    slow = Measure(start);
+                }
             }
         }
 
@@ -194,9 +313,16 @@ public sealed class InputDispatcher(IInputController controller, TimeProvider? t
         {
             if (ReferenceEquals(_owner, lease))
             {
-                var start = _time.GetTimestamp();
-                outcome = controller.TypeText(chunk);
-                slow = Measure(start);
+                if (_heldModifiers != Modifiers.None)
+                {
+                    outcome = TextInputOutcome.ModifierHeld;
+                }
+                else
+                {
+                    var start = _time.GetTimestamp();
+                    outcome = controller.TypeText(chunk);
+                    slow = Measure(start);
+                }
             }
         }
 
@@ -242,13 +368,13 @@ public sealed class InputDispatcher(IInputController controller, TimeProvider? t
         }
     }
 
-    internal void ReleaseButtons(InputLease lease)
+    internal void ReleaseHeld(InputLease lease)
     {
         lock (_gate)
         {
             if (ReferenceEquals(_owner, lease))
             {
-                ReleaseHeldButtons();
+                ReleaseHeld();
             }
         }
     }
@@ -259,7 +385,7 @@ public sealed class InputDispatcher(IInputController controller, TimeProvider? t
         {
             if (ReferenceEquals(_owner, lease))
             {
-                ReleaseHeldButtons();
+                ReleaseHeld();
                 _owner = null;
             }
         }
@@ -284,7 +410,12 @@ public sealed class InputDispatcher(IInputController controller, TimeProvider? t
         }
     }
 
-    private void ReleaseHeldButtons()
+    /// <summary>
+    /// Buttons first, then modifiers (as a person lets go of the mouse, then the key). The modifiers go
+    /// up in one masked batch: nobody asked for this release, so a lone Win or Alt must not open Start or
+    /// a menu. Anything the OS refused stays held, to be retried by the next release path.
+    /// </summary>
+    private void ReleaseHeld()
     {
         foreach (var button in AllButtons)
         {
@@ -293,12 +424,17 @@ public sealed class InputDispatcher(IInputController controller, TimeProvider? t
                 _held[(int)button] = false;
             }
         }
+
+        if (_heldModifiers != Modifiers.None && controller.SetModifiers(_heldModifiers, ButtonState.Up, masked: true))
+        {
+            _heldModifiers = Modifiers.None;
+        }
     }
 }
 
 /// <summary>
 /// Exclusive right to inject input, held by one session at a time. Calls on a lease that has been
-/// superseded or disposed are ignored. Disposing releases all buttons pressed through the lease.
+/// superseded or disposed are ignored. Disposing releases all buttons and modifiers held through the lease.
 /// </summary>
 public sealed class InputLease : IDisposable
 {
@@ -323,6 +459,15 @@ public sealed class InputLease : IDisposable
 
     public void SetButton(MouseButton button, ButtonState state) => _dispatcher.SetButton(this, button, state);
 
+    /// <summary>Holds (down) or releases (up) one modifier across messages; released at the latest when the lease ends.</summary>
+    public void SetModifier(Modifiers modifier, ButtonState state) => _dispatcher.SetModifier(this, modifier, state);
+
+    /// <summary>Presses the chords as one atomic batch (see <see cref="IInputController.SendChords"/>).</summary>
+    public TextInputOutcome SendChords(IReadOnlyList<KeyChord> chords) => _dispatcher.SendChords(this, chords);
+
+    /// <summary>Backspace <paramref name="back"/> times, then types <paramref name="text"/> (at most 256 UTF-16 units).</summary>
+    public TextInputOutcome Edit(int back, string text) => _dispatcher.Edit(this, back, text);
+
     /// <summary>Ctrl+V in the focused app; <see cref="TextInputOutcome.Failed"/> if this lease no longer owns input.</summary>
     public TextInputOutcome Paste() => _dispatcher.Paste(this);
 
@@ -332,7 +477,8 @@ public sealed class InputLease : IDisposable
     /// <summary>Left press that starts a gesture drag moving roughly along (dx, dy); released with SetButton(Left, Up).</summary>
     public void StartDrag(double directionX, double directionY) => _dispatcher.StartDrag(this, directionX, directionY);
 
-    public void ReleaseButtons() => _dispatcher.ReleaseButtons(this);
+    /// <summary>Releases every button and modifier held through this lease; the lease stays active.</summary>
+    public void ReleaseHeld() => _dispatcher.ReleaseHeld(this);
 
     /// <summary>The slowest OS input call since the previous call (diagnostics); zero if this lease is not active.</summary>
     public TimeSpan TakeSlowestCall() => _dispatcher.TakeSlowestCall(this);

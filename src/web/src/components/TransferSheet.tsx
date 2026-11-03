@@ -287,6 +287,7 @@ const DONE: Record<TransferDelivery, string> = {
   clipboard: 'Copied to the PC clipboard.',
   paste: 'Pasted in the PC app (and left on the PC clipboard).',
   type: 'Typed on the PC.',
+  lab: 'Saved on the PC.',
 }
 
 function Status({ tone, action, children }: { tone: 'busy' | 'ok' | 'warn' | 'bad'; action?: { label: string; onClick: () => void }; children: ReactNode }) {

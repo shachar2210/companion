@@ -1,6 +1,8 @@
 // Protocol v1 wire format. The contract lives in src/shared/protocol/fixtures/protocol-v1.json and is
 // checked from both sides by contract tests; see docs/protocol.md.
 
+import type { ActionDefinition, KeyName, Modifier } from './keys'
+
 export const PROTOCOL_VERSION = 1
 
 /** Largest deltas the host accepts per message; larger accumulated motion is split across messages. */
@@ -48,9 +50,13 @@ export type ClientMessage =
   | { type: 'transfer.ack'; id: string; part: number }
   | { type: 'transfer.cancel'; id: string }
   | { type: 'clipboard.get'; id: string }
+  | { type: 'input.text'; seq: number; back: number; text: string }
+  | { type: 'input.key'; seq: number; key: KeyName; mods: Modifier[]; repeat: number }
+  | { type: 'input.key_hold'; seq: number; key: Modifier; state: ButtonState }
+  | { type: 'action.run'; seq: number; action: ActionDefinition }
 
 /** What the PC does with text from the phone: put it on its clipboard, also press Ctrl+V, or type it. */
-export type TransferDelivery = 'clipboard' | 'paste' | 'type'
+export type TransferDelivery = 'clipboard' | 'paste' | 'type' | 'lab'
 
 /** Host timing in a pong (host monotonic ms; maxima since the previous pong). See docs/diagnostics.md. */
 export interface PongTiming {
@@ -72,7 +78,7 @@ export type HostMessage =
       idleTimeoutMs: number
       /** The session runs over TLS (HTTPS/WSS). */
       secure: boolean
-      /** Optional features the host granted: 'clipboard' (text transfer) over HTTPS; 'keyboard' later. */
+      /** Optional features the host granted over HTTPS: 'clipboard' (text transfer), 'keyboard' (M1.2). */
       features: string[]
     }
   | ({ type: 'pong'; t: number } & PongTiming)
@@ -89,6 +95,8 @@ export type HostMessage =
       /** For too_large: the refused size in UTF-8 bytes. */
       bytes?: number
     }
+  /** Keyboard input `seq` was not typed; `error` is a code (modifier_held, elevated_target, no_target, input_failed). */
+  | { type: 'input.refused'; seq: number; error: string }
 
 export type ParseError = 'malformed' | 'unsupported_version' | 'unknown_type' | 'invalid_field'
 
@@ -174,6 +182,10 @@ export function parseHostMessage(raw: string): ParseResult {
         ...(warning !== undefined && { warning }),
         ...(bytes !== undefined && { bytes }),
       })
+    }
+    case 'input.refused': {
+      const { seq, error } = value
+      return isPositiveInteger(seq) && typeof error === 'string' ? ok({ type: 'input.refused', seq, error }) : fail('invalid_field')
     }
     default:
       return typeof value.type === 'string' ? fail('unknown_type') : fail('invalid_field')

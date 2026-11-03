@@ -1,3 +1,5 @@
+using Companion.Core.Keyboard;
+
 namespace Companion.Core.Input;
 
 public enum MouseButton
@@ -53,6 +55,29 @@ public interface IInputController
     /// into shortcuts.
     /// </summary>
     TextInputOutcome TypeText(string chunk);
+
+    /// <summary>
+    /// Presses Backspace <paramref name="back"/> times, then types <paramref name="chunk"/> exactly like
+    /// <see cref="TypeText"/>, as one atomic batch (the phone's keyboard: an autocorrect replaces a word
+    /// in one step). <paramref name="chunk"/> may be empty. Refused like <see cref="TypeText"/>.
+    /// </summary>
+    TextInputOutcome Edit(int back, string chunk);
+
+    /// <summary>
+    /// Presses each chord in order as one atomic batch: its modifiers down (Ctrl, Alt, Shift, Win), its key
+    /// down and up <see cref="KeyChord.Repeat"/> times, its modifiers up in reverse order, so no key stays
+    /// down afterwards. Modifiers in <paramref name="held"/> are already down (held by the session) and are
+    /// neither pressed nor released; other modifiers already down on the PC combine with the chord.
+    /// </summary>
+    TextInputOutcome SendChords(IReadOnlyList<KeyChord> chords, Modifiers held);
+
+    /// <summary>
+    /// Presses (<see cref="ButtonState.Down"/>) or releases modifiers that stay down across calls, as one
+    /// batch. A <paramref name="masked"/> release first taps a key that does nothing, so that a Win or Alt
+    /// pressed and released alone doesn't open Start or the app's menu: for releases nobody asked for,
+    /// such as a session ending. Returns false if the OS refused the input.
+    /// </summary>
+    bool SetModifiers(Modifiers modifiers, ButtonState state, bool masked);
 }
 
 public enum TextInputOutcome

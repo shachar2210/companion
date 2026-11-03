@@ -156,6 +156,16 @@ try {
   if (host.output().includes('CANARY') || host.output().includes('clipboard set')) fail('the refused text reached the host')
   pass('a transfer over the HTTP development transport is refused with 4009; nothing reached the (dry-run) clipboard')
 
+  step('Keyboard input needs the keyboard feature (built in M1.2, not granted yet)')
+  const typist = await connectPhone(`ws://127.0.0.1:${port}/ws`)
+  typist.send({ type: 'auth.request', deviceId: approved.deviceId, secret: approved.secret })
+  if ((await typist.next()).type !== 'session.ready') fail('re-authentication failed')
+  typist.send({ type: 'input.text', seq: 1, back: 0, text: 'CANARY-typed שלום' })
+  const typedCode = await typist.closed
+  if (typedCode !== 4009) fail(`expected close 4009 for keyboard input, got ${typedCode}`)
+  if (host.output().includes('CANARY') || host.output().includes('[dry-run] keyboard')) fail('refused keyboard input reached the host')
+  pass('keyboard input is refused with 4009 and nothing is typed (the dry run printed no keyboard line)')
+
   step('Re-authentication and revocation')
   const again = await connectPhone(`ws://127.0.0.1:${port}/ws`)
   again.send({ type: 'auth.request', deviceId: approved.deviceId, secret: approved.secret })

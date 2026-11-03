@@ -1,7 +1,7 @@
 # Companion: notes for Claude Code
 
 Phone-to-PC companion: a Windows host (C#/.NET 10) plus a phone web client (React/TS/Vite) talking over
-one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: `docs/m0-report.md`, `docs/m0.5-report.md`, then `docs/m1.0a-report.md` (plan: `docs/m1-plan.md`).
+one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: `docs/m0-report.md`, `docs/m0.5-report.md`, then `docs/m1.0a-report.md`, `docs/m1.1-report.md` and `docs/m1.2-keyboard.md` (plan: `docs/m1-plan.md`).
 
 ## Commands (run from the repo root)
 
@@ -45,6 +45,19 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   `%LOCALAPPDATA%\Companion\S1` and WSL `~/companion-s1`.
 - Never log pointer trajectories, message contents, transferred text or secrets. Transfer results
   carry codes, never text; message records redact text in `ToString`.
+- Keyboard (M1.2, `docs/m1.2-keyboard.md`): every keyboard message needs the `keyboard` feature, which
+  stays out of `FeaturePolicy.Implemented` until the phone's keyboard is complete and device-tested
+  (host tests opt in with the internal `CompanionServerOptions.Features`). A key or chord is one atomic
+  `SendInput` batch; only `input.key_hold` leaves a modifier down, tracked by the `InputLease` and
+  released (masked with key 0xE8) on every end path. No text, Paste or Type it while the session holds
+  a modifier. Keyboard input is applied on the receive loop in arrival order, pauses console commands
+  first, and is never queued or replayed by the phone. Text and key names never reach logs (records
+  redact them in `ToString`; the dry run prints counts).
+- Don't design or hard-code the Safari text capture (mirror buffer, empty-field Backspace, autocorrect
+  default, key-strip focus) from assumptions: it waits for the owner's S2 lab recordings
+  (`docs/s2-keyboard-lab.md`). The lab is development only (`?lab`, `--keyboard-lab` + HTTPS), records
+  only its own field, blocks paste, and saves only on tap; recordings stay out of the repository unless
+  the owner has reviewed them.
 - Text transfer (M1.1): only on an explicit tap (no clipboard listener, no polling); every transfer
   message needs the `clipboard` feature; nothing is delivered until a transfer is complete; every
   session end path aborts the `TransferSession` before the lease is disposed. Clipboard work and

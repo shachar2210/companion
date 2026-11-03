@@ -1,4 +1,4 @@
-# Manual test checklist: iPhone Safari (M0, M0.5, S1, M1.0a, M1.1)
+# Manual test checklist: iPhone Safari (M0, M0.5, S1, M1.0a, M1.1, S2)
 
 Run on a real iPhone and a real Windows PC on the same trusted Wi-Fi. Record the iOS and Safari
 versions, PC model, Windows version and the network (router, 2.4/5 GHz). Mark each item pass, fail
@@ -190,6 +190,20 @@ clipboard icon next to ⚙ in the status bar. The touchpad stays usable above it
 **Security spot checks**
 - [ ] Run the development transport instead (`npm.cmd run dev`, HTTP): the panel says transfer needs
       HTTPS, and all its buttons are disabled.
+
+## 8e. Keyboard lab (S2, development only)
+
+The full procedure, the 20 scenarios and troubleshooting are in [s2-keyboard-lab.md](s2-keyboard-lab.md).
+Run the host with HTTPS and `--keyboard-lab`, then open `https://<name>.dynv6.net:47615/?lab` in Safari.
+
+- [ ] The lab page connects with the existing pairing (Connected, HTTPS) and shows the touchpad above the
+      dashed **Keyboard lab** panel; the Transfer button is not shown.
+- [ ] Every scenario you ran shows "Saved on the PC." after **Save on PC**; the PC console shows one
+      "Keyboard lab recording from … saved" line per scenario, with a size and no text.
+- [ ] Over the development transport (`npm.cmd run dev`, HTTP) **Save on PC** is disabled and the panel
+      says saving needs HTTPS.
+- [ ] Note your iPhone model and iOS version, skipped scenarios, and anything surprising (see "After the
+      run" in the lab document).
 
 ## 9. Known limits (expected, not failures)
 

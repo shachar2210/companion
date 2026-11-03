@@ -59,6 +59,14 @@ public sealed record TransferResultMessage(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Warning = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? Bytes = null) : HostMessage("transfer.result");
 
+/// <summary>
+/// Keyboard input <paramref name="Seq"/> was not typed (<c>input.refused</c>), with a code from
+/// <see cref="Companion.Core.Transfers.TransferErrors"/>: <c>modifier_held</c>, <c>elevated_target</c>,
+/// <c>no_target</c> or <c>input_failed</c>. The PC's text may no longer match the phone's, so the phone
+/// starts its text over. Never carries the text or the key.
+/// </summary>
+public sealed record InputRefusedMessage(long Seq, string Error) : HostMessage("input.refused");
+
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(PairPendingMessage))]
 [JsonSerializable(typeof(PairApprovedMessage))]
@@ -66,4 +74,5 @@ public sealed record TransferResultMessage(
 [JsonSerializable(typeof(PongMessage))]
 [JsonSerializable(typeof(HostTransferAckMessage))]
 [JsonSerializable(typeof(TransferResultMessage))]
+[JsonSerializable(typeof(InputRefusedMessage))]
 public sealed partial class HostMessageJsonContext : JsonSerializerContext;

@@ -2,7 +2,9 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization.Metadata;
+using Companion.Core.Actions;
 using Companion.Core.Input;
+using Companion.Core.Keyboard;
 using Companion.Core.Protocol;
 using Companion.Core.Transfers;
 
@@ -77,6 +79,7 @@ public sealed class ProtocolContractTests
                 "pong" => HostMessageJsonContext.Default.PongMessage,
                 "transfer.ack" => HostMessageJsonContext.Default.HostTransferAckMessage,
                 "transfer.result" => HostMessageJsonContext.Default.TransferResultMessage,
+                "input.refused" => HostMessageJsonContext.Default.InputRefusedMessage,
                 var other => throw new InvalidOperationException($"No C# type for '{other}'"),
             };
 
@@ -163,6 +166,13 @@ public sealed class ProtocolContractTests
             Assert.Equal(Feature.Clipboard, MessagePolicy.For(parsed).Feature);
             Assert.Equal(MessageBudget.Transfer, MessagePolicy.For(parsed).Budget);
         }
+        else if (parsed is TextInputMessage or KeyMessage or KeyHoldMessage or ActionRunMessage)
+        {
+            // Every keyboard message needs the keyboard feature and draws from the keyboard budget.
+            Assert.Equal(Feature.Keyboard, MessagePolicy.For(parsed).Feature);
+            Assert.Equal(MessageBudget.Keyboard, MessagePolicy.For(parsed).Budget);
+            Assert.False(((InputMessage)parsed).IsLossy);
+        }
         else
         {
             Assert.Null(MessagePolicy.For(parsed).Feature); // Touchpad input is never gated.
@@ -197,6 +207,63 @@ public sealed class ProtocolContractTests
         // A maximal transfer (every part as large as allowed) fits the message rule with room to spare.
         Assert.True(ProtocolConstants.PartTextBytes + 200 < MessagePolicy.ByType["transfer.text"].MaxBytes);
         Assert.True(ProtocolConstants.MaxTransferParts + 2 <= RateBudgets.Default.Transfer.Burst);
+    }
+
+    [Fact]
+    public void Keyboard_limits_keys_and_codes_match_the_contract()
+    {
+        var keyboard = Fixtures.GetProperty("keyboard");
+
+        Assert.Equal(KeyTable.MaxTextUnits, keyboard.GetProperty("maxTextUnits").GetInt32());
+        Assert.Equal(KeyTable.MaxBack, keyboard.GetProperty("maxBack").GetInt32());
+        Assert.Equal(KeyTable.MaxRepeat, keyboard.GetProperty("maxRepeat").GetInt32());
+        Assert.Equal(KeysAction.MaxChords, keyboard.GetProperty("maxChords").GetInt32());
+        Assert.Equal(KeyTable.ModifierOrder.Select(KeyTable.NameOf), keyboard.GetProperty("modifiers").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(Enum.GetValues<Key>().Select(KeyTable.NameOf), keyboard.GetProperty("keys").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(
+            [TransferErrors.ModifierHeld, TransferErrors.ElevatedTarget, TransferErrors.NoTarget, TransferErrors.InputFailed],
+            keyboard.GetProperty("errors").EnumerateArray().Select(e => e.GetString()));
+    }
+
+    [Fact]
+    public void The_largest_keyboard_message_fits_its_1_KB_limit()
+    {
+        // 256 three-byte characters (the worst case in UTF-8), every Backspace, the largest seq.
+        var text = new string('\u4e2d', KeyTable.MaxTextUnits);
+        var options = new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+        var json = JsonSerializer.Serialize(new { v = 1, type = "input.text", seq = ProtocolConstants.MaxSeq, back = KeyTable.MaxBack, text }, options);
+        var bytes = Encoding.UTF8.GetByteCount(json);
+
+        Assert.True(bytes <= MessagePolicy.ByType["input.text"].MaxBytes, $"{bytes} bytes");
+        Assert.True(ClientMessageParser.Parse(Encoding.UTF8.GetBytes(json)).IsSuccess);
+    }
+
+    [Fact]
+    public void Key_names_are_exact_and_never_numbers()
+    {
+        Assert.True(KeyTable.Keys.ContainsKey("KeyA"));
+        Assert.False(KeyTable.Keys.ContainsKey("keya"));
+        Assert.False(KeyTable.Keys.ContainsKey("0")); // Enum.TryParse would accept numbers.
+        Assert.False(KeyTable.Keys.ContainsKey("ctrl"));
+        Assert.Equal(4, KeyTable.ModifierNames.Count);
+    }
+
+    [Fact]
+    public void Keyboard_messages_keep_text_and_keys_out_of_ToString()
+    {
+        var text = (TextInputMessage)Parse("{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"back\":2,\"text\":\"secret-word\"}");
+        var key = (KeyMessage)Parse("{\"v\":1,\"type\":\"input.key\",\"seq\":2,\"key\":\"KeyQ\",\"mods\":[\"ctrl\"]}");
+        var hold = (KeyHoldMessage)Parse("{\"v\":1,\"type\":\"input.key_hold\",\"seq\":3,\"key\":\"win\",\"state\":\"down\"}");
+        var action = (ActionRunMessage)Parse("{\"v\":1,\"type\":\"action.run\",\"seq\":4,\"action\":{\"kind\":\"keys\",\"chords\":[[\"alt\",\"KeyQ\"]]}}");
+
+        Assert.DoesNotContain("secret", text.ToString());
+        Assert.DoesNotContain("KeyQ", key.ToString());
+        Assert.DoesNotContain("Ctrl", key.ToString());
+        Assert.DoesNotContain("Win", hold.ToString());
+        Assert.DoesNotContain("KeyQ", action.ToString());
+        Assert.DoesNotContain("Alt", action.ToString());
+
+        static ClientMessage Parse(string json) => ClientMessageParser.Parse(Encoding.UTF8.GetBytes(json)).Message!;
     }
 
     [Fact]
@@ -278,11 +345,48 @@ public sealed class ProtocolContractTests
             case ClipboardGetMessage get:
                 Assert.Equal(expected.GetProperty("id").GetString(), get.Id);
                 break;
+            case TextInputMessage text:
+                Assert.Equal(expected.GetProperty("seq").GetInt64(), text.Seq);
+                Assert.Equal(expected.TryGetProperty("back", out var back) ? back.GetInt32() : 0, text.Back);
+                Assert.Equal(expected.GetProperty("text").GetString(), text.Text);
+                break;
+            case KeyMessage key:
+                Assert.Equal(expected.GetProperty("seq").GetInt64(), key.Seq);
+                Assert.Equal(expected.GetProperty("key").GetString(), KeyTable.NameOf(key.Key));
+                Assert.Equal(ModifiersOf(expected, "mods"), key.Modifiers);
+                Assert.Equal(expected.TryGetProperty("repeat", out var repeat) ? repeat.GetInt32() : 1, key.Repeat);
+                break;
+            case KeyHoldMessage hold:
+                Assert.Equal(expected.GetProperty("seq").GetInt64(), hold.Seq);
+                Assert.Equal(expected.GetProperty("key").GetString(), KeyTable.NameOf(hold.Modifier));
+                Assert.Equal(expected.GetProperty("state").GetString() == "down" ? ButtonState.Down : ButtonState.Up, hold.State);
+                break;
+            case ActionRunMessage run:
+                Assert.Equal(expected.GetProperty("seq").GetInt64(), run.Seq);
+                var action = expected.GetProperty("action");
+                Assert.Equal(action.GetProperty("kind").GetString(), run.Action.Kind);
+                Assert.Equal(ActionTier.InputEquivalent, run.Action.Tier);
+                var chords = Assert.IsType<KeysAction>(run.Action).Chords;
+                Assert.Equal(action.GetProperty("chords").GetArrayLength(), chords.Count);
+                foreach (var (names, chord) in action.GetProperty("chords").EnumerateArray().Zip(chords))
+                {
+                    var written = names.EnumerateArray().Select(n => n.GetString()!).ToList();
+                    Assert.Equal(written.Where(KeyTable.ModifierNames.ContainsKey).Aggregate(Modifiers.None, (all, n) => all | KeyTable.ModifierNames[n]), chord.Modifiers);
+                    Assert.Equal(written.Where(KeyTable.Keys.ContainsKey).Select(n => (Key?)KeyTable.Keys[n]).SingleOrDefault(), chord.Key);
+                    Assert.Equal(1, chord.Repeat);
+                }
+
+                break;
             default:
                 Assert.Fail($"Unexpected message type {actual.GetType().Name}");
                 break;
         }
     }
+
+    private static Modifiers ModifiersOf(JsonElement message, string name) =>
+        message.TryGetProperty(name, out var list)
+            ? list.EnumerateArray().Aggregate(Modifiers.None, (all, m) => all | KeyTable.ModifierNames[m.GetString()!])
+            : Modifiers.None;
 
     private static JsonElement Case(string direction, string validity, string name) =>
         Fixtures.GetProperty(direction).GetProperty(validity).EnumerateArray()

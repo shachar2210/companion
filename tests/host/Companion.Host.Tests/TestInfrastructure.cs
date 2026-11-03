@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Net;
 using System.Net.WebSockets;
 using System.Security.Cryptography.X509Certificates;
@@ -7,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using Companion.Core.Clipboard;
 using Companion.Core.Input;
+using Companion.Core.Keyboard;
 using Companion.Core.Networking;
 using Companion.Core.Transfers;
 using Microsoft.Extensions.Logging;
@@ -82,6 +84,59 @@ internal sealed class RecordingInputController : IInputController
 
         _events.Enqueue($"type {chunk.Length}");
         return TextInputOutcome.Sent;
+    }
+
+    /// <summary>Simulates an editor: each Backspace removes one text element (a whole emoji or accented letter).</summary>
+    public TextInputOutcome Edit(int back, string chunk)
+    {
+        if (NextTextOutcome != TextInputOutcome.Sent)
+        {
+            return NextTextOutcome;
+        }
+
+        lock (_typed)
+        {
+            var elements = StringInfo.ParseCombiningCharacters(_typed.ToString());
+            var keep = Math.Max(0, elements.Length - back);
+            if (keep < elements.Length)
+            {
+                _typed.Length = elements[keep];
+            }
+
+            _typed.Append(chunk);
+        }
+
+        _events.Enqueue($"edit {back} {chunk.Length}");
+        return TextInputOutcome.Sent;
+    }
+
+    /// <summary>Records each chord as "keys ctrl+shift+KeyC x2" (key names stay in test memory only).</summary>
+    public TextInputOutcome SendChords(IReadOnlyList<KeyChord> chords, Modifiers held)
+    {
+        if (NextTextOutcome != TextInputOutcome.Sent)
+        {
+            return NextTextOutcome;
+        }
+
+        foreach (var chord in chords)
+        {
+            var names = KeyTable.Each(chord.Modifiers).Select(KeyTable.NameOf).ToList();
+            if (chord.Key is { } key)
+            {
+                names.Add(KeyTable.NameOf(key));
+            }
+
+            _events.Enqueue($"keys {string.Join('+', names)}{(chord.Repeat > 1 ? $" x{chord.Repeat}" : string.Empty)}{(held != Modifiers.None ? " (held " + string.Join('+', KeyTable.Each(held).Select(KeyTable.NameOf)) + ")" : string.Empty)}");
+        }
+
+        return TextInputOutcome.Sent;
+    }
+
+    /// <summary>Records "mods alt down", "mods ctrl+alt up masked".</summary>
+    public bool SetModifiers(Modifiers modifiers, ButtonState state, bool masked)
+    {
+        _events.Enqueue($"mods {string.Join('+', KeyTable.Each(modifiers).Select(KeyTable.NameOf))} {state.ToString().ToLowerInvariant()}{(masked ? " masked" : string.Empty)}");
+        return true;
     }
 }
 
@@ -273,6 +328,23 @@ internal sealed class PhoneClient : IAsyncDisposable
     public Task ReleaseAllAsync() => SendAsync(new { v = 1, type = "input.release_all", seq = ++_seq });
 
     public Task PingAsync(double t) => SendAsync(new { v = 1, type = "ping", t });
+
+    /// <summary><c>input.text</c>, escaped as the phone's JSON.stringify does (raw UTF-8 for Hebrew and emoji).</summary>
+    public Task TextAsync(string text, int back = 0) =>
+        SendRawAsync(JsonSerializer.Serialize(new { v = 1, type = "input.text", seq = ++_seq, back, text }, PhoneJson));
+
+    public Task KeyAsync(string key, string[]? mods = null, int repeat = 1) =>
+        SendAsync(new { v = 1, type = "input.key", seq = ++_seq, key, mods = mods ?? [], repeat });
+
+    public Task HoldAsync(string modifier, string state) => SendAsync(new { v = 1, type = "input.key_hold", seq = ++_seq, key = modifier, state });
+
+    public Task ActionAsync(params string[][] chords) =>
+        SendAsync(new { v = 1, type = "action.run", seq = ++_seq, action = new { kind = "keys", chords } });
+
+    /// <summary>The sequence number of the last input message sent.</summary>
+    public long LastSeq => _seq;
+
+    private static readonly JsonSerializerOptions PhoneJson = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>A transfer part escaped the way the phone's JSON.stringify does (raw UTF-8 for Hebrew and emoji).</summary>
     public Task SendPartAsync(string id, string deliver, int part, int parts, string text)

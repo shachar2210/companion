@@ -32,16 +32,20 @@ export function poll(check, what, timeoutMs = 8000, context = () => '') {
 
 /**
  * Starts the host in dry-run mode on loopback. With `tls: { cert, key }` it serves HTTPS under the
- * certificate's name (callers map that name to 127.0.0.1); otherwise the development transport.
+ * certificate's name (callers map that name to 127.0.0.1); otherwise the development transport. With
+ * `keyboardLab`, keyboard-lab recordings are saved in a throwaway folder (`host.labDir`).
  */
-export async function startDryRunHost({ tls } = {}) {
+export async function startDryRunHost({ tls, keyboardLab = false } = {}) {
   const { command, env } = resolveDotnet()
   const dll = join(root, 'src/host/Companion.Host/bin/Debug/net10.0-windows/Companion.Host.dll')
   const transport = tls ? ['--tls-cert', tls.cert, '--tls-key', tls.key] : ['--insecure-dev-http']
   // A throwaway state directory: checks never read or change the owner's trusted devices or networks.
   const stateDir = mkdtempSync(join(tmpdir(), 'companion-check-'))
   process.on('exit', () => rmSync(stateDir, { recursive: true, force: true }))
-  const args = [dll, ...transport, '--dry-run', '--address', '127.0.0.1', '--port', '0', '--state-dir', stateDir]
+  const labDir = keyboardLab ? mkdtempSync(join(tmpdir(), 'companion-lab-')) : null
+  if (labDir) process.on('exit', () => rmSync(labDir, { recursive: true, force: true }))
+  const lab = labDir ? ['--keyboard-lab', labDir] : []
+  const args = [dll, ...transport, '--dry-run', '--address', '127.0.0.1', '--port', '0', '--state-dir', stateDir, ...lab]
   const child = spawn(command, args, {
     cwd: root,
     env,
@@ -62,6 +66,7 @@ export async function startDryRunHost({ tls } = {}) {
     press: (key) => child.stdin.write(`${key}\n`),
     exited: new Promise((resolve) => child.on('exit', resolve)),
     stateDir,
+    labDir,
     kill: () => child.kill(),
   }
   const [, scheme, hostName, port, token] = await host.waitFor(

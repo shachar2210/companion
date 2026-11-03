@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using Companion.Core.Input;
+using Companion.Core.Keyboard;
 using static Companion.Windows.Input.NativeMethods;
 
 namespace Companion.Windows.Input;
@@ -233,6 +234,58 @@ public sealed class Win32InputController : IInputController
 
         return [.. inputs];
     }
+
+    /// <summary>Backspace <paramref name="back"/> times, then one chunk of text, as one batch (<see cref="KeyboardBatch.BuildEdit"/>).</summary>
+    public TextInputOutcome Edit(int back, string chunk)
+    {
+        if (IsHeld(VirtualKeyControl) || IsHeld(VirtualKeyAlt) || IsHeld(VirtualKeyLeftWindows) || IsHeld(VirtualKeyRightWindows))
+        {
+            return TextInputOutcome.ModifierHeld;
+        }
+
+        if (CheckTarget() is { } blocked)
+        {
+            return blocked;
+        }
+
+        var inputs = KeyboardBatch.BuildEdit(back, chunk);
+        return inputs.Length == 0 || Send(inputs) ? TextInputOutcome.Sent : TextInputOutcome.Failed;
+    }
+
+    /// <summary>
+    /// Shortcuts and special keys as one batch (<see cref="KeyboardBatch.BuildChords"/>). Letters, digits
+    /// and punctuation get the scan code of the focused app's keyboard layout, so the virtual key and the
+    /// scan code agree whatever the layout.
+    /// </summary>
+    public TextInputOutcome SendChords(IReadOnlyList<KeyChord> chords, Modifiers held)
+    {
+        if (CheckTarget() is { } blocked)
+        {
+            return blocked;
+        }
+
+        var layout = GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), out _));
+        var inputs = KeyboardBatch.BuildChords(chords, held | ModifiersDown(), vk => ScanCodeIn(layout, vk));
+        return inputs.Length == 0 || Send(inputs) ? TextInputOutcome.Sent : TextInputOutcome.Failed;
+    }
+
+    /// <summary>Holds or releases modifiers as one batch (<see cref="KeyboardBatch.BuildModifiers"/>). Releases are never skipped.</summary>
+    public bool SetModifiers(Modifiers modifiers, ButtonState state, bool masked)
+    {
+        var inputs = KeyboardBatch.BuildModifiers(modifiers, state == ButtonState.Down, masked);
+        return inputs.Length == 0 || Send(inputs);
+    }
+
+    /// <summary>Modifiers that are down right now, whoever pressed them (the PC's keyboard or injected input).</summary>
+    private static Modifiers ModifiersDown() =>
+        (IsHeld(VirtualKeyControl) ? Modifiers.Ctrl : Modifiers.None)
+        | (IsHeld(VirtualKeyAlt) ? Modifiers.Alt : Modifiers.None)
+        | (IsHeld(VirtualKeyShift) ? Modifiers.Shift : Modifiers.None)
+        | (IsHeld(VirtualKeyLeftWindows) || IsHeld(VirtualKeyRightWindows) ? Modifiers.Win : Modifiers.None);
+
+    /// <summary>The scan code of <paramref name="virtualKey"/> in <paramref name="layout"/>, or 0 when Windows doesn't know it.</summary>
+    private static ushort ScanCodeIn(nint layout, ushort virtualKey) =>
+        MapVirtualKeyEx(virtualKey, MapVkVkToVsc, layout) is var scanCode and > 0 and <= 0xFF ? (ushort)scanCode : (ushort)0;
 
     private static bool IsHeld(ushort virtualKey) => (GetAsyncKeyState(virtualKey) & 0x8000) != 0;
 

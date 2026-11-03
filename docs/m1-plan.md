@@ -1,7 +1,7 @@
 # M1 plan: architecture and product proposal
 
 Status: **draft for review**, written 2026-11-02, revised 2026-11-03 after the owner's review
-(zero-cost requirement; approved decisions in §14). S1 is done and verified on the owner's iPhone ([s1-https.md](s1-https.md)). M1.0a is done and verified on the iPhone, including the SEC-1 fix ([m1.0a-report.md](m1.0a-report.md)). M1.1 (text and clipboard) is done and verified on the iPhone ([m1.1-report.md](m1.1-report.md)). M1.2 (keyboard and actions) is in progress on branch `m1.2-keyboard`, starting with the S2 keyboard lab.
+(zero-cost requirement; approved decisions in §14). S1 is done and verified on the owner's iPhone ([s1-https.md](s1-https.md)). M1.0a is done and verified on the iPhone, including the SEC-1 fix ([m1.0a-report.md](m1.0a-report.md)). M1.1 (text and clipboard) is done and verified on the iPhone ([m1.1-report.md](m1.1-report.md)). M1.2 (keyboard and actions) is in progress on branch `m1.2-keyboard`: the S2 keyboard lab is ready for the iPhone run ([s2-keyboard-lab.md](s2-keyboard-lab.md)), and the host and phone foundations that don't depend on Safari are built and tested ([m1.2-keyboard.md](m1.2-keyboard.md)); the text capture and keyboard UI wait for the S2 results.
 Baseline: commit `a09be6a` (M0.5 refinements). Facts marked † are policies or browser behavior that
 change; re-check them before relying on them.
 
@@ -574,7 +574,7 @@ Host and client still ship together, so these stay in v1 ([protocol.md](protocol
 | Any, before authentication | 1 KB frame (as today) | As today |
 | `input.text` | `text` 0-256 UTF-16 units (empty only with `back` > 0), well-formed, no C0 controls except `\n` `\t`; `back` 0-64 | Keyboard: 60/s, burst 120 (reliable: exceeding it closes the session) |
 | `input.key`, `input.key_hold` | `repeat` 1-32; key and modifiers from the table | Keyboard |
-| `action.run` | 1-4 chords; ≤ 4 modifiers each | Control (as today) |
+| `action.run` | 1-4 chords; ≤ 4 modifiers each | Keyboard (changed in M1.2 from Control: a burst of shortcut taps must not use up the budget that button releases and pings need) |
 | `transfer.*` | 32 KB frame after authentication; parts ≤ 16 KB escaped, `parts` ≤ 128; total ≤ 256 KB; `deliver` ∈ clipboard, paste, type (type ≤ 2,000 chars) | Transfer: burst 256, 128/s (as built in M1.1; parts are paced by acknowledgements) |
 
 **Flow control (as built in M1.1):**
@@ -594,6 +594,8 @@ messages change first.
   large paste then can't close the session through the control budget. Lossy motion keeps its own
   budget.
 - Contract fixtures and connection tests cover the limits before any transfer message is added.
+
+**Keyboard refusals (added in M1.2):** `{"v":1,"type":"input.refused","seq":121,"error":"elevated_target"}` tells the phone that keyboard input was not typed (codes only), so it can start its text over.
 
 **Close codes:** new **4009** = "feature not available on this connection" (for example the keyboard
 on an insecure session).
@@ -693,12 +695,12 @@ Sizes are relative (S = days, M = about a week, L = more).
 | Phase | Deliverables | Acceptance criteria | Size |
 |---|---|---|---|
 | **S1** Free-hostname HTTPS · **done 2026-11-03** | dynv6 hostname, Let's Encrypt certificate through DNS-01, `--tls-cert`/`--tls-key` on branch `s1-https-wss` | All six points in §9.1 met; verified on the owner's iPhone ([s1-https.md](s1-https.md)) | S |
-| **S2** iOS keyboard spike | Development-only "input lab" page that records keyboard and selection events and `visualViewport` sizes locally (test phrases only) | Recorded sequences for typing, autocorrect accept/revert, predictions, swipe typing, dictation, emoji, Hebrew, Backspace (empty field, held), Return and undo gestures. Answers: does the pad keep the field focused; how is Backspace on an empty field delivered. The recordings become unit-test fixtures | S |
+| **S2** iOS keyboard spike · **lab ready 2026-11-03, awaiting the owner's iPhone run** ([s2-keyboard-lab.md](s2-keyboard-lab.md)) | Development-only "input lab" page that records keyboard and selection events and `visualViewport` sizes locally (test phrases only) | Recorded sequences for typing, autocorrect accept/revert, predictions, swipe typing, dictation, emoji, Hebrew, Backspace (empty field, held), Return and undo gestures. Answers: does the pad keep the field focused; how is Backspace on an empty field delivered. The recordings become unit-test fixtures | S |
 | **S3** Windows injection spike | Opt-in isolated-window test for Unicode, chords and edits; manual app checks | A matrix of Notepad, Chrome (page and address bar), Word, VS Code, Windows Terminal and Explorer rename: Hebrew, emoji, newline, Backspace edits, Ctrl+V | S |
 | **M1.0a** Trust, gating, limits, approved networks · **done 2026-11-03: verified on the owner's iPhone; SEC-1 (durable revocation) fixed** | (TLS, `wss`, allowlists, CSP and the HTTPS badge came with S1.) Persistent DPAPI device store for devices paired over HTTPS, with per-device revoke and expiry; `secure`/`features` in `session.ready`; 4009; frame limits by phase and separate rate budgets (§7); approved networks (moved from M1.0b), closing LAN access when the network changes; no eviction at the device limit (owner refinement) | Reconnects after a host restart without pairing again. Non-secure sessions get no features (test). Revoking one device disconnects only it. Expiry tested with a fake clock. Limits and budgets covered by fixtures and connection tests. The LAN listener runs only on approved networks. All existing checks pass | M |
 | **M1.0b** Certificate automation (personal) | `IDnsProvider` for dynv6; renewal at startup through it, or a scheduled ACME client (decision 4); certificate swap without a restart; A-record updates on IP changes; token stored with DPAPI. (The startup DNS check and expiry warnings came with S1.) | Renewal and an IP change complete without manual steps. Provider outage, refused updates and expiry tested with fakes. No token or secret in logs | M |
 | **M1.1** Text and clipboard · **done 2026-11-03: verified on the owner's iPhone** | Transfer messages, assembler, stop-and-wait flow control (instead of send lanes; see the report); `Win32Clipboard`; privacy policy; Transfer panel; Copy to PC, Paste in PC app, Type it, Get PC clipboard, Copy, Share, Open. Not built: the optional change notice (no clipboard listener at all) | Multiline Hebrew, English, emoji and URLs up to 256 KB arrive exactly, both ways. Paste works in the S3 apps. A copy carrying a privacy marker (e.g. from a password manager that sets one) is refused with a reason. The touchpad keeps moving during a 256 KB transfer (diagnostics). Disconnecting mid-transfer writes nothing. No content in logs (canaries) | M |
-| **M1.2** Keyboard and actions | Mirror buffer and diff; key strip; modifiers (one-shot and lock); `input.text`/`key`/`key_hold`; keyboard batch builders; held keys in the lease; `keys` actions and validation | On the iPhone with English and Hebrew keyboards, every S2 scenario produces the same text on the PC in the S3 apps. No stuck modifiers after any session end path (tests plus checklist). The pad works with the keyboard open. No content or key names in logs | L |
+| **M1.2** Keyboard and actions · **in progress: host and phone foundations built and tested; capture and UI wait for S2** ([m1.2-keyboard.md](m1.2-keyboard.md)) | Mirror buffer and diff; key strip; modifiers (one-shot and lock); `input.text`/`key`/`key_hold`; keyboard batch builders; held keys in the lease; `keys` actions and validation | On the iPhone with English and Hebrew keyboards, every S2 scenario produces the same text on the PC in the S3 apps. No stuck modifiers after any session end path (tests plus checklist). The pad works with the keyboard open. No content or key names in logs | L |
 | **M1.3** Shortcuts and UX | Dock; mouse-button visibility; shortcut strip with the catalog; Home Screen manifest and icons on the HTTPS hostname; onboarding copy; optional minimal tray app (decision 13) | Pad height gain measured. Catalog actions work in the S3 apps. Pairing inside the Home Screen app. Touchpad re-check on the iPhone shows no regression | M |
 
 **M1 exit** (spec): a normal short Windows session with the phone instead of mouse and keyboard,

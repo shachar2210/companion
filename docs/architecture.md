@@ -81,6 +81,26 @@ The rule from the spec: **motion is lossy, button transitions are reliable, clea
   the real adapter is tested in a separate, non-interactive window station, whose clipboard is not
   the user's; the browser check stubs `navigator.clipboard`. `--dry-run` uses an in-memory clipboard.
 
+## Keyboard (M1.2: host and phone foundations; UI after S2)
+
+```text
+ Phone: keyboard UI (after S2) ─▶ HostConnection ──── WSS ────▶ ControlConnection ─▶ InputLease ─▶ Win32InputController
+        keys.ts mirrors the host's   typeText, pressKey,          keyboard feature,      held modifiers;    KeyboardBatch:
+        rules; never queued while    holdModifier, runAction      keyboard budget,       released on every  one SendInput batch
+        disconnected                 (motion flushed first)       applied in order       end path           per message
+```
+
+- **One message, one batch.** A key with its modifiers, a whole action, or an edit (Backspaces plus up
+  to 64 characters) is one `SendInput` batch, so nothing stays down and nothing interleaves.
+- **Ordered with the touchpad.** Keyboard input is applied on the receive loop, like mouse input; the
+  dispatcher lock serializes it with Type it running on another thread.
+- **Held modifiers belong to the lease**, like mouse buttons, and are released on every end path.
+- **Refusals are reported** (`input.refused`, a code), never retried.
+- **Actions** are typed definitions from a closed set (`Core/Actions`), validated when parsed; the
+  built-in catalog lives in `src/shared/actions/` for both sides' tests and the phone's UI.
+- **S2 lab** (development only): `src/web/src/lab/` on the phone, `KeyboardLabArchive` on the host
+  ([s2-keyboard-lab.md](s2-keyboard-lab.md)).
+
 ## Session lifecycle and threading
 
 Each WebSocket is a `ControlConnection` with one receive loop and phases
@@ -109,6 +129,8 @@ decides. `InputDispatcher` serializes all injection behind one lock (SendInput i
 | Text transfer over the control socket, stop-and-wait (M1.1) | One connection, one auth; acknowledgements per ~16 KB part keep pointer latency flat during a 256 KB transfer, at the cost of one round trip per part (about 17 for the largest text). | Files and images use HTTPS endpoints later (plan §5.3). |
 | Win32 clipboard on its own thread (M1.1) | No WinForms/WPF dependency; an owner window is required for writes, and continuous message pumping keeps other apps from waiting on us. | — |
 | Text sent to the PC is kept out of clipboard history (M1.1) | It may be a password from the phone; the user chose to send it, not to keep it in Win+V history or synced devices. | Owner may prefer history; one line to change. |
+| Keyboard input on the receive loop, one `SendInput` batch per message (M1.2) | Text, keys and clicks reach the PC in the order sent; a batch can't be interleaved and leaves nothing held. Batches stay ≤ 256 events. | — |
+| `keyboard` built but not granted yet (M1.2) | No half-finished feature in `session.ready`; host tests opt in through an internal option. | Granted when the phone's keyboard ships, after S2. |
 | Get, then Copy (two taps) on the phone (M1.1) | Safari allows clipboard writes only inside a tap; fetching inside the same tap needs `ClipboardItem` with a promise, which is less predictable. | A one-tap "Get and copy" later. |
 
 ## Verifiable technical risks

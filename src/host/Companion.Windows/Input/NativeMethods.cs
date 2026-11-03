@@ -8,11 +8,13 @@ internal static partial class NativeMethods
     public const uint InputMouse = 0;
     public const uint InputKeyboard = 1;
 
+    public const uint KeyEventFExtendedKey = 0x0001;
     public const uint KeyEventFKeyUp = 0x0002;
     public const uint KeyEventFUnicode = 0x0004;
     public const ushort VirtualKeyControl = 0x11;
     public const ushort ScanCodeLeftControl = 0x1D;
     public const ushort VirtualKeyAlt = 0x12;
+    public const ushort VirtualKeyShift = 0x10;
     public const ushort VirtualKeyLeftWindows = 0x5B;
     public const ushort VirtualKeyRightWindows = 0x5C;
     public const ushort VirtualKeyReturn = 0x0D;
@@ -25,6 +27,12 @@ internal static partial class NativeMethods
     public const ushort ScanCodeV = 0x2F;
 
     public const uint MapVkVkToVsc = 0;
+
+    [LibraryImport("user32.dll", EntryPoint = "MapVirtualKeyExW")]
+    public static partial uint MapVirtualKeyEx(uint code, uint mapType, nint keyboardLayout);
+
+    [LibraryImport("user32.dll")]
+    public static partial nint GetKeyboardLayout(uint threadId);
 
     [LibraryImport("user32.dll", EntryPoint = "MapVirtualKeyW")]
     public static partial uint MapVirtualKey(uint code, uint mapType);

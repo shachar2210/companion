@@ -18,9 +18,10 @@
     <ProjectReference Include="..\..\..\src\host\Companion.Core\Companion.Core.csproj" />
   </ItemGroup>
 
-  <!-- Shared protocol contract fixtures (also used by the web client's tests). -->
+  <!-- Shared protocol contract fixtures and the built-in action catalog (also used by the web client's tests). -->
   <ItemGroup>
     <None Include="..\..\..\src\shared\protocol\fixtures\*.json" Link="fixtures\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\src\shared\actions\*.json" Link="actions\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

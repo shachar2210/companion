@@ -14,7 +14,8 @@ internal sealed record HostCommandLine(
     bool Diagnostics = false,
     string? TlsCertificate = null,
     string? TlsKey = null,
-    string? StateDirectory = null)
+    string? StateDirectory = null,
+    string? KeyboardLab = null)
 {
     public const string Usage = """
         Usage: Companion.Host (--tls-cert <file> --tls-key <file> | --insecure-dev-http) [options]
@@ -31,6 +32,8 @@ internal sealed record HostCommandLine(
           --web-root <dir>     Directory containing the built web client (default: auto-detect).
           --state-dir <dir>    Where trusted devices and approved networks are kept, encrypted for this
                                Windows user (default: %LOCALAPPDATA%\Companion).
+          --keyboard-lab <dir> Development only (S2): save keyboard-lab recordings from the phone
+                               (page URL with ?lab) as files in <dir>. Needs HTTPS.
           -h, --help           Show this help.
         """;
 
@@ -47,7 +50,7 @@ internal sealed record HostCommandLine(
         bool insecure = false, dryRun = false, help = false, diagnostics = false;
         IPAddress? address = null;
         var port = CompanionServerOptions.DefaultPort;
-        string? webRoot = null, tlsCertificate = null, tlsKey = null, stateDirectory = null;
+        string? webRoot = null, tlsCertificate = null, tlsKey = null, stateDirectory = null, keyboardLab = null;
         result = new HostCommandLine(false, false, false, null, port, null);
         error = null;
 
@@ -104,6 +107,15 @@ internal sealed record HostCommandLine(
 
                     stateDirectory = stateText;
                     break;
+                case "--keyboard-lab":
+                    if (!TryTakeValue(args, ref i, out var labText))
+                    {
+                        error = "--keyboard-lab needs a directory for the recordings";
+                        return false;
+                    }
+
+                    keyboardLab = labText;
+                    break;
                 case "--tls-cert":
                     if (!TryTakeValue(args, ref i, out var certificateFile))
                     {
@@ -146,7 +158,7 @@ internal sealed record HostCommandLine(
             return false;
         }
 
-        result = new HostCommandLine(insecure, dryRun, help, address, port, webRoot, diagnostics, tlsCertificate, tlsKey, stateDirectory);
+        result = new HostCommandLine(insecure, dryRun, help, address, port, webRoot, diagnostics, tlsCertificate, tlsKey, stateDirectory, keyboardLab);
         return true;
     }
 
