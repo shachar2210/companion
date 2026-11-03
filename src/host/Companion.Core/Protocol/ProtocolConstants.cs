@@ -8,8 +8,17 @@ public static class ProtocolConstants
 {
     public const int Version = 1;
 
-    /// <summary>Largest client-to-host message the host accepts, in UTF-8 bytes.</summary>
-    public const int MaxClientMessageBytes = 1024;
+    /// <summary>Largest client-to-host frame read before the connection is authenticated, in UTF-8 bytes.</summary>
+    public const int PreAuthFrameBytes = 1024;
+
+    /// <summary>
+    /// Largest frame read from an authenticated session, in UTF-8 bytes. Each message must also fit
+    /// its own type's limit (<see cref="MessagePolicy"/>); today every type allows 1 KB.
+    /// </summary>
+    public const int MaxFrameBytes = 32 * 1024;
+
+    /// <summary>The size limit of every message type that is not a transfer.</summary>
+    public const int DefaultMessageBytes = 1024;
 
     /// <summary>Largest pointer delta per message, in pointer units.</summary>
     public const double MaxPointerDelta = 4096;
@@ -36,4 +45,7 @@ public static class CloseCodes
     public const int SessionReplaced = 4006;
     public const int Revoked = 4007;
     public const int RateLimited = 4008;
+
+    /// <summary>The message needs a feature this session was not granted (e.g. keyboard over unencrypted HTTP).</summary>
+    public const int FeatureUnavailable = 4009;
 }

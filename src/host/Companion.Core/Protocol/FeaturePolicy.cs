@@ -1,0 +1,34 @@
+namespace Companion.Core.Protocol;
+
+/// <summary>What the host knows about a session when it becomes active.</summary>
+/// <param name="EncryptedTransport">The page and socket are served over TLS (HTTPS/WSS).</param>
+/// <param name="DevicePairedSecurely">The device was paired over TLS, so its credential was never sent in clear text.</param>
+/// <param name="NetworkApproved">The connection came from this PC, or over the LAN on a network the owner approved.</param>
+public readonly record struct SessionSecurity(bool EncryptedTransport, bool DevicePairedSecurely, bool NetworkApproved);
+
+/// <summary>
+/// The one rule that decides which optional features a session gets. Enforced on the host: a message
+/// that needs a feature the session lacks closes it (<see cref="CloseCodes.FeatureUnavailable"/>).
+/// There are no exceptions for unencrypted HTTP, not even on loopback.
+/// </summary>
+public static class FeaturePolicy
+{
+    /// <summary>Features this build implements. Empty until keyboard (M1.2) and clipboard (M1.1) exist.</summary>
+    public static IReadOnlyList<Feature> Implemented { get; } = [];
+
+    private static readonly IReadOnlySet<Feature> None = new HashSet<Feature>();
+
+    public static IReadOnlySet<Feature> Grant(SessionSecurity security) => Grant(security, Implemented);
+
+    public static IReadOnlySet<Feature> Grant(SessionSecurity security, IEnumerable<Feature> implemented) =>
+        security is { EncryptedTransport: true, DevicePairedSecurely: true, NetworkApproved: true }
+            ? implemented.ToHashSet()
+            : None;
+
+    public static string WireName(Feature feature) => feature switch
+    {
+        Feature.Keyboard => "keyboard",
+        Feature.Clipboard => "clipboard",
+        _ => throw new ArgumentOutOfRangeException(nameof(feature)),
+    };
+}

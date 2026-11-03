@@ -52,8 +52,21 @@ In PowerShell with the default execution policy, type `npm.cmd` instead of `npm`
 | `--dry-run` | off | Don't inject input; print button events (gesture drag presses marked "drag start"), zoom steps and motion counts. |
 | `--diagnostics` | off | Print host stalls and slow `SendInput` calls ([diagnostics.md](diagnostics.md)). |
 | `--web-root <dir>` | auto-detect | Built web client directory. |
+| `--state-dir <dir>` | `%LOCALAPPDATA%\Companion` | Where trusted devices (HTTPS only) and approved networks are kept, encrypted with DPAPI for this Windows user. The smoke and browser checks use a throwaway directory. |
 
-Console keys: **Y/N** approve or deny a pairing request · **P** new pairing QR · **D** list devices · **R** revoke all · **Q** quit (releases all buttons).
+Console keys: **Y/N** approve or deny a pairing request · **P** new pairing QR · **D** list devices
+(numbered) · **X** then a number: revoke that device · **R** revoke all · **F** forget approved networks ·
+**Q** quit (releases all buttons).
+
+**Approved networks (M1.0a).** On the LAN, the host first checks that Windows identifies the
+network and that you approved it; if not, it asks "Allow phones on *network*…? [Y/N]". **N**, or a
+network Windows can't identify, means this PC only. While running, the host closes LAN access if the
+network changes (see [security.md](security.md#m10a-the-foundation-for-sensitive-features)). Loopback
+runs (`--address 127.0.0.1`) never ask.
+
+**Trust (M1.0a).** Over HTTPS, paired devices are remembered across restarts for 90 days after
+their last use, at most 4; when full, the host lists the devices instead of a QR code until you
+revoke one. The development transport keeps trust in memory only.
 
 ### UI work on the PC
 
@@ -103,11 +116,11 @@ Console keys: **Y/N** approve or deny a pairing request · **P** new pairing QR 
 
 | Suite | What it covers |
 |---|---|
-| `tests/host/Companion.Core.Tests` (92) | Protocol contract fixtures, input dispatcher guarantees (incl. zoom, gesture drag presses, slow-call timing), pairing, device trust, rate limiting, LAN rules. Cross-platform. |
-| `tests/host/Companion.Host.Tests` (67, 2 opt-in) | Real Kestrel on loopback with a recording input controller: pairing/auth flows, input incl. zoom and gesture drags, release on drop/idle/replace/revoke/shutdown, protocol violations, limits, Host/Origin guards, pong timing, stall monitor, network/firewall advice, Win32 struct layout, zoom input batches, drag-press planning. HTTPS/WSS with a throwaway certificate: certificate loading and rejection, CSP, Host/Origin guards over TLS, a full session over WSS, transport options. |
-| `src/web/src/*.test.ts` (108) | Protocol contract, gestures (tap/double-tap/tap-drag in Instant and Exact modes, scroll, pinch and scroll-zone conflicts), connection state machine (fake socket and timers), diagnostics, pointer math, URL token handling, transport label. |
-| `npm run smoke` | Black-box run of the built host: console pairing, input incl. zoom and a gesture drag, release on disconnect, re-auth, revoke, quit. |
-| `npm run check:browser` | Real Chromium with touch emulation: pairing UI; tap (Instant and Exact timing), double tap, tap-drag in both modes, right click, scroll, pinch and the scroll zone reach the host; the page never scrolls, zooms or overflows sideways; release on page exit; diagnostics panel; screenshots. Not Safari. With `-- --tls-cert <file> --tls-key <file>`, the same over HTTPS/WSS with that certificate (Chrome maps its hostname to 127.0.0.1 and must trust it). |
+| `tests/host/Companion.Core.Tests` (166) | Protocol contract fixtures (incl. per-type limits, budgets, features), input dispatcher guarantees (incl. zoom, gesture drag presses, slow-call timing), pairing, device trust (persistence, 90-day expiry with a fake clock, no eviction, revoke, store format), feature policy, message gate, rate limiting, LAN rules, approved networks. Cross-platform. |
+| `tests/host/Companion.Host.Tests` (92, 2 opt-in) | Real Kestrel on loopback with a recording input controller: pairing/auth flows, input incl. zoom and gesture drags, release on drop/idle/replace/revoke/shutdown, protocol violations, limits, Host/Origin guards, pong timing, stall monitor, network/firewall advice, Win32 struct layout, zoom input batches, drag-press planning. HTTPS/WSS with a throwaway certificate: certificate loading and rejection, CSP, Host/Origin guards over TLS, a full session over WSS, transport options. M1.0a: trust across a host restart, per-device revoke, expiry, the device limit, `session.ready` flags, frame limits before/after authentication, the LAN gate (127.0.0.2 stands in for the LAN listener), the network monitor, DPAPI stores (round trip, tampering, swapped files), and a read-only check of the Windows network ID. |
+| `src/web/src/*.test.ts` (119) | Protocol contract, gestures (tap/double-tap/tap-drag in Instant and Exact modes, scroll, pinch and scroll-zone conflicts), connection state machine (fake socket and timers), diagnostics, pointer math, URL token handling, transport label; `secure`/`features`, revoke and 4009 handling. |
+| `npm run smoke` | Black-box run of the built host: console pairing, input incl. zoom and a gesture drag, release on disconnect, re-auth, `session.ready` flags, revoke one device (X, 1), no secret in the host output, quit. |
+| `npm run check:browser` | Real Chromium with touch emulation: pairing UI; tap (Instant and Exact timing), double tap, tap-drag in both modes, right click, scroll, pinch and the scroll zone reach the host; the page never scrolls, zooms or overflows sideways; release on page exit; diagnostics panel; screenshots. Not Safari. With `-- --tls-cert <file> --tls-key <file>`, the same over HTTPS/WSS with that certificate (Chrome maps its hostname to 127.0.0.1 and must trust it), plus a check that the device was saved in the encrypted store. |
 
 Two opt-in tests use real Windows input and need an interactive desktop. One sends a zero-length
 `SendInput` move. The other opens a small window under the pointer for about two seconds and clicks

@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Security;
 using System.Net.WebSockets;
@@ -5,6 +6,7 @@ using Companion.Core.Input;
 using Companion.Core.Pairing;
 using Companion.Core.Protocol;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
@@ -22,7 +24,8 @@ namespace Companion.Host;
 
 /// <summary>
 /// The local server: serves the phone web client and the control WebSocket, restricts who may
-/// connect (same-subnet peers, Host and Origin allowlists) and owns pairing and session state.
+/// connect (approved network, same-subnet peers, Host and Origin allowlists) and owns pairing and
+/// session state.
 /// </summary>
 public sealed class CompanionServer : IAsyncDisposable
 {
@@ -43,7 +46,10 @@ public sealed class CompanionServer : IAsyncDisposable
         StallMonitor = new HostStallMonitor(time);
         Input = new InputDispatcher(input, time);
         Pairing = new PairingService(time, options.PairingTicketLifetime);
-        Devices = new DeviceRegistry(time, options.DeviceTrustLifetime, options.MaxTrustedDevices);
+        // The development transport never touches the store: trust from it stays in memory and dies with the process.
+        Devices = options.Tls is null
+            ? new DeviceRegistry(time, options.DeviceTrust ?? DeviceTrustPolicy.Development)
+            : new DeviceRegistry(time, options.DeviceTrust ?? DeviceTrustPolicy.Persistent, options.DeviceStore);
         Sessions = new SessionManager(Input, options.MaxConnections);
         BaseUri = new Uri("http://127.0.0.1/");
     }
@@ -114,7 +120,13 @@ public sealed class CompanionServer : IAsyncDisposable
             kestrel.Listen(IPAddress.Loopback, options.Port, listen => UseTls(listen, certificateContext));
             if (!options.Endpoint.IsLoopback)
             {
-                kestrel.Listen(options.Endpoint.Address, options.Port, listen => UseTls(listen, certificateContext));
+                kestrel.Listen(options.Endpoint.Address, options.Port, listen =>
+                {
+                    // Runs before TLS: on an unapproved or unverified network, LAN connections are
+                    // dropped without a handshake, so nothing (not even the certificate) is served.
+                    listen.Use(next => connection => IsLanOpen(options) ? next(connection) : DropAsync(connection));
+                    UseTls(listen, certificateContext);
+                });
             }
         });
 
@@ -148,6 +160,37 @@ public sealed class CompanionServer : IAsyncDisposable
     /// request line, Referer header or server log; the client reads and removes it on load.
     /// </summary>
     public Uri PairingUri(PairingTicket ticket) => new(BaseUri, $"/#pair={ticket.Token}");
+
+    /// <summary>
+    /// Issues a pairing QR code, unless every device slot is taken (counting requests still waiting for
+    /// approval): the owner then revokes a device first. A full registry never evicts one by itself.
+    /// </summary>
+    public bool TryIssuePairingTicket([NotNullWhen(true)] out PairingTicket? ticket)
+    {
+        if (Devices.Count + Pairing.PendingAttempts.Count >= Devices.Capacity)
+        {
+            Pairing.InvalidateTicket(); // The previous QR code must not work on a full PC either.
+            ticket = null;
+            return false;
+        }
+
+        ticket = Pairing.IssueTicket();
+        return true;
+    }
+
+    /// <summary>
+    /// Forgets one device and disconnects it at once. It is removed (and the removal saved) before its
+    /// session is closed, so it cannot reconnect, and a session racing to activate rechecks its trust.
+    /// </summary>
+    public TrustedDevice? RevokeDevice(string deviceId)
+    {
+        var removed = Devices.Revoke(deviceId);
+        Sessions.CloseDevice(deviceId, CloseCodes.Revoked, "access was revoked on the PC");
+        return removed;
+    }
+
+    /// <summary>Disconnects every phone on the LAN (the network changed or is no longer approved).</summary>
+    public int CloseLanSessions(string reason) => Sessions.CloseLan((int)WebSocketCloseStatus.EndpointUnavailable, reason);
 
     /// <summary>Forgets all trusted devices, invalidates the QR code and disconnects everyone.</summary>
     public int RevokeAllDevices()
@@ -202,6 +245,13 @@ public sealed class CompanionServer : IAsyncDisposable
     /// </summary>
     private Task GuardAsync(HttpContext context, RequestDelegate next)
     {
+        // Kept-alive LAN connections opened before the gate closed are refused here.
+        if (ArrivedViaLan(context) && !IsLanOpen(_options))
+        {
+            context.Abort();
+            return Task.CompletedTask;
+        }
+
         if (!_options.Endpoint.AllowsPeer(context.Connection.RemoteIpAddress))
         {
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
@@ -254,7 +304,7 @@ public sealed class CompanionServer : IAsyncDisposable
         {
             using var socket = await context.WebSockets.AcceptWebSocketAsync();
             var remote = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-            var connection = new ControlConnection(socket, remote, _options, Sessions, Pairing, Devices, _time, Clock, StallMonitor);
+            var connection = new ControlConnection(socket, remote, ArrivedViaLan(context), _options, Sessions, Pairing, Devices, _time, Clock, StallMonitor);
             await connection.RunAsync();
         }
         finally
@@ -262,6 +312,20 @@ public sealed class CompanionServer : IAsyncDisposable
             Sessions.Unreserve();
         }
     }
+
+    private static bool IsLanOpen(CompanionServerOptions options) => options.LanGate?.IsOpen == true;
+
+    private static Task DropAsync(ConnectionContext connection)
+    {
+        connection.Abort(new ConnectionAbortedException("LAN access is closed"));
+        return Task.CompletedTask;
+    }
+
+    /// <summary>True for connections on the LAN listener (not the loopback one).</summary>
+    private bool ArrivedViaLan(HttpContext context) =>
+        !_options.Endpoint.IsLoopback && _options.Endpoint.Address.Equals(Normalize(context.Connection.LocalIpAddress));
+
+    private static IPAddress? Normalize(IPAddress? address) => address is { IsIPv4MappedToIPv6: true } ? address.MapToIPv4() : address;
 
     private bool IsAllowedHost(string host) => _allowedHosts.Contains(host, StringComparer.OrdinalIgnoreCase);
 

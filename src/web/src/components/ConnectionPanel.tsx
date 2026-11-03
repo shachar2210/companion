@@ -72,7 +72,10 @@ function Stopped({ reason, connection }: { reason: StopReason; connection: HostC
     case 'auth_failed':
       return (
         <Panel title="Pair again">
-          <p>The PC no longer recognizes this phone. In this development build, pairing ends when the host restarts. {pairAgain}</p>
+          <p>
+            The PC no longer recognizes this phone: it was removed, it wasn't used for 90 days, or the PC runs the unencrypted
+            development mode, where pairing ends when the host restarts. {pairAgain}
+          </p>
         </Panel>
       )
     case 'revoked':
@@ -96,6 +99,15 @@ function Stopped({ reason, connection }: { reason: StopReason; connection: HostC
           <p>The host on your PC was updated. Reload this page.</p>
           <button type="button" className="panel-action" onClick={() => window.location.reload()}>
             Reload
+          </button>
+        </Panel>
+      )
+    case 'feature_unavailable':
+      return (
+        <Panel title="Not available here">
+          <p>The PC doesn't allow this feature on this connection. Keyboard and clipboard need HTTPS on an approved network.</p>
+          <button type="button" className="panel-action" onClick={() => connection.start()}>
+            Reconnect
           </button>
         </Panel>
       )

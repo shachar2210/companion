@@ -18,6 +18,7 @@ export const CloseCode = {
   sessionReplaced: 4006,
   revoked: 4007,
   rateLimited: 4008,
+  featureUnavailable: 4009,
 } as const
 
 export type MouseButton = 'left' | 'right' | 'middle'
@@ -46,7 +47,17 @@ export interface PongTiming {
 export type HostMessage =
   | { type: 'pair.pending'; code: string; expiresInMs: number }
   | { type: 'pair.approved'; deviceId: string; secret: string }
-  | { type: 'session.ready'; sessionId: string; hostName: string; heartbeatIntervalMs: number; idleTimeoutMs: number }
+  | {
+      type: 'session.ready'
+      sessionId: string
+      hostName: string
+      heartbeatIntervalMs: number
+      idleTimeoutMs: number
+      /** The session runs over TLS (HTTPS/WSS). */
+      secure: boolean
+      /** Optional features the host granted (keyboard, clipboard); empty until they exist. */
+      features: string[]
+    }
   | ({ type: 'pong'; t: number } & PongTiming)
 
 export type ParseError = 'malformed' | 'unsupported_version' | 'unknown_type' | 'invalid_field'
@@ -81,12 +92,15 @@ export function parseHostMessage(raw: string): ParseResult {
       return isToken(deviceId) && isToken(secret) ? ok({ type: 'pair.approved', deviceId, secret }) : fail('invalid_field')
     }
     case 'session.ready': {
-      const { sessionId, hostName, heartbeatIntervalMs, idleTimeoutMs } = value
+      const { sessionId, hostName, heartbeatIntervalMs, idleTimeoutMs, secure, features } = value
       return typeof sessionId === 'string' &&
         typeof hostName === 'string' &&
         isPositiveInteger(heartbeatIntervalMs) &&
-        isPositiveInteger(idleTimeoutMs)
-        ? ok({ type: 'session.ready', sessionId, hostName, heartbeatIntervalMs, idleTimeoutMs })
+        isPositiveInteger(idleTimeoutMs) &&
+        typeof secure === 'boolean' &&
+        Array.isArray(features) &&
+        features.every((f) => typeof f === 'string')
+        ? ok({ type: 'session.ready', sessionId, hostName, heartbeatIntervalMs, idleTimeoutMs, secure, features: features as string[] })
         : fail('invalid_field')
     }
     case 'pong': {

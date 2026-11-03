@@ -1,6 +1,8 @@
 // Shared by the smoke and browser checks: builds everything, then runs the real host with --dry-run
 // (no input is injected) on a random loopback port (no firewall prompt, nothing exposed on the LAN).
 import { spawn, spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { buildWebClient, resolveDotnet, root } from './dotnet.mjs'
 
@@ -36,7 +38,11 @@ export async function startDryRunHost({ tls } = {}) {
   const { command, env } = resolveDotnet()
   const dll = join(root, 'src/host/Companion.Host/bin/Debug/net10.0-windows/Companion.Host.dll')
   const transport = tls ? ['--tls-cert', tls.cert, '--tls-key', tls.key] : ['--insecure-dev-http']
-  const child = spawn(command, [dll, ...transport, '--dry-run', '--address', '127.0.0.1', '--port', '0'], {
+  // A throwaway state directory: checks never read or change the owner's trusted devices or networks.
+  const stateDir = mkdtempSync(join(tmpdir(), 'companion-check-'))
+  process.on('exit', () => rmSync(stateDir, { recursive: true, force: true }))
+  const args = [dll, ...transport, '--dry-run', '--address', '127.0.0.1', '--port', '0', '--state-dir', stateDir]
+  const child = spawn(command, args, {
     cwd: root,
     env,
     stdio: ['pipe', 'pipe', 'inherit'],
@@ -55,6 +61,7 @@ export async function startDryRunHost({ tls } = {}) {
     /** Sends a console key (the host reads one character per command). */
     press: (key) => child.stdin.write(`${key}\n`),
     exited: new Promise((resolve) => child.on('exit', resolve)),
+    stateDir,
     kill: () => child.kill(),
   }
   const [, scheme, hostName, port, token] = await host.waitFor(

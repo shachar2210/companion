@@ -233,7 +233,7 @@ public sealed class SessionTests
     [Fact]
     public async Task Flooded_motion_is_dropped_without_affecting_buttons()
     {
-        await using var host = await HostHarness.StartAsync(o => o with { MotionRateBurst = 20, MotionRatePerSecond = 1 });
+        await using var host = await HostHarness.StartAsync(o => o with { Budgets = RateBudgets.Default with { Motion = new(20, 1) } });
         var (phone, _, _) = await host.PairAsync();
         await using var _ = phone;
 
@@ -255,7 +255,7 @@ public sealed class SessionTests
     [Fact]
     public async Task Flooded_control_messages_close_the_session_and_release_buttons()
     {
-        await using var host = await HostHarness.StartAsync(o => o with { ControlRateBurst = 10, ControlRatePerSecond = 1 });
+        await using var host = await HostHarness.StartAsync(o => o with { Budgets = RateBudgets.Default with { Control = new(10, 1) } });
         var (phone, _, _) = await host.PairAsync();
         await using var _ = phone;
 

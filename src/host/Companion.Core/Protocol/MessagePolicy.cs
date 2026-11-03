@@ -1,0 +1,149 @@
+using Companion.Core.RateLimiting;
+
+namespace Companion.Core.Protocol;
+
+/// <summary>Optional capabilities a session may be granted. Wire names: <c>keyboard</c>, <c>clipboard</c>.</summary>
+public enum Feature
+{
+    Keyboard,
+    Clipboard,
+}
+
+/// <summary>
+/// The separate rate budgets of a connection. Motion is lossy and dropped when over budget; every
+/// other budget is for reliable messages, and exceeding it closes the session (releasing all buttons)
+/// rather than dropping a message. Keeping them apart means a burst of typing or a large paste can never
+/// use up the budget that button releases and heartbeats need, and motion can never starve either.
+/// </summary>
+public enum MessageBudget
+{
+    Motion,
+    Control,
+    Keyboard,
+    Transfer,
+}
+
+/// <summary>How the host treats one client message type.</summary>
+/// <param name="Budget">The rate budget it draws from.</param>
+/// <param name="MaxBytes">Its largest allowed size in UTF-8 bytes; larger messages close the session with 1009.</param>
+/// <param name="Feature">The feature a session needs to send it; null means any authenticated session may.</param>
+public sealed record MessageRule(MessageBudget Budget, int MaxBytes, Feature? Feature);
+
+/// <summary>Sizes of one token bucket.</summary>
+public sealed record BudgetSpec(double Burst, double PerSecond);
+
+/// <summary>The per-connection budget sizes. <see cref="Default"/> matches the protocol fixtures.</summary>
+public sealed record RateBudgets(BudgetSpec Motion, BudgetSpec Control, BudgetSpec Keyboard, BudgetSpec Transfer)
+{
+    /// <summary>
+    /// Motion: a 120 Hz client uses about half the sustained rate. Control: buttons, release, pings,
+    /// hello. Keyboard and transfer: reserved for M1.1 and M1.2; nothing draws from them yet.
+    /// </summary>
+    public static RateBudgets Default { get; } = new(
+        Motion: new(250, 250),
+        Control: new(60, 30),
+        Keyboard: new(120, 60),
+        Transfer: new(16, 4));
+}
+
+/// <summary>
+/// The rule for every client message type: budget, size limit and required feature. This table is the
+/// single place that says what a message may cost and who may send it; the contract tests check it
+/// against <c>clientMessageTypes</c> in the protocol fixtures.
+/// </summary>
+public static class MessagePolicy
+{
+    private static readonly MessageRule Motion = new(MessageBudget.Motion, ProtocolConstants.DefaultMessageBytes, null);
+    private static readonly MessageRule Control = new(MessageBudget.Control, ProtocolConstants.DefaultMessageBytes, null);
+
+    /// <summary>Rules by wire type name.</summary>
+    public static IReadOnlyDictionary<string, MessageRule> ByType { get; } = new Dictionary<string, MessageRule>(StringComparer.Ordinal)
+    {
+        ["pair.request"] = Control,
+        ["auth.request"] = Control,
+        ["ping"] = Control,
+        ["input.pointer.move"] = Motion,
+        ["input.scroll"] = Motion,
+        ["input.zoom"] = Motion,
+        ["input.button"] = Control,
+        ["input.drag_start"] = Control,
+        ["input.release_all"] = Control,
+    };
+
+    public static string TypeOf(ClientMessage message) => message switch
+    {
+        PairRequestMessage => "pair.request",
+        AuthRequestMessage => "auth.request",
+        PingMessage => "ping",
+        PointerMoveMessage => "input.pointer.move",
+        ScrollMessage => "input.scroll",
+        ZoomMessage => "input.zoom",
+        ButtonMessage => "input.button",
+        DragStartMessage => "input.drag_start",
+        ReleaseAllMessage => "input.release_all",
+        _ => throw new ArgumentOutOfRangeException(nameof(message), message.GetType().Name, "No rule for this message type."),
+    };
+
+    public static MessageRule For(ClientMessage message) => ByType[TypeOf(message)];
+}
+
+public enum Admission
+{
+    Accept,
+
+    /// <summary>Lossy message over its budget: discard it, keep the session.</summary>
+    Drop,
+
+    /// <summary>Larger than its type allows: close with 1009.</summary>
+    TooLarge,
+
+    /// <summary>Needs a feature the session does not have: close with 4009.</summary>
+    FeatureUnavailable,
+
+    /// <summary>Reliable message over its budget: close with 4008 (never drop it).</summary>
+    RateLimited,
+}
+
+/// <summary>
+/// Decides, per message, whether a connection accepts it: size, then feature, then budget. One per
+/// connection; not thread-safe (only the receive loop calls it).
+/// </summary>
+public sealed class MessageGate(RateBudgets budgets, TimeProvider time)
+{
+    private readonly TokenBucket _motion = Bucket(budgets.Motion, time);
+    private readonly TokenBucket _control = Bucket(budgets.Control, time);
+    private readonly TokenBucket _keyboard = Bucket(budgets.Keyboard, time);
+    private readonly TokenBucket _transfer = Bucket(budgets.Transfer, time);
+
+    public Admission Admit(ClientMessage message, int sizeBytes, IReadOnlySet<Feature> granted) =>
+        Admit(MessagePolicy.For(message), sizeBytes, granted);
+
+    public Admission Admit(MessageRule rule, int sizeBytes, IReadOnlySet<Feature> granted)
+    {
+        if (sizeBytes > rule.MaxBytes)
+        {
+            return Admission.TooLarge;
+        }
+
+        if (rule.Feature is { } feature && !granted.Contains(feature))
+        {
+            return Admission.FeatureUnavailable;
+        }
+
+        var bucket = rule.Budget switch
+        {
+            MessageBudget.Motion => _motion,
+            MessageBudget.Control => _control,
+            MessageBudget.Keyboard => _keyboard,
+            _ => _transfer,
+        };
+        if (bucket.TryTake())
+        {
+            return Admission.Accept;
+        }
+
+        return rule.Budget == MessageBudget.Motion ? Admission.Drop : Admission.RateLimited;
+    }
+
+    private static TokenBucket Bucket(BudgetSpec spec, TimeProvider time) => new(spec.Burst, spec.PerSecond, time);
+}

@@ -1,7 +1,35 @@
 {
   "$comment": "Protocol v1 contract fixtures, consumed by the C# tests (tests/host) and the TypeScript tests (src/web). Change the protocol here first, then make both sides pass. See docs/protocol.md.",
   "protocolVersion": 1,
-  "maxClientMessageBytes": 1024,
+  "limits": {
+    "$comment": "Frame limits in UTF-8 bytes. Before authentication the host reads at most preAuthFrameBytes; afterwards frames up to maxFrameBytes, but each message must also fit its type's maxBytes (else close 1009).",
+    "preAuthFrameBytes": 1024,
+    "maxFrameBytes": 32768
+  },
+  "budgets": {
+    "$comment": "Per-connection token buckets. 'drop' discards the message (lossy motion only); 'close' ends the session (4008), which releases every button. Each budget is separate, so one category can never use up another's.",
+    "motion": { "burst": 250, "perSecond": 250, "whenExceeded": "drop" },
+    "control": { "burst": 60, "perSecond": 30, "whenExceeded": "close" },
+    "keyboard": { "burst": 120, "perSecond": 60, "whenExceeded": "close" },
+    "transfer": { "burst": 16, "perSecond": 4, "whenExceeded": "close" }
+  },
+  "features": {
+    "$comment": "Feature names that session.ready may grant. The host grants them only over TLS, to a device paired over TLS, on an approved network; none is implemented yet, so session.ready.features is empty.",
+    "known": ["keyboard", "clipboard"],
+    "implemented": []
+  },
+  "clientMessageTypes": {
+    "$comment": "Every client-to-host type: its rate budget, largest size in UTF-8 bytes, and the feature a session needs to send it (null = always allowed once authenticated). Messages needing a feature the session lacks close it with 4009.",
+    "pair.request": { "budget": "control", "maxBytes": 1024, "feature": null },
+    "auth.request": { "budget": "control", "maxBytes": 1024, "feature": null },
+    "ping": { "budget": "control", "maxBytes": 1024, "feature": null },
+    "input.pointer.move": { "budget": "motion", "maxBytes": 1024, "feature": null },
+    "input.scroll": { "budget": "motion", "maxBytes": 1024, "feature": null },
+    "input.zoom": { "budget": "motion", "maxBytes": 1024, "feature": null },
+    "input.button": { "budget": "control", "maxBytes": 1024, "feature": null },
+    "input.drag_start": { "budget": "control", "maxBytes": 1024, "feature": null },
+    "input.release_all": { "budget": "control", "maxBytes": 1024, "feature": null }
+  },
   "closeCodes": {
     "protocolError": 4000,
     "unsupportedVersion": 4001,
@@ -11,7 +39,8 @@
     "pairingTimeout": 4005,
     "sessionReplaced": 4006,
     "revoked": 4007,
-    "rateLimited": 4008
+    "rateLimited": 4008,
+    "featureUnavailable": 4009
   },
   "clientToHost": {
     "valid": [
@@ -71,7 +100,8 @@
     "valid": [
       { "name": "pairing pending", "message": { "v": 1, "type": "pair.pending", "code": "482913", "expiresInMs": 60000 } },
       { "name": "pairing approved", "message": { "v": 1, "type": "pair.approved", "deviceId": "Xk2pQ7vN0aLm4RtY8sWc1g", "secret": "Jb7Kq2Lx9Vn4Pz8Wm1Rt5Ys3Hd6Fg0Ac2Ue9Io7Mk4Q" } },
-      { "name": "session ready", "message": { "v": 1, "type": "session.ready", "sessionId": "s1", "hostName": "DESKTOP-1", "heartbeatIntervalMs": 2000, "idleTimeoutMs": 7000 } },
+      { "name": "session ready", "message": { "v": 1, "type": "session.ready", "sessionId": "s1", "hostName": "DESKTOP-1", "heartbeatIntervalMs": 2000, "idleTimeoutMs": 7000, "secure": false, "features": [] } },
+      { "name": "session ready over TLS", "message": { "v": 1, "type": "session.ready", "sessionId": "s2", "hostName": "DESKTOP-1", "heartbeatIntervalMs": 2000, "idleTimeoutMs": 7000, "secure": true, "features": [] } },
       { "name": "pong with host timing", "message": { "v": 1, "type": "pong", "t": 84512.25, "receivedAt": 120034.12, "sentAt": 120034.15, "maxGapMs": 16.7, "maxStallMs": 0, "maxInputMs": 0.04 } }
     ],
     "invalid": [
@@ -80,7 +110,11 @@
       { "name": "future version", "raw": "{\"v\":2,\"type\":\"pong\",\"t\":1}", "error": "unsupported_version" },
       { "name": "unknown type", "raw": "{\"v\":1,\"type\":\"surprise\"}", "error": "unknown_type" },
       { "name": "pairing code that is not six digits", "raw": "{\"v\":1,\"type\":\"pair.pending\",\"code\":\"12ab56\",\"expiresInMs\":60000}", "error": "invalid_field" },
-      { "name": "session ready without heartbeat interval", "raw": "{\"v\":1,\"type\":\"session.ready\",\"sessionId\":\"s1\",\"hostName\":\"PC\",\"idleTimeoutMs\":7000}", "error": "invalid_field" },
+      { "name": "session ready without heartbeat interval", "raw": "{\"v\":1,\"type\":\"session.ready\",\"sessionId\":\"s1\",\"hostName\":\"PC\",\"idleTimeoutMs\":7000,\"secure\":false,\"features\":[]}", "error": "invalid_field" },
+      { "name": "session ready without the secure flag", "raw": "{\"v\":1,\"type\":\"session.ready\",\"sessionId\":\"s1\",\"hostName\":\"PC\",\"heartbeatIntervalMs\":2000,\"idleTimeoutMs\":7000,\"features\":[]}", "error": "invalid_field" },
+      { "name": "session ready with a non-boolean secure flag", "raw": "{\"v\":1,\"type\":\"session.ready\",\"sessionId\":\"s1\",\"hostName\":\"PC\",\"heartbeatIntervalMs\":2000,\"idleTimeoutMs\":7000,\"secure\":\"yes\",\"features\":[]}", "error": "invalid_field" },
+      { "name": "session ready without features", "raw": "{\"v\":1,\"type\":\"session.ready\",\"sessionId\":\"s1\",\"hostName\":\"PC\",\"heartbeatIntervalMs\":2000,\"idleTimeoutMs\":7000,\"secure\":true}", "error": "invalid_field" },
+      { "name": "session ready with features that are not strings", "raw": "{\"v\":1,\"type\":\"session.ready\",\"sessionId\":\"s1\",\"hostName\":\"PC\",\"heartbeatIntervalMs\":2000,\"idleTimeoutMs\":7000,\"secure\":true,\"features\":[1]}", "error": "invalid_field" },
       { "name": "pong with string timestamp", "raw": "{\"v\":1,\"type\":\"pong\",\"t\":\"1\",\"receivedAt\":1,\"sentAt\":1,\"maxGapMs\":0,\"maxStallMs\":0,\"maxInputMs\":0}", "error": "invalid_field" },
       { "name": "pong without host timing", "raw": "{\"v\":1,\"type\":\"pong\",\"t\":1}", "error": "invalid_field" }
     ]

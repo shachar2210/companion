@@ -78,7 +78,6 @@ public sealed class ProtocolContractTests
     {
         var codes = Fixtures.GetProperty("closeCodes");
         Assert.Equal(ProtocolConstants.Version, Fixtures.GetProperty("protocolVersion").GetInt32());
-        Assert.Equal(ProtocolConstants.MaxClientMessageBytes, Fixtures.GetProperty("maxClientMessageBytes").GetInt32());
         Assert.Equal(CloseCodes.ProtocolError, codes.GetProperty("protocolError").GetInt32());
         Assert.Equal(CloseCodes.UnsupportedVersion, codes.GetProperty("unsupportedVersion").GetInt32());
         Assert.Equal(CloseCodes.AuthFailed, codes.GetProperty("authFailed").GetInt32());
@@ -88,7 +87,70 @@ public sealed class ProtocolContractTests
         Assert.Equal(CloseCodes.SessionReplaced, codes.GetProperty("sessionReplaced").GetInt32());
         Assert.Equal(CloseCodes.Revoked, codes.GetProperty("revoked").GetInt32());
         Assert.Equal(CloseCodes.RateLimited, codes.GetProperty("rateLimited").GetInt32());
-        Assert.Equal(9, codes.EnumerateObject().Count());
+        Assert.Equal(CloseCodes.FeatureUnavailable, codes.GetProperty("featureUnavailable").GetInt32());
+        Assert.Equal(10, codes.EnumerateObject().Count());
+
+        var limits = Fixtures.GetProperty("limits");
+        Assert.Equal(ProtocolConstants.PreAuthFrameBytes, limits.GetProperty("preAuthFrameBytes").GetInt32());
+        Assert.Equal(ProtocolConstants.MaxFrameBytes, limits.GetProperty("maxFrameBytes").GetInt32());
+    }
+
+    [Fact]
+    public void Rate_budgets_match_the_contract()
+    {
+        var budgets = Fixtures.GetProperty("budgets");
+        var expected = new Dictionary<string, (BudgetSpec Spec, string WhenExceeded)>
+        {
+            ["motion"] = (RateBudgets.Default.Motion, "drop"),
+            ["control"] = (RateBudgets.Default.Control, "close"),
+            ["keyboard"] = (RateBudgets.Default.Keyboard, "close"),
+            ["transfer"] = (RateBudgets.Default.Transfer, "close"),
+        };
+
+        Assert.Equal(expected.Keys.Order(), budgets.EnumerateObject().Select(p => p.Name).Where(n => n != "$comment").Order());
+        foreach (var (name, (spec, whenExceeded)) in expected)
+        {
+            var budget = budgets.GetProperty(name);
+            Assert.Equal(spec, new BudgetSpec(budget.GetProperty("burst").GetDouble(), budget.GetProperty("perSecond").GetDouble()));
+            Assert.Equal(whenExceeded, budget.GetProperty("whenExceeded").GetString());
+        }
+    }
+
+    [Fact]
+    public void Every_client_message_type_has_the_rule_the_contract_defines()
+    {
+        var table = Fixtures.GetProperty("clientMessageTypes").EnumerateObject().Where(p => p.Name != "$comment").ToList();
+
+        Assert.Equal(MessagePolicy.ByType.Keys.Order(), table.Select(p => p.Name).Order());
+        foreach (var entry in table)
+        {
+            var rule = MessagePolicy.ByType[entry.Name];
+            Assert.Equal(entry.Value.GetProperty("budget").GetString(), rule.Budget.ToString().ToLowerInvariant());
+            Assert.Equal(entry.Value.GetProperty("maxBytes").GetInt32(), rule.MaxBytes);
+            var feature = entry.Value.GetProperty("feature");
+            Assert.Equal(feature.ValueKind == JsonValueKind.Null ? null : feature.GetString(), rule.Feature is { } f ? FeaturePolicy.WireName(f) : null);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(ValidClientMessages))]
+    public void Parsed_messages_map_to_their_type_rule_and_motion_is_exactly_the_lossy_input(string name)
+    {
+        var message = Case("clientToHost", "valid", name).GetProperty("message");
+        var parsed = ClientMessageParser.Parse(Encoding.UTF8.GetBytes(message.GetRawText())).Message!;
+
+        Assert.Equal(message.GetProperty("type").GetString(), MessagePolicy.TypeOf(parsed));
+        Assert.Equal(parsed is InputMessage { IsLossy: true }, MessagePolicy.For(parsed).Budget == MessageBudget.Motion);
+        Assert.Null(MessagePolicy.For(parsed).Feature); // Touchpad input is never gated.
+    }
+
+    [Fact]
+    public void Features_match_the_contract_and_none_is_implemented_yet()
+    {
+        var features = Fixtures.GetProperty("features");
+
+        Assert.Equal(Enum.GetValues<Feature>().Select(FeaturePolicy.WireName), features.GetProperty("known").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(FeaturePolicy.Implemented.Select(FeaturePolicy.WireName), features.GetProperty("implemented").EnumerateArray().Select(e => e.GetString()));
     }
 
     [Fact]

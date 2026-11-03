@@ -23,11 +23,12 @@ export type StopReason =
   | 'replaced'
   | 'unsupported_version'
   | 'protocol_error'
+  | 'feature_unavailable'
 
 export type ConnectionStatus =
   | { kind: 'connecting' }
   | { kind: 'awaiting_approval'; code: string }
-  | { kind: 'ready'; hostName: string }
+  | { kind: 'ready'; hostName: string; secure: boolean; features: readonly string[] }
   | { kind: 'reconnecting'; attempt: number; retryInMs: number }
   | { kind: 'suspended' }
   | { kind: 'stopped'; reason: StopReason }
@@ -350,7 +351,7 @@ export class HostConnection {
         this.attempt = 0
         this.hostHeartbeatMs = message.heartbeatIntervalMs
         this.startHeartbeat()
-        this.setStatus({ kind: 'ready', hostName: message.hostName })
+        this.setStatus({ kind: 'ready', hostName: message.hostName, secure: message.secure, features: message.features })
         break
       case 'pong': {
         const receivedAt = this.now()
@@ -394,6 +395,9 @@ export class HostConnection {
         return
       case CloseCode.protocolError:
         this.stop('protocol_error')
+        return
+      case CloseCode.featureUnavailable:
+        this.stop('feature_unavailable')
         return
       default:
         this.scheduleReconnect()

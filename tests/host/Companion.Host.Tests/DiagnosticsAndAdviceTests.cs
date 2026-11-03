@@ -102,8 +102,8 @@ public sealed class DragPressPlannerTests
 
 public sealed class NetworkAdviceTests
 {
-    private static readonly NetworkProfile Public = new("Home", NetworkCategory.Public);
-    private static readonly NetworkProfile Private = new("Home", NetworkCategory.Private);
+    private static readonly NetworkProfile Public = new("Home", NetworkCategory.Public, Guid.NewGuid());
+    private static readonly NetworkProfile Private = new("Home", NetworkCategory.Private, Guid.NewGuid());
 
     [Fact]
     public void A_public_network_with_a_public_allow_rule_explains_why_it_works_and_the_exposure()

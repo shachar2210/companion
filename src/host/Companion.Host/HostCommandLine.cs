@@ -13,7 +13,8 @@ internal sealed record HostCommandLine(
     string? WebRoot,
     bool Diagnostics = false,
     string? TlsCertificate = null,
-    string? TlsKey = null)
+    string? TlsKey = null,
+    string? StateDirectory = null)
 {
     public const string Usage = """
         Usage: Companion.Host (--tls-cert <file> --tls-key <file> | --insecure-dev-http) [options]
@@ -28,18 +29,25 @@ internal sealed record HostCommandLine(
           --dry-run            Do not inject input; print button events and motion counts instead.
           --diagnostics        Print host-side stalls and slow input calls (see docs/diagnostics.md).
           --web-root <dir>     Directory containing the built web client (default: auto-detect).
+          --state-dir <dir>    Where trusted devices and approved networks are kept, encrypted for this
+                               Windows user (default: %LOCALAPPDATA%\Companion).
           -h, --help           Show this help.
         """;
 
     /// <summary>True when the host serves HTTPS with the given certificate.</summary>
     public bool UsesTls => TlsCertificate is not null;
 
+    /// <summary>The state directory to use: <c>--state-dir</c>, or <c>%LOCALAPPDATA%\Companion</c>.</summary>
+    public string ResolvedStateDirectory => StateDirectory is { } dir
+        ? Path.GetFullPath(dir)
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Companion");
+
     public static bool TryParse(IReadOnlyList<string> args, out HostCommandLine result, out string? error)
     {
         bool insecure = false, dryRun = false, help = false, diagnostics = false;
         IPAddress? address = null;
         var port = CompanionServerOptions.DefaultPort;
-        string? webRoot = null, tlsCertificate = null, tlsKey = null;
+        string? webRoot = null, tlsCertificate = null, tlsKey = null, stateDirectory = null;
         result = new HostCommandLine(false, false, false, null, port, null);
         error = null;
 
@@ -87,6 +95,15 @@ internal sealed record HostCommandLine(
                     }
 
                     break;
+                case "--state-dir":
+                    if (!TryTakeValue(args, ref i, out var stateText))
+                    {
+                        error = "--state-dir needs a directory";
+                        return false;
+                    }
+
+                    stateDirectory = stateText;
+                    break;
                 case "--tls-cert":
                     if (!TryTakeValue(args, ref i, out var certificateFile))
                     {
@@ -129,7 +146,7 @@ internal sealed record HostCommandLine(
             return false;
         }
 
-        result = new HostCommandLine(insecure, dryRun, help, address, port, webRoot, diagnostics, tlsCertificate, tlsKey);
+        result = new HostCommandLine(insecure, dryRun, help, address, port, webRoot, diagnostics, tlsCertificate, tlsKey, stateDirectory);
         return true;
     }
 

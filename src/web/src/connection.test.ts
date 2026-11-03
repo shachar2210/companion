@@ -87,7 +87,7 @@ function ready() {
   const t = setup({ paired: true })
   t.connection.start()
   t.socket().open()
-  t.socket().receive({ type: 'session.ready', sessionId: 's1', hostName: 'DESKTOP-1', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000 })
+  t.socket().receive({ type: 'session.ready', sessionId: 's1', hostName: 'DESKTOP-1', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000, secure: false, features: [] })
   t.socket().sent.length = 0
   return t
 }
@@ -114,8 +114,8 @@ describe('pairing and authentication', () => {
     expect(t.credentials.load()).toMatchObject({ deviceId: CREDENTIAL.deviceId, secret: CREDENTIAL.secret })
     expect(t.connection.getSnapshot().paired).toBe(true)
 
-    t.socket().receive({ type: 'session.ready', sessionId: 's1', hostName: 'DESKTOP-1', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000 })
-    expect(t.status()).toEqual({ kind: 'ready', hostName: 'DESKTOP-1' })
+    t.socket().receive({ type: 'session.ready', sessionId: 's1', hostName: 'DESKTOP-1', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000, secure: false, features: [] })
+    expect(t.status()).toEqual({ kind: 'ready', hostName: 'DESKTOP-1', secure: false, features: [] })
     expect(t.connection.isReady).toBe(true)
   })
 
@@ -149,6 +149,39 @@ describe('pairing and authentication', () => {
     vi.advanceTimersByTime(250)
     t.socket().open()
     expect(t.socket().sent[0]).toMatchObject({ type: 'auth.request' })
+  })
+
+  it('forgets the credential and stays stopped when the PC revokes this device', () => {
+    const t = ready()
+    t.socket().serverClose(4007)
+    vi.advanceTimersByTime(60_000)
+    expect(t.credentials.load()).toBeNull()
+    expect(t.status()).toEqual({ kind: 'stopped', reason: 'revoked' })
+    expect(t.sockets).toHaveLength(1)
+  })
+
+  it('reports the granted transport security and features from session.ready', () => {
+    const t = setup({ paired: true })
+    t.connection.start()
+    t.socket().open()
+    t.socket().receive({ type: 'session.ready', sessionId: 's1', hostName: 'PC', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000, secure: true, features: [] })
+    expect(t.status()).toEqual({ kind: 'ready', hostName: 'PC', secure: true, features: [] })
+  })
+
+  it('stops without reconnecting when the host refuses a feature on this connection', () => {
+    const t = ready()
+    t.socket().serverClose(4009)
+    vi.advanceTimersByTime(60_000)
+    expect(t.status()).toEqual({ kind: 'stopped', reason: 'feature_unavailable' })
+    expect(t.sockets).toHaveLength(1)
+    expect(t.credentials.load()).not.toBeNull()
+  })
+
+  it('reconnects after the host closes LAN access for a network change', () => {
+    const t = ready()
+    t.socket().serverClose(1001)
+    expect(t.status()).toMatchObject({ kind: 'reconnecting', attempt: 1 })
+    expect(t.credentials.load()).not.toBeNull()
   })
 
   it('stops with an update prompt when the host speaks another protocol version', () => {
@@ -247,7 +280,7 @@ describe('input path', () => {
     t.connection.start(TOKEN)
     t.socket().open()
     t.socket().receive({ type: 'pair.approved', deviceId: CREDENTIAL.deviceId, secret: CREDENTIAL.secret })
-    t.socket().receive({ type: 'session.ready', sessionId: 's1', hostName: 'PC', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000 })
+    t.socket().receive({ type: 'session.ready', sessionId: 's1', hostName: 'PC', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000, secure: false, features: [] })
     t.connection.move(1, 1)
     t.connection.scroll(0, 10)
     t.runFrames()
@@ -330,7 +363,7 @@ describe('heartbeat and reconnection', () => {
     expect(t.status()).toEqual({ kind: 'reconnecting', attempt: 2, retryInMs: 500 })
     vi.advanceTimersByTime(500)
     t.socket().open()
-    t.socket().receive({ type: 'session.ready', sessionId: 's2', hostName: 'DESKTOP-1', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000 })
+    t.socket().receive({ type: 'session.ready', sessionId: 's2', hostName: 'DESKTOP-1', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000, secure: false, features: [] })
     t.socket().serverClose(1001)
     expect(t.status()).toEqual({ kind: 'reconnecting', attempt: 1, retryInMs: 250 })
   })

@@ -17,5 +17,9 @@ internal static class SecureTokens
     public static bool FixedTimeEquals(string expected, string actual) =>
         CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(expected), Encoding.UTF8.GetBytes(actual));
 
+    /// <summary>True for a base64url string of 16-128 characters, the shape of every id and secret the host issues.</summary>
+    public static bool IsToken(string? value) =>
+        value is { Length: >= 16 and <= 128 } && value.All(c => c is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z') or (>= '0' and <= '9') or '-' or '_');
+
     public static byte[] Hash(string secret) => SHA256.HashData(Encoding.UTF8.GetBytes(secret));
 }

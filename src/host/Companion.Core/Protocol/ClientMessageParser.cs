@@ -194,7 +194,7 @@ public static class ClientMessageParser
             if (root.TryGetProperty(name, out var element) && element.ValueKind == JsonValueKind.String)
             {
                 var value = element.GetString()!.Trim();
-                if (value.Length >= 1 && value.Length <= maxLength && value.EnumerateRunes().All(IsDisplayable))
+                if (value.Length >= 1 && value.Length <= maxLength && value.EnumerateRunes().All(DisplayText.IsDisplayable))
                 {
                     return value;
                 }
@@ -211,15 +211,5 @@ public static class ClientMessageParser
 
         private static bool IsBase64UrlChar(char c) =>
             c is (>= 'A' and <= 'Z') or (>= 'a' and <= 'z') or (>= '0' and <= '9') or '-' or '_';
-
-        private static bool IsDisplayable(Rune rune) =>
-            rune != Rune.ReplacementChar
-            && Rune.GetUnicodeCategory(rune) is not (UnicodeCategory.Control
-                or UnicodeCategory.Format
-                or UnicodeCategory.LineSeparator
-                or UnicodeCategory.ParagraphSeparator
-                or UnicodeCategory.Surrogate
-                or UnicodeCategory.PrivateUse
-                or UnicodeCategory.OtherNotAssigned);
     }
 }

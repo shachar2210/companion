@@ -155,6 +155,9 @@ try {
       throw new Error(`expected a secure HTTPS page with the HTTPS badge, got ${JSON.stringify(transport)}`)
     }
     pass(`served over HTTPS as ${host.hostName} with a certificate Chrome trusts; socket over wss; badge shows HTTPS`)
+    // Paired over HTTPS: the device is saved, encrypted, in the check's throwaway state directory.
+    await poll(() => existsSync(join(host.stateDir, 'trusted-devices.dpapi')), 'the encrypted trusted-device file')
+    pass('the device paired over HTTPS is kept in the encrypted trust store (temporary state directory)')
   } else if (transport.badge !== 'DEV · HTTP') {
     throw new Error(`expected the DEV · HTTP badge, got ${JSON.stringify(transport.badge)}`)
   }

@@ -10,10 +10,24 @@ then make both sides pass.
 
 - UTF-8 JSON text frames, one message per frame. Binary frames are rejected (close `1003`).
 - Every message has `"v": 1` and a `"type"`. Unknown fields are ignored; unknown types are errors.
-- Client messages are at most **1024 bytes** (close `1009` otherwise) and at most 4 levels deep.
+- **Size (M1.0a).** Before authentication the host reads at most **1024 bytes** per frame. An
+  authenticated session may send frames up to **32 KB**, but every message must also fit its own
+  type's limit (`clientMessageTypes` in the fixtures); today every type allows 1024 bytes, so
+  nothing larger is accepted yet. Too big → close `1009`. At most 4 levels deep.
 - Numbers must be finite. Pointer deltas: |dx|, |dy| ≤ 4096. Scroll deltas: |dx|, |dy| ≤ 12000.
-- Rate limits (per connection, defaults): motion/scroll 250 msg/s, burst 250, **dropped** when
-  exceeded; everything else 30 msg/s, burst 60, connection **closed** (`4008`) when exceeded.
+- **Separate rate budgets** per connection (`budgets` in the fixtures). Each budget is its own
+  token bucket, so no category can use up another's:
+
+  | budget | messages | burst | per second | over budget |
+  |---|---|---|---|---|
+  | motion | `input.pointer.move`, `input.scroll`, `input.zoom` | 250 | 250 | **dropped** |
+  | control | hello, `ping`, `input.button`, `input.drag_start`, `input.release_all` | 60 | 30 | session **closed** (`4008`) |
+  | keyboard | reserved for M1.2 | 120 | 60 | session closed (`4008`) |
+  | transfer | reserved for M1.1 | 16 | 4 | session closed (`4008`) |
+
+  Closing instead of dropping keeps the reliable-message guarantee: closing releases every button.
+- **Order of checks** for each message: parse and validate, then size for its type, then the
+  feature it needs, then its budget.
 
 ## Session flow
 
@@ -54,7 +68,7 @@ unassigned characters, because it is shown in the PC's approval prompt.
 |---|---|
 | `pair.pending` | `code`: six digits, also shown on the PC; `expiresInMs` |
 | `pair.approved` | `deviceId`, `secret`: the device credential, sent exactly once |
-| `session.ready` | `sessionId`, `hostName`, `heartbeatIntervalMs`, `idleTimeoutMs` |
+| `session.ready` | `sessionId`, `hostName`, `heartbeatIntervalMs`, `idleTimeoutMs`; `secure`: true over TLS (HTTPS/WSS); `features`: the optional features the host granted (`keyboard`, `clipboard`), **always empty in M1.0a** |
 | `pong` | `t`: echoed from the ping; host timing for [diagnostics](diagnostics.md): `receivedAt`, `sentAt` (host monotonic ms; only differences matter), `maxGapMs` (longest silence from this client), `maxStallMs` (longest host stall), `maxInputMs` (slowest SendInput call), all since the previous pong |
 
 ## Semantics
@@ -77,12 +91,22 @@ unassigned characters, because it is shown in the PC's approval prompt.
   link. Either way the host releases held buttons.
 - **One controller.** A new authenticated session replaces the previous one (`4006`); the replaced
   client must not reconnect automatically, or two tabs or phones would keep taking control from each other.
+- **Features (M1.0a).** The host grants a feature only when all three hold: the session runs over
+  TLS, the device was paired over TLS, and the connection comes from this PC or from the LAN on an
+  approved network. The development transport never gets one, not even on loopback. Each client
+  message type declares the feature it needs (`clientMessageTypes`); every touchpad message needs
+  none. A message that needs a feature the session lacks closes it with `4009`. No message type
+  needs a feature yet; the first will come with M1.1.
+- **Head-of-line blocking.** All messages share one TCP connection, so a large frame delays the ones
+  behind it. The 32 KB frame cap and the transfer budget (at most ~128 KB/s sustained) bound that
+  delay; M1.1's client will also send transfer parts only while its socket buffer is below 8 KB, as
+  it already does for motion.
 
 ## Close codes
 
 | code | meaning | client behavior |
 |---|---|---|
-| 1001 | host shutting down | reconnect with backoff |
+| 1001 | host shutting down, or LAN access closed because the PC's network changed | reconnect with backoff |
 | 1003 / 1009 | binary frame / message too big | (client bug) |
 | 4000 | protocol error | stop; offer "Try again" |
 | 4001 | unsupported protocol version | stop; offer "Reload" |
@@ -93,6 +117,7 @@ unassigned characters, because it is shown in the PC's approval prompt.
 | 4006 | another session took control | stop; offer "Take control" |
 | 4007 | access revoked on the PC | forget credential; ask to pair |
 | 4008 | rate limited | reconnect with backoff |
+| 4009 | feature not available on this connection | stop; offer "Reconnect" |
 | other / abnormal (1006) | network loss | reconnect with backoff (250 ms → 5 s, jittered) |
 
 ## Versioning
@@ -104,5 +129,6 @@ and the client shows "Update needed" instead of guessing.
 Additive changes stay in v1 while host and client ship together: new fields (receivers ignore
 unknown fields) and new client message types, because a page always comes from a host at least as new
 as itself, and a stale page only sends types its host already knows. M0.5 added `input.zoom`,
-`input.drag_start` and the pong timing fields this way. A bump becomes necessary once clients can be newer than hosts (e.g. a
+`input.drag_start` and the pong timing fields this way; M1.0a added `secure`, `features`, `4009` and
+the per-type limits. A bump becomes necessary once clients can be newer than hosts (e.g. a
 separately hosted client, see [https-trusted-origin.md](https-trusted-origin.md)).

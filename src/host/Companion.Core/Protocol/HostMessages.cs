@@ -20,8 +20,13 @@ public sealed record PairApprovedMessage(string DeviceId, string Secret) : HostM
     public override string ToString() => $"PairApproved {{ DeviceId = {DeviceId}, Secret = *** }}";
 }
 
-/// <summary>The connection is authenticated and owns input. The client may now send input messages.</summary>
-public sealed record SessionReadyMessage(string SessionId, string HostName, int HeartbeatIntervalMs, int IdleTimeoutMs)
+/// <summary>
+/// The connection is authenticated and owns input. The client may now send input messages.
+/// <paramref name="Secure"/> is true when the session runs over TLS; <paramref name="Features"/> lists the
+/// optional features the host granted (wire names, see <see cref="FeaturePolicy"/>).
+/// </summary>
+public sealed record SessionReadyMessage(
+    string SessionId, string HostName, int HeartbeatIntervalMs, int IdleTimeoutMs, bool Secure, IReadOnlyList<string> Features)
     : HostMessage("session.ready");
 
 /// <summary>

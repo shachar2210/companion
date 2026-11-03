@@ -126,7 +126,8 @@ nothing renews unattended.
     publishes the PC's private IP.
 - **Renewal tooling:** it depends on WSL and acme.sh, and the token sits in acme.sh's environment
   while a renewal runs (readable only by the WSL user).
-- **Not yet built (M1.0a):** pairing trust is still in memory (restarting the host means pairing
-  again); no feature gating; no new message limits. Keyboard and clipboard are not part of S1.
+- **Built in M1.0a** (branch `m1.0a-foundation`): persistent DPAPI trust for devices paired over
+  HTTPS, per-device revoke, feature gating, per-type message limits and budgets, approved networks.
+  Keyboard and clipboard are still not built.
 - **Not yet built (M1.0b):** built-in renewal, with the token protected by DPAPI and the certificate
-  swapped without a restart; A-record updates when the IP changes; approved networks.
+  swapped without a restart; A-record updates when the IP changes.

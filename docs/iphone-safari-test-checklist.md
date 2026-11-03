@@ -1,4 +1,4 @@
-# Manual test checklist: iPhone Safari (M0, M0.5)
+# Manual test checklist: iPhone Safari (M0, M0.5, S1, M1.0a)
 
 Run on a real iPhone and a real Windows PC on the same trusted Wi-Fi. Record the iOS and Safari
 versions, PC model, Windows version and the network (router, 2.4/5 GHz). Mark each item pass, fail
@@ -97,7 +97,7 @@ interruption, then check on the PC that **no mouse button is still held** (click
 
 - [ ] Turn Wi-Fi off on the phone mid-drag → PC releases the button within ~7 s; phone shows "Connection lost".
 - [ ] Turn Wi-Fi back on → reconnects automatically (or with "Retry now") without pairing.
-- [ ] Quit the host (**Q**) → phone shows reconnecting; restart the host → phone asks to pair again (expected in M0).
+- [ ] Quit the host (**Q**) → phone shows reconnecting; restart the host → phone asks to pair again (expected with the development transport; over HTTPS it reconnects without pairing, see §8c).
 - [ ] Open the page in a second Safari tab → first tab shows "Another device took control" and does not grab control back automatically; "Take control" works.
 - [ ] **R** on the PC → phone shows "Access revoked".
 
@@ -130,9 +130,31 @@ validity and "DNS … points to this PC".
 - [ ] Reloading reconnects without pairing again.
 - [ ] With iCloud Private Relay on, and again off: the page loads and connects.
 
+## 8c. Trust, revocation and approved networks (M1.0a)
+
+Run the host with the certificate, as in §8b. The phone's credential from S1 is not in the new
+trust store, so the first connection asks to pair again (expected, once).
+
+- [ ] First start on your home Wi-Fi: the console asks "Allow phones on "<network>" …?". **Y**, then the
+      QR code appears and the startup lines say "Phones allowed on the approved network …".
+- [ ] Pair; the touchpad quick pass (§2, §2b, §2c, §2d) feels unchanged.
+- [ ] Quit the host (**Q**), start it again: **no network question**, and the phone reconnects (reload
+      the page or tap Retry) **without pairing**. The status bar shows Connected and the HTTPS badge.
+- [ ] **D** lists the phone with a number, "last used" and "trusted until" (about 90 days ahead).
+- [ ] **X**, then its number: the phone shows "Access revoked" at once, and reloading it asks to pair
+      (it does not reconnect by itself). Pair again.
+- [ ] Optional, if you have a second phone or browser: pair it, revoke only one with **X**, and check
+      the other keeps working.
+- [ ] Optional network change: with the phone connected, switch the PC to another Wi-Fi (or a phone
+      hotspot) or turn Wi-Fi off. The console says "Network changed … LAN access is closed" and the
+      phone disconnects. Switch back to home Wi-Fi: within a few seconds "Network verified again"
+      (same address) and the phone reconnects; or, with a new address, restart the host.
+- [ ] Optional: start the host on a network you don't approve (answer **N**): the console says it listens
+      on this PC only, and the phone can't connect.
+
 ## 9. Known limits (expected, not failures)
 
-Unencrypted HTTP; pairing lost when the host restarts; a new IP means a new origin (pair again);
+Development transport: unencrypted HTTP, pairing lost when the host restarts. A new IP means a new origin (pair again);
 no keyboard, media keys, context actions or transfers yet; elevated windows and UAC prompts don't accept injected input.
 
 ## Report template

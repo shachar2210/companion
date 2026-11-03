@@ -4,13 +4,13 @@ using System.Text.Json.Serialization.Metadata;
 using Companion.Core.Input;
 using Companion.Core.Pairing;
 using Companion.Core.Protocol;
-using Companion.Core.RateLimiting;
 
 namespace Companion.Host;
 
 /// <summary>
-/// One phone WebSocket connection: protocol state machine, authentication, heartbeat, rate limit and
-/// input forwarding. Phases: awaiting hello -> (awaiting approval) -> active -> closing.
+/// One phone WebSocket connection: protocol state machine, authentication, heartbeat, message limits,
+/// rate budgets, feature gating and input forwarding. Phases: awaiting hello -> (awaiting approval) ->
+/// active -> closing.
 /// Whatever ends the connection (close, error, idle timeout, replacement, revocation, shutdown),
 /// the input lease is disposed, which releases every button this session pressed.
 /// </summary>
@@ -28,8 +28,7 @@ public sealed class ControlConnection
     private readonly HostStallMonitor _stalls;
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private readonly CancellationTokenSource _receiveDeadline = new();
-    private readonly TokenBucket _motionBudget;
-    private readonly TokenBucket _controlBudget;
+    private readonly MessageGate _messageGate;
     private readonly byte[] _discard = new byte[1024];
     private readonly Lock _gate = new();
 
@@ -37,6 +36,7 @@ public sealed class ControlConnection
     private InputLease? _lease;
     private PairingAttempt? _attempt;
     private TrustedDevice? _device;
+    private IReadOnlySet<Feature> _features = new HashSet<Feature>();
     private long _lastSeq;
 
     // Diagnostics reported in each pong; only touched by the receive loop.
@@ -47,6 +47,7 @@ public sealed class ControlConnection
     internal ControlConnection(
         WebSocket socket,
         string remoteAddress,
+        bool viaLan,
         CompanionServerOptions options,
         SessionManager sessions,
         PairingService pairing,
@@ -57,6 +58,7 @@ public sealed class ControlConnection
     {
         _socket = socket;
         RemoteAddress = remoteAddress;
+        ViaLan = viaLan;
         _options = options;
         _sessions = sessions;
         _pairing = pairing;
@@ -65,8 +67,7 @@ public sealed class ControlConnection
         _clock = clock;
         _stalls = stalls;
         _pongWindowStart = clock.Now();
-        _motionBudget = new TokenBucket(options.MotionRateBurst, options.MotionRatePerSecond, time);
-        _controlBudget = new TokenBucket(options.ControlRateBurst, options.ControlRatePerSecond, time);
+        _messageGate = new MessageGate(options.Budgets, time);
     }
 
     private enum Phase
@@ -78,6 +79,9 @@ public sealed class ControlConnection
     }
 
     public string RemoteAddress { get; }
+
+    /// <summary>True when the connection arrived on the LAN listener rather than from this PC.</summary>
+    public bool ViaLan { get; }
 
     /// <summary>The authenticated device, once the connection has become active.</summary>
     public TrustedDevice? Device
@@ -101,11 +105,18 @@ public sealed class ControlConnection
     {
         _sessions.Track(this);
         _receiveDeadline.CancelAfter(_options.HelloTimeout);
-        var buffer = new byte[ProtocolConstants.MaxClientMessageBytes];
+        // Strict before authentication: at most 1 KB is read. Only an active session gets the larger
+        // buffer, and each message must still fit its own type's limit (checked after parsing).
+        var buffer = new byte[ProtocolConstants.PreAuthFrameBytes];
         try
         {
             while (true)
             {
+                if (buffer.Length < ProtocolConstants.MaxFrameBytes && IsActive)
+                {
+                    buffer = new byte[ProtocolConstants.MaxFrameBytes];
+                }
+
                 var (kind, length) = await ReceiveMessageAsync(buffer);
                 var receivedAt = _clock.Now();
                 switch (kind)
@@ -175,6 +186,17 @@ public sealed class ControlConnection
         _ = SendCloseAsync((WebSocketCloseStatus)closeCode, reason);
     }
 
+    private bool IsActive
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _phase == Phase.Active;
+            }
+        }
+    }
+
     private bool IsClosing
     {
         get
@@ -197,25 +219,29 @@ public sealed class ControlConnection
         }
 
         var message = result.Message!;
-        if (message is InputMessage { IsLossy: true })
-        {
-            if (!_motionBudget.TryTake())
-            {
-                DroppedMessages++;
-                return;
-            }
-        }
-        else if (!_controlBudget.TryTake())
-        {
-            // Never drop a reliable message: closing releases every button instead.
-            RequestClose(CloseCodes.RateLimited, "too many messages");
-            return;
-        }
-
         Phase phase;
+        IReadOnlySet<Feature> features;
         lock (_gate)
         {
             phase = _phase;
+            features = _features;
+        }
+
+        switch (_messageGate.Admit(message, data.Length, features))
+        {
+            case Admission.Drop:
+                DroppedMessages++;
+                return;
+            case Admission.TooLarge:
+                RequestClose((int)WebSocketCloseStatus.MessageTooBig, "message too large for its type");
+                return;
+            case Admission.FeatureUnavailable:
+                RequestClose(CloseCodes.FeatureUnavailable, "this feature is not available on this connection");
+                return;
+            case Admission.RateLimited:
+                // Never drop a reliable message: closing releases every button instead.
+                RequestClose(CloseCodes.RateLimited, "too many messages");
+                return;
         }
 
         switch (phase, message)
@@ -368,7 +394,14 @@ public sealed class ControlConnection
                         return; // The phone left before approval landed; don't create an orphan device.
                     }
 
-                    var credential = _devices.Add(attempt.DeviceName);
+                    // Only a device paired over TLS counts as paired securely (and is ever saved).
+                    var credential = _devices.TryAdd(attempt.DeviceName, pairedSecurely: _options.Tls is not null);
+                    if (credential is null)
+                    {
+                        RequestClose(CloseCodes.PairingDenied, "this PC already trusts the maximum number of devices");
+                        return;
+                    }
+
                     await ActivateAsync(credential.Device, new PairApprovedMessage(credential.Device.DeviceId, credential.Secret));
                     break;
                 case PairingDecision.Denied:
@@ -424,13 +457,35 @@ public sealed class ControlConnection
             _phase = Phase.Active;
             _device = device;
             _lease = lease;
+            _features = FeaturePolicy.Grant(new SessionSecurity(
+                EncryptedTransport: _options.Tls is not null,
+                DevicePairedSecurely: device.PairedSecurely,
+                NetworkApproved: !ViaLan || _options.LanGate?.IsOpen == true));
+        }
+
+        // Revocation removes the device first, then closes its sessions. Checking again after _device is
+        // set means a revoke that raced with this authentication cannot leave the session running.
+        if (!_devices.IsTrusted(device.DeviceId))
+        {
+            RequestClose(CloseCodes.Revoked, "access was revoked on the PC");
+            return;
+        }
+
+        // Likewise for LAN access: a LAN connection accepted just before the gate closed may have missed
+        // the sweep that closed the others.
+        if (ViaLan && _options.LanGate?.IsOpen != true)
+        {
+            RequestClose((int)WebSocketCloseStatus.EndpointUnavailable, "LAN access is closed");
+            return;
         }
 
         var ready = new SessionReadyMessage(
             $"s{lease.Id}",
             _options.HostName,
             (int)_options.HeartbeatInterval.TotalMilliseconds,
-            (int)_options.IdleTimeout.TotalMilliseconds);
+            (int)_options.IdleTimeout.TotalMilliseconds,
+            Secure: _options.Tls is not null,
+            Features: [.. _features.Select(FeaturePolicy.WireName).Order(StringComparer.Ordinal)]);
         await SendAsync(ready, Json.SessionReadyMessage);
     }
 

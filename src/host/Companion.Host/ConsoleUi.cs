@@ -7,7 +7,14 @@ using QRCoder;
 
 namespace Companion.Host;
 
-internal sealed record ConsoleCommands(Action NewPairingCode, Action ListDevices, Action RevokeAll, Action Quit);
+internal sealed record ConsoleCommands(
+    Action NewPairingCode,
+    Func<IReadOnlyList<TrustedDevice>> TrustedDevices,
+    Action<IReadOnlyList<TrustedDevice>> ShowDevices,
+    Action<TrustedDevice> RevokeDevice,
+    Action RevokeAll,
+    Action ForgetNetworks,
+    Action Quit);
 
 /// <summary>
 /// The M0 developer console: security banner, pairing QR code, approval prompts and single-key
@@ -18,11 +25,12 @@ internal sealed record ConsoleCommands(Action NewPairingCode, Action ListDevices
 /// </summary>
 internal sealed class ConsoleUi
 {
-    private const string Keys = "Keys: [P] new pairing code   [D] devices   [R] revoke all   [Q] quit";
+    private const string Keys = "Keys: [P] new pairing code   [D] devices   [X] revoke one   [R] revoke all   [F] forget networks   [Q] quit";
 
     private readonly Lock _gate = new();
     private readonly List<PairingAttempt> _approvals = [];
     private readonly BlockingCollection<Action> _output = [];
+    private IReadOnlyList<TrustedDevice>? _revokeChoices;
 
     public ConsoleUi()
     {
@@ -139,7 +147,8 @@ internal sealed class ConsoleUi
         Console.WriteLine();
     });
 
-    public void ShowDevices(IReadOnlyList<TrustedDevice> devices, string? activeDeviceId) => Post(() =>
+    /// <summary>Numbered list of trusted devices; the numbers are what [X] asks for.</summary>
+    public void ShowDevices(IReadOnlyList<TrustedDevice> devices, string? activeDeviceId, string? storeLocation) => Post(() =>
     {
         if (devices.Count == 0)
         {
@@ -147,13 +156,46 @@ internal sealed class ConsoleUi
             return;
         }
 
-        foreach (var device in devices)
+        Console.WriteLine(storeLocation is null
+            ? "  Trusted devices (in memory only, forgotten when the host stops):"
+            : $"  Trusted devices (kept in {storeLocation}):");
+        for (var i = 0; i < devices.Count; i++)
         {
-            var active = device.DeviceId == activeDeviceId ? "  [connected]" : string.Empty;
-            var until = device.ExpiresAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
-            Console.WriteLine($"  • {device.Name} (trusted until {until}){active}");
+            var device = devices[i];
+            var active = device.DeviceId == activeDeviceId ? "   [connected]" : string.Empty;
+            var until = storeLocation is null
+                ? device.ExpiresAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture)
+                : device.ExpiresAt.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            var lastUsed = device.LastSeenAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+            Console.WriteLine($"  {i + 1}. {device.Name}   last used {lastUsed}, trusted until {until}{active}");
         }
     });
+
+    /// <summary>Shown instead of a QR code when every device slot is taken.</summary>
+    public void ShowDeviceLimit(int capacity) =>
+        Warn($"  This PC already trusts {capacity} devices, the most it allows. Revoke one with X, then press P to pair another.");
+
+    /// <summary>
+    /// Asks a yes/no question before the command loop starts (reads the console directly). Anything
+    /// but Y, including a closed input, is "no".
+    /// </summary>
+    public bool AskYesNo(string question)
+    {
+        Post(() => Write(ConsoleColor.Cyan, $"{question}  [Y] yes   [N] no\n"));
+        Flush();
+        while (ReadKey() is { } key)
+        {
+            switch (char.ToLowerInvariant(key))
+            {
+                case 'y':
+                    return true;
+                case 'n':
+                    return false;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>Queues an approval prompt. Prompts are answered one at a time with Y/N.</summary>
     public void OnPairingRequested(PairingAttempt attempt)
@@ -195,9 +237,34 @@ internal sealed class ConsoleUi
     private void Handle(char key, ConsoleCommands commands)
     {
         PairingAttempt? pending;
+        IReadOnlyList<TrustedDevice>? choices;
         lock (_gate)
         {
             pending = _approvals.FirstOrDefault();
+            choices = _revokeChoices;
+            _revokeChoices = null;
+        }
+
+        if (choices is not null)
+        {
+            // The key after X picks a device by its number in the list shown then.
+            if (key is >= '1' and <= '9' && key - '1' < choices.Count)
+            {
+                commands.RevokeDevice(choices[key - '1']);
+            }
+            else if (key is not ('\r' or '\n'))
+            {
+                Info("  Revoke cancelled.");
+            }
+            else
+            {
+                lock (_gate)
+                {
+                    _revokeChoices = choices; // Redirected input: the newline after X is not a choice.
+                }
+            }
+
+            return;
         }
 
         switch (key)
@@ -212,10 +279,29 @@ internal sealed class ConsoleUi
                 commands.NewPairingCode();
                 break;
             case 'd':
-                commands.ListDevices();
+                commands.ShowDevices(commands.TrustedDevices());
+                break;
+            case 'x':
+                var devices = commands.TrustedDevices();
+                if (devices.Count == 0)
+                {
+                    Info("  No paired devices.");
+                    break;
+                }
+
+                commands.ShowDevices(devices);
+                Post(() => Write(ConsoleColor.Cyan, $"  Revoke which device? Press 1-{devices.Count} (any other key cancels).\n"));
+                lock (_gate)
+                {
+                    _revokeChoices = devices;
+                }
+
                 break;
             case 'r':
                 commands.RevokeAll();
+                break;
+            case 'f':
+                commands.ForgetNetworks();
                 break;
             case 'q':
                 Info("Stopping…");

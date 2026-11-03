@@ -25,7 +25,8 @@ public sealed record LanEndpoint(IPAddress Address, int PrefixLength, string Int
     public static LanEndpoint From(NetworkCandidate candidate) =>
         new(candidate.Address, candidate.PrefixLength, candidate.InterfaceName, candidate.InterfaceId);
 
-    public bool IsLoopback => IPAddress.IsLoopback(Address);
+    /// <summary>The loopback-only endpoint (127.0.0.1): no LAN listener. Tests use other 127.x addresses as a stand-in LAN.</summary>
+    public bool IsLoopback => Address.Equals(IPAddress.Loopback);
 
     public bool AllowsPeer(IPAddress? remote)
     {

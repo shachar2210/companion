@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net;
 using System.Net.WebSockets;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -80,10 +81,24 @@ internal sealed class HostHarness : IAsyncDisposable
 
     public Uri SocketUri => new($"{(Server.IsSecure ? "wss" : "ws")}://127.0.0.1:{Server.BaseUri.Port}/ws");
 
+    /// <summary>The stand-in LAN listener (127.0.0.2) of a host started with <see cref="StartWithLanAsync"/>.</summary>
+    public Uri LanSocketUri => new($"ws://{LanAddress}:{Server.BaseUri.Port}/ws");
+
     /// <summary>What a browser sends: the page's own origin (the certificate's name over HTTPS).</summary>
     public string Origin => Server.IsSecure
         ? $"https://{Server.BaseUri.Host}:{Server.BaseUri.Port}"
         : $"http://127.0.0.1:{Server.BaseUri.Port}";
+
+    /// <summary>127.0.0.2 plays the LAN address: the server treats it as its LAN listener, gated by <paramref name="gate"/>.</summary>
+    public static readonly IPAddress LanAddress = IPAddress.Parse("127.0.0.2");
+
+    public static Task<HostHarness> StartWithLanAsync(ILanGate gate, Func<CompanionServerOptions, CompanionServerOptions>? configure = null) =>
+        StartAsync(o => (configure?.Invoke(o) ?? o) with
+        {
+            Endpoint = new LanEndpoint(LanAddress, 8, "test LAN", "test-adapter"),
+            Port = FreePort(),
+            LanGate = gate,
+        });
 
     public static async Task<HostHarness> StartAsync(Func<CompanionServerOptions, CompanionServerOptions>? configure = null)
     {
@@ -107,10 +122,14 @@ internal sealed class HostHarness : IAsyncDisposable
 
     public Task<PhoneClient> ConnectAsync() => PhoneClient.ConnectAsync(SocketUri, Origin, ServerCertificate);
 
+    /// <summary>Connects through the LAN listener, as a phone on the network would.</summary>
+    public Task<PhoneClient> ConnectViaLanAsync() =>
+        PhoneClient.ConnectAsync(LanSocketUri, $"http://{LanAddress}:{Server.BaseUri.Port}", ServerCertificate);
+
     /// <summary>Pairs a new phone through the full approval flow; returns it in the ready state.</summary>
-    public async Task<PairedPhone> PairAsync(string deviceName = "Test phone")
+    public async Task<PairedPhone> PairAsync(string deviceName = "Test phone", bool viaLan = false)
     {
-        var phone = await ConnectAsync();
+        var phone = viaLan ? await ConnectViaLanAsync() : await ConnectAsync();
         var ticket = Server.Pairing.IssueTicket();
         await phone.SendAsync(new { v = 1, type = "pair.request", token = ticket.Token, deviceName });
 
@@ -124,18 +143,35 @@ internal sealed class HostHarness : IAsyncDisposable
         Assert.Equal("pair.approved", approved.GetProperty("type").GetString());
         var ready = await phone.ReceiveAsync();
         Assert.Equal("session.ready", ready.GetProperty("type").GetString());
+        phone.Ready = ready;
 
         return new PairedPhone(phone, approved.GetProperty("deviceId").GetString()!, approved.GetProperty("secret").GetString()!);
     }
 
     /// <summary>Reconnects an already-paired device; returns it in the ready state.</summary>
-    public async Task<PhoneClient> AuthenticateAsync(string deviceId, string secret)
+    public async Task<PhoneClient> AuthenticateAsync(string deviceId, string secret, bool viaLan = false)
     {
-        var phone = await ConnectAsync();
+        var phone = viaLan ? await ConnectViaLanAsync() : await ConnectAsync();
         await phone.SendAsync(new { v = 1, type = "auth.request", deviceId, secret });
         var ready = await phone.ReceiveAsync();
         Assert.Equal("session.ready", ready.GetProperty("type").GetString());
+        phone.Ready = ready;
         return phone;
+    }
+
+    /// <summary>Sends <c>auth.request</c> and returns the close code (for credentials the host must refuse).</summary>
+    public async Task<int?> AuthenticateExpectingCloseAsync(string deviceId, string secret)
+    {
+        await using var phone = await ConnectAsync();
+        await phone.SendAsync(new { v = 1, type = "auth.request", deviceId, secret });
+        return await phone.ReceiveCloseAsync();
+    }
+
+    private static int FreePort()
+    {
+        using var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        return ((IPEndPoint)probe.LocalEndpoint).Port;
     }
 
     public async ValueTask DisposeAsync() => await Server.DisposeAsync();
@@ -152,6 +188,9 @@ internal sealed class PhoneClient : IAsyncDisposable
     private PhoneClient(ClientWebSocket socket) => _socket = socket;
 
     public WebSocketState State => _socket.State;
+
+    /// <summary>The <c>session.ready</c> message, once authenticated through the harness.</summary>
+    public JsonElement Ready { get; set; }
 
     public static async Task<PhoneClient> ConnectAsync(Uri uri, string? origin, X509Certificate2? trustedServerCertificate = null)
     {

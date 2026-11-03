@@ -127,6 +127,15 @@ public sealed class PairingService(TimeProvider time, TimeSpan ticketLifetime)
         }
     }
 
+    /// <summary>Invalidates the current ticket (the QR code); attempts already waiting for a decision stay.</summary>
+    public void InvalidateTicket()
+    {
+        lock (_gate)
+        {
+            _ticket = null;
+        }
+    }
+
     /// <summary>Invalidates the current ticket and cancels every pending attempt.</summary>
     public void Reset()
     {

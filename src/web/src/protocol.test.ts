@@ -20,6 +20,23 @@ describe('protocol v1 contract (src/shared/protocol/fixtures/protocol-v1.json)',
     expect(MAX_SCROLL_DELTA).toBe(12000)
   })
 
+  it('lists every client message type this page sends in the host message table', () => {
+    const sent = new Set(fixtures.clientToHost.valid.map((c) => c.message.type))
+    expect([...sent].sort()).toEqual(Object.keys(fixtures.clientMessageTypes).filter((k) => k !== '$comment').sort())
+  })
+
+  it('keeps every current message within 1 KB, ungated, and grants no features yet', () => {
+    for (const [type, rule] of Object.entries(fixtures.clientMessageTypes)) {
+      if (type === '$comment' || typeof rule === 'string') continue
+      expect(rule.maxBytes, type).toBeLessThanOrEqual(fixtures.limits.preAuthFrameBytes)
+      expect(rule.feature, type).toBeNull()
+    }
+    expect(fixtures.features.implemented).toEqual([])
+    for (const { message } of fixtures.hostToClient.valid.filter((c) => c.message.type === 'session.ready')) {
+      expect((message as { features: unknown[] }).features).toEqual([])
+    }
+  })
+
   it.each(fixtures.hostToClient.valid)('accepts host message: $name', ({ message }) => {
     expect(parseHostMessage(JSON.stringify(message))).toEqual({ ok: true, message: withoutVersion(message) })
   })

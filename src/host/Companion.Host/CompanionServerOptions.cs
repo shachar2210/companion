@@ -1,8 +1,10 @@
 using Companion.Core.Networking;
+using Companion.Core.Pairing;
+using Companion.Core.Protocol;
 
 namespace Companion.Host;
 
-/// <summary>Host configuration. Defaults are the M0 values; tests shorten the timeouts.</summary>
+/// <summary>Host configuration. Tests shorten the timeouts.</summary>
 public sealed record CompanionServerOptions
 {
     public const int DefaultPort = 47615;
@@ -35,10 +37,21 @@ public sealed record CompanionServerOptions
 
     public TimeSpan PairingTicketLifetime { get; init; } = TimeSpan.FromMinutes(5);
 
-    /// <summary>M0 keeps trust in memory only; it also ends when the host exits.</summary>
-    public TimeSpan DeviceTrustLifetime { get; init; } = TimeSpan.FromHours(12);
+    /// <summary>
+    /// Where devices paired over HTTPS are kept across restarts. Used only with <see cref="Tls"/>: the
+    /// development transport never reads or writes it, so a credential that crossed the network in clear
+    /// text never becomes persistent trust. Null keeps HTTPS trust in memory only.
+    /// </summary>
+    public IDeviceStore? DeviceStore { get; init; }
 
-    public int MaxTrustedDevices { get; init; } = 4;
+    /// <summary>Trust lifetime and device limit; null picks <see cref="DeviceTrustPolicy.Persistent"/> with TLS, else <see cref="DeviceTrustPolicy.Development"/>.</summary>
+    public DeviceTrustPolicy? DeviceTrust { get; init; }
+
+    /// <summary>
+    /// Whether connections on the LAN listener are allowed right now (approved network, verified).
+    /// Connections from this PC (loopback listener) never depend on it. Null keeps the LAN closed.
+    /// </summary>
+    public ILanGate? LanGate { get; init; }
 
     /// <summary>Concurrent WebSocket connections, authenticated or not.</summary>
     public int MaxConnections { get; init; } = 8;
@@ -48,18 +61,10 @@ public sealed record CompanionServerOptions
     public TimeSpan CloseHandshakeTimeout { get; init; } = TimeSpan.FromSeconds(2);
 
     /// <summary>
-    /// Per-connection budget for lossy messages (motion, scroll): burst size and sustained rate.
-    /// Over budget, these are dropped. A 120 Hz client uses about half of the sustained rate.
+    /// Per-connection rate budgets (see <see cref="RateBudgets"/>): motion is dropped when over budget;
+    /// control, keyboard and transfer each have their own budget and close the session when exceeded,
+    /// which releases all buttons. A motion flood can never starve a button release, and future typing or
+    /// transfers can never use up the control budget.
     /// </summary>
-    public double MotionRateBurst { get; init; } = 250;
-
-    public double MotionRatePerSecond { get; init; } = 250;
-
-    /// <summary>
-    /// Separate budget for everything else (buttons, release, pings, hello), so a motion flood can
-    /// never starve a button release. Over budget, the session is closed, which releases all buttons.
-    /// </summary>
-    public double ControlRateBurst { get; init; } = 60;
-
-    public double ControlRatePerSecond { get; init; } = 30;
+    public RateBudgets Budgets { get; init; } = RateBudgets.Default;
 }

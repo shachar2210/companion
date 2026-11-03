@@ -66,18 +66,29 @@ public sealed class SessionManager(InputDispatcher dispatcher, int maxConnection
         }
     }
 
-    public void CloseAll(int closeCode, string reason)
+    public void CloseAll(int closeCode, string reason) => CloseWhere(_ => true, closeCode, reason);
+
+    /// <summary>Closes every connection of one device (normally at most one), e.g. after revoking it.</summary>
+    public int CloseDevice(string deviceId, int closeCode, string reason) =>
+        CloseWhere(c => c.Device?.DeviceId == deviceId, closeCode, reason);
+
+    /// <summary>Closes every connection that arrived over the LAN, keeping those from this PC.</summary>
+    public int CloseLan(int closeCode, string reason) => CloseWhere(c => c.ViaLan, closeCode, reason);
+
+    private int CloseWhere(Func<ControlConnection, bool> predicate, int closeCode, string reason)
     {
-        ControlConnection[] all;
+        ControlConnection[] matching;
         lock (_gate)
         {
-            all = [.. _connections];
+            matching = [.. _connections.Where(predicate)];
         }
 
-        foreach (var connection in all)
+        foreach (var connection in matching)
         {
             connection.RequestClose(closeCode, reason);
         }
+
+        return matching.Length;
     }
 
     internal void Track(ControlConnection connection)
