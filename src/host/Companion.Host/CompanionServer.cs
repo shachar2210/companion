@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Security;
 using System.Net.WebSockets;
 using Companion.Core.Input;
 using Companion.Core.Pairing;
@@ -9,6 +10,8 @@ using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
@@ -58,8 +61,14 @@ public sealed class CompanionServer : IAsyncDisposable
     /// <summary>Detects host stalls (GC, CPU starvation); reported in pongs and, optionally, on the console.</summary>
     public HostStallMonitor StallMonitor { get; }
 
-    /// <summary>The origin phones load the client from, e.g. <c>http://192.168.1.18:47615/</c>. Valid after start.</summary>
+    /// <summary>
+    /// The origin phones load the client from: <c>https://&lt;certificate name&gt;:47615/</c>, or with the
+    /// development transport e.g. <c>http://192.168.0.10:47615/</c>. Valid after start.
+    /// </summary>
     public Uri BaseUri { get; private set; }
+
+    /// <summary>True when the host serves HTTPS and WSS (a certificate is configured).</summary>
+    public bool IsSecure => _options.Tls is not null;
 
     public bool WebClientAvailable { get; private set; }
 
@@ -84,6 +93,15 @@ public sealed class CompanionServer : IAsyncDisposable
         builder.Logging.ClearProviders();
         configureLogging?.Invoke(builder.Logging);
         builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(5));
+
+        // Built offline and without extra certificates on purpose. When .NET on Windows is handed
+        // intermediates that the offline system stores cannot complete, it adds them to the user's
+        // "Intermediate Certification Authorities" store; this way it never changes a certificate store.
+        // Windows' TLS stack then builds and sends the chain itself.
+        var certificateContext = options.Tls is { } tls
+            ? SslStreamCertificateContext.Create(tls.Certificate, additionalCertificates: null, offline: true)
+            : null;
+
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
             kestrel.AddServerHeader = false;
@@ -93,10 +111,10 @@ public sealed class CompanionServer : IAsyncDisposable
 
             // Listen on loopback and on the one LAN address we advertise, never on 0.0.0.0, so the
             // host is not exposed on VPN, virtual or public adapters.
-            kestrel.Listen(IPAddress.Loopback, options.Port);
+            kestrel.Listen(IPAddress.Loopback, options.Port, listen => UseTls(listen, certificateContext));
             if (!options.Endpoint.IsLoopback)
             {
-                kestrel.Listen(options.Endpoint.Address, options.Port);
+                kestrel.Listen(options.Endpoint.Address, options.Port, listen => UseTls(listen, certificateContext));
             }
         });
 
@@ -111,6 +129,15 @@ public sealed class CompanionServer : IAsyncDisposable
 
         var addresses = _app.Services.GetRequiredService<IServer>().Features.GetRequiredFeature<IServerAddressesFeature>().Addresses;
         var port = new Uri(addresses.First()).Port;
+        if (_options.Tls is { } tls)
+        {
+            // Phones use the certificate's name; the LAN IP would fail the certificate check, so it is
+            // not an allowed host. Loopback names stay allowed for local tools.
+            _allowedHosts = [$"{tls.HostName}:{port}", $"127.0.0.1:{port}", $"localhost:{port}"];
+            BaseUri = new Uri($"https://{tls.HostName}:{port}/");
+            return;
+        }
+
         var advertised = _options.Endpoint.IsLoopback ? "127.0.0.1" : _options.Endpoint.Address.ToString();
         _allowedHosts = [.. new[] { $"{advertised}:{port}", $"127.0.0.1:{port}", $"localhost:{port}" }.Distinct()];
         BaseUri = new Uri($"http://{advertised}:{port}/");
@@ -195,7 +222,7 @@ public sealed class CompanionServer : IAsyncDisposable
         headers["Cross-Origin-Opener-Policy"] = "same-origin";
         headers["Cross-Origin-Resource-Policy"] = "same-origin";
         headers.ContentSecurityPolicy =
-            $"default-src 'self'; connect-src 'self' ws://{host}; img-src 'self' data:; style-src 'self'; script-src 'self'; " +
+            $"default-src 'self'; connect-src 'self' {(IsSecure ? "wss" : "ws")}://{host}; img-src 'self' data:; style-src 'self'; script-src 'self'; " +
             "base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
         return next(context);
     }
@@ -238,8 +265,31 @@ public sealed class CompanionServer : IAsyncDisposable
 
     private bool IsAllowedHost(string host) => _allowedHosts.Contains(host, StringComparer.OrdinalIgnoreCase);
 
-    private bool IsAllowedOrigin(string origin) =>
-        origin.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && IsAllowedHost(origin["http://".Length..]);
+    private bool IsAllowedOrigin(string origin)
+    {
+        var scheme = IsSecure ? "https://" : "http://";
+        return origin.StartsWith(scheme, StringComparison.OrdinalIgnoreCase) && IsAllowedHost(origin[scheme.Length..]);
+    }
+
+    /// <summary>HTTPS on a listener, when a certificate is configured.</summary>
+    private static void UseTls(ListenOptions listen, SslStreamCertificateContext? certificateContext)
+    {
+        if (certificateContext is null)
+        {
+            return;
+        }
+
+        // HTTP/1.1 only, as with plain HTTP: the WebSocket keeps a TCP connection of its own.
+        listen.Protocols = HttpProtocols.Http1;
+        listen.UseHttps(new TlsHandshakeCallbackOptions
+        {
+            OnConnection = _ => ValueTask.FromResult(new SslServerAuthenticationOptions
+            {
+                ServerCertificateContext = certificateContext,
+                ApplicationProtocols = [SslApplicationProtocol.Http11],
+            }),
+        });
+    }
 
     private static void SetCacheHeaders(StaticFileResponseContext context)
     {

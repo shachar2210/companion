@@ -1,5 +1,6 @@
-// Builds the web client, then runs the host with the M0 development transport.
-// Extra arguments go to the host, e.g. `npm run dev -- --dry-run` or `npm run dev -- --address 127.0.0.1`.
+// Builds the web client, then runs the host: over HTTPS when a certificate is given
+// (`npm run dev -- --tls-cert <file> --tls-key <file>`), otherwise with the unencrypted development
+// transport. Extra arguments go to the host, e.g. `npm run dev -- --dry-run` or `-- --address 127.0.0.1`.
 import { spawn } from 'node:child_process'
 import { buildWebClient, resolveDotnet, root } from './dotnet.mjs'
 
@@ -9,7 +10,9 @@ if (webStatus !== 0) {
 }
 
 const { command, env } = resolveDotnet()
-const args = ['run', '--project', 'src/host/Companion.Host', '--', '--insecure-dev-http', ...process.argv.slice(2)]
+const hostArgs = process.argv.slice(2)
+const transport = hostArgs.includes('--tls-cert') ? [] : ['--insecure-dev-http']
+const args = ['run', '--project', 'src/host/Companion.Host', '--', ...transport, ...hostArgs]
 const host = spawn(command, args, { stdio: 'inherit', cwd: root, env })
 
 // Ctrl+C reaches the host directly (it shares this console) and shuts it down gracefully.

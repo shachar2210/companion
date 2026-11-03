@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using Companion.Core.Input;
 using Companion.Host;
@@ -22,12 +24,30 @@ if (commandLine.ShowHelp)
 }
 
 var ui = new ConsoleUi();
-if (!commandLine.InsecureDevHttp)
+if (!commandLine.InsecureDevHttp && !commandLine.UsesTls)
 {
     ui.ShowInsecureTransportRefusal();
     ui.Flush();
     return 2;
 }
+
+TlsCertificate? tls = null;
+if (commandLine.UsesTls)
+{
+    try
+    {
+        tls = TlsCertificate.Load(commandLine.TlsCertificate!, commandLine.TlsKey!, DateTimeOffset.UtcNow);
+    }
+    catch (InvalidOperationException ex)
+    {
+        ui.Error($"HTTPS certificate: {ex.Message}");
+        ui.Flush();
+        return 2;
+    }
+}
+
+// Disposing the certificate at exit also deletes the temporary key that Windows' TLS stack used.
+using var tlsCertificate = tls;
 
 var endpoint = NetworkSetup.Resolve(commandLine.Address, NetworkSetup.Enumerate(), out var networkError);
 if (endpoint is null)
@@ -45,6 +65,7 @@ var options = new CompanionServerOptions
     Endpoint = endpoint,
     Port = commandLine.Port,
     WebRootPath = commandLine.WebRoot ?? WebRootLocator.Locate(),
+    Tls = tls,
 };
 
 await using var server = CompanionServer.Create(options, input, configureLogging: logging => logging
@@ -88,7 +109,26 @@ if (!endpoint.IsLoopback && endpoint.InterfaceId is not null)
     networkNotes = NetworkAdvice.Describe(profile, firewall);
 }
 
-ui.ShowStartup(server.BaseUri, endpoint, commandLine.DryRun, server.WebClientAvailable, networkNotes);
+if (tls is not null)
+{
+    IReadOnlyList<IPAddress>? resolved = null;
+    if (!endpoint.IsLoopback)
+    {
+        try
+        {
+            using var lookupTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            resolved = await Dns.GetHostAddressesAsync(tls.HostName, AddressFamily.InterNetwork, lookupTimeout.Token);
+        }
+        catch (Exception ex) when (ex is SocketException or OperationCanceledException)
+        {
+            // Reported as "could not look up" below.
+        }
+    }
+
+    networkNotes = [.. networkNotes, .. TlsAdvice.Describe(tls.HostName, tls.NotAfter, endpoint.IsLoopback ? null : endpoint.Address, DateTimeOffset.UtcNow, resolved)];
+}
+
+ui.ShowStartup(server.BaseUri, endpoint, commandLine.DryRun, server.WebClientAvailable, networkNotes, tls);
 if (commandLine.Diagnostics)
 {
     ui.Diagnostic("diagnostics on: host stalls and slow input calls are reported here");

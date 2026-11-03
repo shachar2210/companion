@@ -1,5 +1,8 @@
 # Security (M0)
 
+> **S1 (branch `s1-https-wss`):** the host can also serve HTTPS/WSS with a publicly trusted
+> certificate ([s1-https.md](s1-https.md)). Without a certificate, everything below still applies.
+
 > **M0 is a development build.** Its transport is plain HTTP + WebSocket on the local network.
 > The host refuses to start unless you pass `--insecure-dev-http`, and both the console and the phone
 > UI label the session as insecure. Do not use it on networks you do not trust, and do not add

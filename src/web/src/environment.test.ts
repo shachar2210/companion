@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { deviceNameFromUserAgent, takePairingToken } from './environment'
+import { deviceNameFromUserAgent, takePairingToken, transport } from './environment'
 
 describe('takePairingToken', () => {
   it('returns the token and removes it from the address bar and history entry', () => {
@@ -19,6 +19,17 @@ describe('takePairingToken', () => {
     const replaceState = vi.fn()
     expect(takePairingToken({ hash: '', pathname: '/', search: '' }, { replaceState })).toBeNull()
     expect(replaceState).not.toHaveBeenCalled()
+  })
+})
+
+describe('transport', () => {
+  it('labels an HTTPS page as encrypted', () => {
+    expect(transport('https:')).toMatchObject({ secure: true, badge: 'HTTPS' })
+  })
+
+  it('keeps the development warning for anything else', () => {
+    expect(transport('http:')).toMatchObject({ secure: false, badge: 'DEV · HTTP' })
+    expect(transport('http:').description).toContain('unencrypted')
   })
 })
 

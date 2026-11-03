@@ -10,6 +10,8 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
 - `npm test`: all tests (.NET via `scripts/dotnet.mjs`, then web typecheck + oxlint + vitest).
 - `npm run smoke` / `npm run check:browser`: end-to-end checks of the real host (dry run, loopback).
 - `npm run dev -- --dry-run --address 127.0.0.1`: run locally without moving the real mouse or binding the LAN.
+- `npm run dev -- --tls-cert <fullchain.pem> --tls-key <key.pem>`: HTTPS/WSS instead (`docs/s1-https.md`);
+  `npm run check:browser -- --tls-cert … --tls-key …` runs the browser check over HTTPS.
 - .NET CLI: `node scripts/dotnet.mjs <args>` (prefers the repo-local SDK in `.dotnet/`, sets `DOTNET_ROOT`).
   Tests use Microsoft.Testing.Platform: `node scripts/dotnet.mjs test --project tests/host/<Project>`.
 
@@ -28,8 +30,11 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
 - Never write to the console from the input path synchronously; use `ConsoleUi` (queued output).
 - Protocol changes start in `src/shared/protocol/fixtures/protocol-v1.json`; C# and TS contract tests must pass.
 - No unauthenticated input; the first socket message is `pair.request` or `auth.request`.
-- The dev transport is HTTP: no clipboard, file or other sensitive features until trusted HTTPS
-  (`docs/https-trusted-origin.md`). Keep the `--insecure-dev-http` gate and the DEV labels.
+- The dev transport is HTTP: no clipboard, file or other sensitive features over it, ever. Keep the
+  transport gate (`--tls-cert`/`--tls-key` or `--insecure-dev-http`; never fall back silently) and the
+  DEV · HTTP label. HTTPS mode exists (`docs/s1-https.md`), but sensitive features still wait for M1.0a.
+- Never commit certificates, private keys or DNS tokens. S1 material lives in
+  `%LOCALAPPDATA%\Companion\S1` and WSL `~/companion-s1`.
 - Never log pointer trajectories, message contents or secrets.
 
 ## Testing on this machine

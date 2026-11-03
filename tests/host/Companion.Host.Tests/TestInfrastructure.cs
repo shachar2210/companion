@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net.WebSockets;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using Companion.Core.Input;
@@ -57,22 +58,32 @@ internal sealed class ManualTimeProvider : TimeProvider
     public void Advance(TimeSpan by) => _timestamp += by.Ticks;
 }
 
-/// <summary>A real <see cref="CompanionServer"/> on a random loopback port with short timeouts.</summary>
+/// <summary>
+/// A real <see cref="CompanionServer"/> on a random loopback port with short timeouts. With a TLS
+/// certificate it speaks HTTPS/WSS, and its clients trust exactly that certificate.
+/// </summary>
 internal sealed class HostHarness : IAsyncDisposable
 {
-    private HostHarness(CompanionServer server, RecordingInputController input)
+    private HostHarness(CompanionServer server, RecordingInputController input, X509Certificate2? serverCertificate)
     {
         Server = server;
         Input = input;
+        ServerCertificate = serverCertificate;
     }
 
     public CompanionServer Server { get; }
 
     public RecordingInputController Input { get; }
 
-    public Uri SocketUri => new($"ws://127.0.0.1:{Server.BaseUri.Port}/ws");
+    /// <summary>The certificate clients accept over TLS; null for the development transport.</summary>
+    public X509Certificate2? ServerCertificate { get; }
 
-    public string Origin => $"http://127.0.0.1:{Server.BaseUri.Port}";
+    public Uri SocketUri => new($"{(Server.IsSecure ? "wss" : "ws")}://127.0.0.1:{Server.BaseUri.Port}/ws");
+
+    /// <summary>What a browser sends: the page's own origin (the certificate's name over HTTPS).</summary>
+    public string Origin => Server.IsSecure
+        ? $"https://{Server.BaseUri.Host}:{Server.BaseUri.Port}"
+        : $"http://127.0.0.1:{Server.BaseUri.Port}";
 
     public static async Task<HostHarness> StartAsync(Func<CompanionServerOptions, CompanionServerOptions>? configure = null)
     {
@@ -91,10 +102,10 @@ internal sealed class HostHarness : IAsyncDisposable
         var input = new RecordingInputController();
         var server = CompanionServer.Create(options, input);
         await server.StartAsync(TestContext.Current.CancellationToken);
-        return new HostHarness(server, input);
+        return new HostHarness(server, input, options.Tls?.Certificate);
     }
 
-    public Task<PhoneClient> ConnectAsync() => PhoneClient.ConnectAsync(SocketUri, Origin);
+    public Task<PhoneClient> ConnectAsync() => PhoneClient.ConnectAsync(SocketUri, Origin, ServerCertificate);
 
     /// <summary>Pairs a new phone through the full approval flow; returns it in the ready state.</summary>
     public async Task<PairedPhone> PairAsync(string deviceName = "Test phone")
@@ -142,12 +153,18 @@ internal sealed class PhoneClient : IAsyncDisposable
 
     public WebSocketState State => _socket.State;
 
-    public static async Task<PhoneClient> ConnectAsync(Uri uri, string? origin)
+    public static async Task<PhoneClient> ConnectAsync(Uri uri, string? origin, X509Certificate2? trustedServerCertificate = null)
     {
         var socket = new ClientWebSocket();
         if (origin is not null)
         {
             socket.Options.SetRequestHeader("Origin", origin);
+        }
+
+        if (trustedServerCertificate is not null)
+        {
+            socket.Options.RemoteCertificateValidationCallback = (_, certificate, _, _) =>
+                certificate is not null && certificate.GetCertHashString() == trustedServerCertificate.GetCertHashString();
         }
 
         await socket.ConnectAsync(uri, TestContext.Current.CancellationToken);

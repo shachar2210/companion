@@ -1,4 +1,5 @@
 import type { ConnectionSnapshot, ConnectionStatus } from '../connection'
+import { transport } from '../environment'
 
 interface StatusBarProps {
   snapshot: ConnectionSnapshot
@@ -10,6 +11,7 @@ interface StatusBarProps {
 
 export function StatusBar({ snapshot, showLatency, diagnosticEvents, onOpenSettings }: StatusBarProps) {
   const { status, latency } = snapshot
+  const link = transport(location.protocol)
   return (
     <header className="status-bar">
       <span className="status-dot" data-tone={tone(status)} aria-hidden="true" />
@@ -29,8 +31,8 @@ export function StatusBar({ snapshot, showLatency, diagnosticEvents, onOpenSetti
           DIAG {diagnosticEvents}
         </button>
       )}
-      <span className="dev-badge" title="Development build: unencrypted HTTP on your local network">
-        DEV · HTTP
+      <span className="dev-badge" data-secure={link.secure} title={link.description}>
+        {link.badge}
       </span>
       <button type="button" className="icon-button" aria-label="Settings" onClick={onOpenSettings}>
         <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">

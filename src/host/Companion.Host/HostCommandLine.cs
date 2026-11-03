@@ -11,13 +11,17 @@ internal sealed record HostCommandLine(
     IPAddress? Address,
     int Port,
     string? WebRoot,
-    bool Diagnostics = false)
+    bool Diagnostics = false,
+    string? TlsCertificate = null,
+    string? TlsKey = null)
 {
     public const string Usage = """
-        Usage: Companion.Host --insecure-dev-http [options]
+        Usage: Companion.Host (--tls-cert <file> --tls-key <file> | --insecure-dev-http) [options]
 
-          --insecure-dev-http  Required. Acknowledges that this M0 build uses unencrypted HTTP on the
-                               local network. Do not use it on networks you do not trust.
+          --tls-cert <file>    HTTPS: the certificate (PEM, full chain) for this PC's hostname.
+          --tls-key <file>     HTTPS: its private key (PEM). Keep both outside the repository.
+          --insecure-dev-http  Instead of HTTPS: acknowledges the unencrypted development transport.
+                               Do not use it on networks you do not trust.
           --address <ipv4>     Address to listen on and put in the QR code (default: auto-detect the
                                private LAN address). Use 127.0.0.1 to accept this PC only.
           --port <port>        TCP port (default: 47615). 0 picks a free port (loopback only).
@@ -27,12 +31,15 @@ internal sealed record HostCommandLine(
           -h, --help           Show this help.
         """;
 
+    /// <summary>True when the host serves HTTPS with the given certificate.</summary>
+    public bool UsesTls => TlsCertificate is not null;
+
     public static bool TryParse(IReadOnlyList<string> args, out HostCommandLine result, out string? error)
     {
         bool insecure = false, dryRun = false, help = false, diagnostics = false;
         IPAddress? address = null;
         var port = CompanionServerOptions.DefaultPort;
-        string? webRoot = null;
+        string? webRoot = null, tlsCertificate = null, tlsKey = null;
         result = new HostCommandLine(false, false, false, null, port, null);
         error = null;
 
@@ -80,6 +87,24 @@ internal sealed record HostCommandLine(
                     }
 
                     break;
+                case "--tls-cert":
+                    if (!TryTakeValue(args, ref i, out var certificateFile))
+                    {
+                        error = "--tls-cert needs the certificate file (PEM, full chain)";
+                        return false;
+                    }
+
+                    tlsCertificate = certificateFile;
+                    break;
+                case "--tls-key":
+                    if (!TryTakeValue(args, ref i, out var keyFile))
+                    {
+                        error = "--tls-key needs the private key file (PEM)";
+                        return false;
+                    }
+
+                    tlsKey = keyFile;
+                    break;
                 default:
                     error = $"Unknown option '{args[i]}'.";
                     return false;
@@ -92,7 +117,19 @@ internal sealed record HostCommandLine(
             return false;
         }
 
-        result = new HostCommandLine(insecure, dryRun, help, address, port, webRoot, diagnostics);
+        if ((tlsCertificate is null) != (tlsKey is null))
+        {
+            error = "--tls-cert and --tls-key go together";
+            return false;
+        }
+
+        if (tlsCertificate is not null && insecure)
+        {
+            error = "Choose one transport: --tls-cert with --tls-key (HTTPS), or --insecure-dev-http";
+            return false;
+        }
+
+        result = new HostCommandLine(insecure, dryRun, help, address, port, webRoot, diagnostics, tlsCertificate, tlsKey);
         return true;
     }
 

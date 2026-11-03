@@ -16,6 +16,12 @@ public sealed record CompanionServerOptions
 
     public string HostName { get; init; } = Environment.MachineName;
 
+    /// <summary>
+    /// HTTPS certificate. When set, the host serves only HTTPS and WSS, under the certificate's name;
+    /// otherwise it serves the unencrypted development transport.
+    /// </summary>
+    public TlsCertificate? Tls { get; init; }
+
     /// <summary>A new connection must send <c>pair.request</c> or <c>auth.request</c> within this time.</summary>
     public TimeSpan HelloTimeout { get; init; } = TimeSpan.FromSeconds(10);
 

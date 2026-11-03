@@ -3,6 +3,9 @@
 // gesture and socket code, and screenshots are saved for review. This is Chromium, not Safari: it
 // checks the client logic and layout, not WebKit behavior. Set CHROME_PATH to pick a browser.
 // Usage: npm run check:browser
+//        npm run check:browser -- --tls-cert <fullchain.pem> --tls-key <key.pem>
+//   The second form serves HTTPS/WSS with that certificate; Chrome maps its hostname to 127.0.0.1 and
+//   must accept the certificate as publicly trusted.
 import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -27,15 +30,21 @@ if (!browserPath) {
   process.exit(1)
 }
 
+const argValue = (name) => {
+  const index = process.argv.indexOf(name)
+  return index > 0 ? process.argv[index + 1] : undefined
+}
+const tls = argValue('--tls-cert') ? { cert: argValue('--tls-cert'), key: argValue('--tls-key') } : undefined
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const step = (text) => console.log(`\n▶ ${text}`)
 const pass = (text) => console.log(`  ✓ ${text}`)
 const outDir = mkdtempSync(join(tmpdir(), 'companion-browser-check-'))
 
 /** Minimal Chrome DevTools Protocol client over the browser's WebSocket. */
-async function launchBrowser() {
+async function launchBrowser(extraArgs = []) {
   const child = spawn(browserPath, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${join(outDir, 'profile')}`,
-    '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-gpu', 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+    '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-gpu', ...extraArgs, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
   let stderr = ''
   child.stderr.setEncoding('utf8').on('data', (d) => (stderr += d))
   const url = await poll(() => /DevTools listening on (ws:\/\/\S+)/.exec(stderr)?.[1], 'the browser to start', 20000)
@@ -64,8 +73,8 @@ async function launchBrowser() {
 
 step('Building web client and host')
 buildAll()
-const host = await startDryRunHost()
-const browser = await launchBrowser()
+const host = await startDryRunHost({ tls })
+const browser = await launchBrowser(tls ? [`--host-resolver-rules=MAP ${host.hostName} 127.0.0.1`] : [])
 const cdp = browser.send
 
 const evaluate = async (expression) => (await cdp('Runtime.evaluate', { expression, returnByValue: true })).result.value
@@ -116,14 +125,14 @@ try {
   await colorScheme('light')
 
   step('Unpaired phone')
-  await cdp('Page.navigate', { url: `http://127.0.0.1:${host.port}/` })
+  await cdp('Page.navigate', { url: `${host.baseUrl}/` })
   await until("document.querySelector('.overlay h1')?.textContent === 'Pair this phone'", 'the pairing prompt')
   await screenshot('1-unpaired.png')
   pass('asks to scan the QR code')
 
   step('Pairing from the QR URL, approved in the host console')
   await cdp('Page.navigate', { url: 'about:blank' })
-  await cdp('Page.navigate', { url: `http://127.0.0.1:${host.port}/#pair=${host.token}` })
+  await cdp('Page.navigate', { url: `${host.baseUrl}/#pair=${host.token}` })
   const [, code] = await host.waitFor((o) => /shows the code (\d{3} \d{3})/.exec(o), 'the approval prompt')
   await until(`document.querySelector('.pair-code')?.textContent === '${code}'`, 'the matching code on the phone')
   if ((await evaluate('location.hash')) !== '') throw new Error('pairing token left in the URL')
@@ -136,6 +145,19 @@ try {
   await colorScheme('dark')
   await screenshot('4-connected-dark.png')
   pass('connected; credential stored and latency shown')
+
+  const transport = await evaluate(
+    "({ protocol: location.protocol, secure: isSecureContext, badge: document.querySelector('.dev-badge')?.textContent })",
+  )
+  if (tls) {
+    // A page on https: can only reach the host over wss: (ws: would be blocked as mixed content).
+    if (transport.protocol !== 'https:' || !transport.secure || transport.badge !== 'HTTPS') {
+      throw new Error(`expected a secure HTTPS page with the HTTPS badge, got ${JSON.stringify(transport)}`)
+    }
+    pass(`served over HTTPS as ${host.hostName} with a certificate Chrome trusts; socket over wss; badge shows HTTPS`)
+  } else if (transport.badge !== 'DEV · HTTP') {
+    throw new Error(`expected the DEV · HTTP badge, got ${JSON.stringify(transport.badge)}`)
+  }
 
   step('Touch input through the real UI')
   const pad = await center('.touchpad')
@@ -298,7 +320,7 @@ try {
   pass('leaving the page released the held button')
 
   step('Reload reconnects with the stored credential')
-  await cdp('Page.navigate', { url: `http://127.0.0.1:${host.port}/` })
+  await cdp('Page.navigate', { url: `${host.baseUrl}/` })
   await until(`${statusText}.startsWith('Connected')`, 'automatic reconnection')
   await evaluate("document.querySelector('.icon-button').click()")
   await sleep(300)

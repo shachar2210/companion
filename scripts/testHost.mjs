@@ -28,10 +28,15 @@ export function poll(check, what, timeoutMs = 8000, context = () => '') {
   })
 }
 
-export async function startDryRunHost() {
+/**
+ * Starts the host in dry-run mode on loopback. With `tls: { cert, key }` it serves HTTPS under the
+ * certificate's name (callers map that name to 127.0.0.1); otherwise the development transport.
+ */
+export async function startDryRunHost({ tls } = {}) {
   const { command, env } = resolveDotnet()
   const dll = join(root, 'src/host/Companion.Host/bin/Debug/net10.0-windows/Companion.Host.dll')
-  const child = spawn(command, [dll, '--insecure-dev-http', '--dry-run', '--address', '127.0.0.1', '--port', '0'], {
+  const transport = tls ? ['--tls-cert', tls.cert, '--tls-key', tls.key] : ['--insecure-dev-http']
+  const child = spawn(command, [dll, ...transport, '--dry-run', '--address', '127.0.0.1', '--port', '0'], {
     cwd: root,
     env,
     stdio: ['pipe', 'pipe', 'inherit'],
@@ -52,6 +57,9 @@ export async function startDryRunHost() {
     exited: new Promise((resolve) => child.on('exit', resolve)),
     kill: () => child.kill(),
   }
-  const [, port, token] = await host.waitFor((o) => /http:\/\/127\.0\.0\.1:(\d+)\/#pair=([A-Za-z0-9_-]+)/.exec(o), 'the pairing URL')
-  return Object.assign(host, { port: Number(port), token })
+  const [, scheme, hostName, port, token] = await host.waitFor(
+    (o) => /(https?):\/\/([A-Za-z0-9.-]+):(\d+)\/#pair=([A-Za-z0-9_-]+)/.exec(o),
+    'the pairing URL',
+  )
+  return Object.assign(host, { port: Number(port), token, hostName, baseUrl: `${scheme}://${hostName}:${port}` })
 }

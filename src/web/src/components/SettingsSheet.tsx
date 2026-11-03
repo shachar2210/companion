@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { ConnectionSnapshot, HostConnection } from '../connection'
 import { SOURCES, THRESHOLDS, type DiagnosticSource, type Diagnostics, type DiagnosticsSnapshot } from '../diagnostics'
+import { transport } from '../environment'
 import { DEFAULT_SETTINGS, SETTING_RANGES, type Settings } from '../settings'
 
 interface SettingsSheetProps {
@@ -89,9 +90,7 @@ export function SettingsSheet({ settings, snapshot, diagnostics, diagnosticsSnap
         </p>
 
         {settings.diagnostics && <DiagnosticsPanel snapshot={diagnosticsSnapshot} diagnostics={diagnostics} />}
-        <p className="sheet-note">
-          Development build: traffic is unencrypted HTTP on your local network. Use only on a network you trust.
-        </p>
+        <p className="sheet-note">{transport(location.protocol).description}</p>
 
         {snapshot.paired &&
           (confirmForget ? (

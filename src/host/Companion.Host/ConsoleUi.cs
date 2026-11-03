@@ -65,24 +65,35 @@ internal sealed class ConsoleUi
 
     public void ShowInsecureTransportRefusal()
     {
-        Error("Refusing to start: this M0 build only has an unencrypted development transport.");
-        Info("Run it with --insecure-dev-http to acknowledge that, and only on a private network you trust.");
+        Error("Refusing to start without a transport choice.");
+        Info("For HTTPS, pass --tls-cert and --tls-key (see docs/s1-https.md). For the unencrypted development");
+        Info("transport, pass --insecure-dev-http, and use it only on a private network you trust.");
         Info(string.Empty);
         Info(HostCommandLine.Usage);
     }
 
-    public void ShowStartup(Uri baseUri, LanEndpoint endpoint, bool dryRun, bool webClientAvailable, IReadOnlyList<AdviceLine> networkNotes) => Post(() =>
+    public void ShowStartup(
+        Uri baseUri, LanEndpoint endpoint, bool dryRun, bool webClientAvailable, IReadOnlyList<AdviceLine> networkNotes, TlsCertificate? tls) => Post(() =>
     {
         Console.WriteLine();
-        Console.WriteLine("  Companion host · M0 development build");
+        Console.WriteLine("  Companion host · development build");
         Console.WriteLine();
-        Write(ConsoleColor.Yellow, """
-              ⚠ DEVELOPMENT ONLY: UNENCRYPTED HTTP ON YOUR LOCAL NETWORK
-                • The pairing token, the device secret and all input travel unencrypted.
-                • Anyone who can watch or tamper with this network's traffic could control this PC.
-                • Use only on a private network you trust. Clipboard and file transfer are not available.
+        if (tls is null)
+        {
+            Write(ConsoleColor.Yellow, """
+                  ⚠ DEVELOPMENT ONLY: UNENCRYPTED HTTP ON YOUR LOCAL NETWORK
+                    • The pairing token, the device secret and all input travel unencrypted.
+                    • Anyone who can watch or tamper with this network's traffic could control this PC.
+                    • Use only on a private network you trust. Clipboard and file transfer are not available.
 
-            """);
+                """);
+        }
+        else
+        {
+            var expires = tls.NotAfter.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+            Write(ConsoleColor.Green, $"  HTTPS       certificate for {tls.HostName}, valid until {expires} UTC\n");
+        }
+
         Console.WriteLine();
         var network = endpoint.IsLoopback ? "this PC only" : $"{endpoint.InterfaceName}, /{endpoint.PrefixLength}";
         Console.WriteLine($"  Listening   {baseUri.GetLeftPart(UriPartial.Authority)}   ({network})");

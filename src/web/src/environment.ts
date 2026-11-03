@@ -12,6 +12,17 @@ export function takePairingToken(
   return match?.[1] ?? null
 }
 
+/** How the page reached the host: encrypted HTTPS, or the unencrypted development transport. */
+export function transport(protocol: string): { secure: boolean; badge: string; description: string } {
+  return protocol === 'https:'
+    ? { secure: true, badge: 'HTTPS', description: 'Encrypted connection (HTTPS) on your local network.' }
+    : {
+        secure: false,
+        badge: 'DEV · HTTP',
+        description: 'Development build: traffic is unencrypted HTTP on your local network. Use only on a network you trust.',
+      }
+}
+
 /** A readable default name for the PC's approval prompt. iPadOS reports itself as a Mac; touch support tells them apart. */
 export function deviceNameFromUserAgent(userAgent: string, maxTouchPoints = 0): string {
   if (/iPhone/.test(userAgent)) return 'iPhone'

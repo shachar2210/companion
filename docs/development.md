@@ -32,6 +32,7 @@ npm install                     # once
 npm run dev                     # build web client, run host on the LAN (insecure dev transport)
 npm run dev -- --dry-run        # same, but print input instead of moving the mouse
 npm run dev -- --diagnostics    # also print host stalls / slow input calls (docs/diagnostics.md)
+npm run dev -- --tls-cert <fullchain.pem> --tls-key <key.pem>   # HTTPS/WSS instead (docs/s1-https.md)
 npm test                        # .NET unit + integration tests, web typecheck + lint + unit tests
 npm run smoke                   # end-to-end test of the real host process (dry run, loopback)
 npm run check:browser           # real UI in headless Chrome/Edge with touch emulation (dry run)
@@ -44,7 +45,8 @@ In PowerShell with the default execution policy, type `npm.cmd` instead of `npm`
 
 | Option | Default | |
 |---|---|---|
-| `--insecure-dev-http` | required | Acknowledges the unencrypted M0 transport. |
+| `--tls-cert <file>`, `--tls-key <file>` | – | Serve HTTPS/WSS under the certificate's hostname, from a PEM full chain and key kept outside the repository ([s1-https.md](s1-https.md)). |
+| `--insecure-dev-http` | required without TLS | Acknowledges the unencrypted development transport. Not combinable with `--tls-cert`. |
 | `--address <ipv4>` | auto-detect | LAN address to listen on and put in the QR code; `127.0.0.1` = this PC only. |
 | `--port <n>` | 47615 | `0` = any free port (loopback only). |
 | `--dry-run` | off | Don't inject input; print button events (gesture drag presses marked "drag start"), zoom steps and motion counts. |
@@ -102,10 +104,10 @@ Console keys: **Y/N** approve or deny a pairing request · **P** new pairing QR 
 | Suite | What it covers |
 |---|---|
 | `tests/host/Companion.Core.Tests` (92) | Protocol contract fixtures, input dispatcher guarantees (incl. zoom, gesture drag presses, slow-call timing), pairing, device trust, rate limiting, LAN rules. Cross-platform. |
-| `tests/host/Companion.Host.Tests` (46, 2 opt-in) | Real Kestrel on loopback with a recording input controller: pairing/auth flows, input incl. zoom and gesture drags, release on drop/idle/replace/revoke/shutdown, protocol violations, limits, Host/Origin guards, pong timing, stall monitor, network/firewall advice, Win32 struct layout, zoom input batches, drag-press planning. |
-| `src/web/src/*.test.ts` (106) | Protocol contract, gestures (tap/double-tap/tap-drag in Instant and Exact modes, scroll, pinch and scroll-zone conflicts), connection state machine (fake socket and timers), diagnostics, pointer math, URL token handling. |
+| `tests/host/Companion.Host.Tests` (67, 2 opt-in) | Real Kestrel on loopback with a recording input controller: pairing/auth flows, input incl. zoom and gesture drags, release on drop/idle/replace/revoke/shutdown, protocol violations, limits, Host/Origin guards, pong timing, stall monitor, network/firewall advice, Win32 struct layout, zoom input batches, drag-press planning. HTTPS/WSS with a throwaway certificate: certificate loading and rejection, CSP, Host/Origin guards over TLS, a full session over WSS, transport options. |
+| `src/web/src/*.test.ts` (108) | Protocol contract, gestures (tap/double-tap/tap-drag in Instant and Exact modes, scroll, pinch and scroll-zone conflicts), connection state machine (fake socket and timers), diagnostics, pointer math, URL token handling, transport label. |
 | `npm run smoke` | Black-box run of the built host: console pairing, input incl. zoom and a gesture drag, release on disconnect, re-auth, revoke, quit. |
-| `npm run check:browser` | Real Chromium with touch emulation: pairing UI; tap (Instant and Exact timing), double tap, tap-drag in both modes, right click, scroll, pinch and the scroll zone reach the host; the page never scrolls, zooms or overflows sideways; release on page exit; diagnostics panel; screenshots. Not Safari. |
+| `npm run check:browser` | Real Chromium with touch emulation: pairing UI; tap (Instant and Exact timing), double tap, tap-drag in both modes, right click, scroll, pinch and the scroll zone reach the host; the page never scrolls, zooms or overflows sideways; release on page exit; diagnostics panel; screenshots. Not Safari. With `-- --tls-cert <file> --tls-key <file>`, the same over HTTPS/WSS with that certificate (Chrome maps its hostname to 127.0.0.1 and must trust it). |
 
 Two opt-in tests use real Windows input and need an interactive desktop. One sends a zero-length
 `SendInput` move. The other opens a small window under the pointer for about two seconds and clicks

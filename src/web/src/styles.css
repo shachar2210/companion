@@ -136,6 +136,11 @@ button {
   letter-spacing: 0.04em;
 }
 
+.dev-badge[data-secure='true'] {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
 .diag-badge {
   flex: none;
   padding: 2px 7px;
