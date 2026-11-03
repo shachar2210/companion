@@ -1,11 +1,15 @@
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.WebSockets;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
+using Companion.Core.Clipboard;
 using Companion.Core.Input;
 using Companion.Core.Networking;
+using Companion.Core.Transfers;
+using Microsoft.Extensions.Logging;
 
 namespace Companion.Host.Tests;
 
@@ -44,6 +48,40 @@ internal sealed class RecordingInputController : IInputController
     {
         _events.Enqueue($"{button} {state}".ToLowerInvariant());
         return true;
+    }
+
+    /// <summary>What the next Paste or TypeText call reports, e.g. to simulate an elevated target.</summary>
+    public TextInputOutcome NextTextOutcome { get; set; } = TextInputOutcome.Sent;
+
+    /// <summary>Text typed so far (in memory only, for assertions).</summary>
+    public string Typed => _typed.ToString();
+
+    private readonly StringBuilder _typed = new();
+
+    public TextInputOutcome Paste()
+    {
+        if (NextTextOutcome == TextInputOutcome.Sent)
+        {
+            _events.Enqueue("paste");
+        }
+
+        return NextTextOutcome;
+    }
+
+    public TextInputOutcome TypeText(string chunk)
+    {
+        if (NextTextOutcome != TextInputOutcome.Sent)
+        {
+            return NextTextOutcome;
+        }
+
+        lock (_typed)
+        {
+            _typed.Append(chunk);
+        }
+
+        _events.Enqueue($"type {chunk.Length}");
+        return TextInputOutcome.Sent;
     }
 }
 
@@ -100,7 +138,8 @@ internal sealed class HostHarness : IAsyncDisposable
             LanGate = gate,
         });
 
-    public static async Task<HostHarness> StartAsync(Func<CompanionServerOptions, CompanionServerOptions>? configure = null)
+    public static async Task<HostHarness> StartAsync(
+        Func<CompanionServerOptions, CompanionServerOptions>? configure = null, ILoggerProvider? logger = null)
     {
         var options = new CompanionServerOptions
         {
@@ -115,7 +154,10 @@ internal sealed class HostHarness : IAsyncDisposable
         options = configure?.Invoke(options) ?? options;
 
         var input = new RecordingInputController();
-        var server = CompanionServer.Create(options, input);
+        var server = CompanionServer.Create(
+            options,
+            input,
+            configureLogging: logger is null ? null : logging => logging.AddProvider(logger).SetMinimumLevel(LogLevel.Trace));
         await server.StartAsync(TestContext.Current.CancellationToken);
         return new HostHarness(server, input, options.Tls?.Certificate);
     }
@@ -232,6 +274,106 @@ internal sealed class PhoneClient : IAsyncDisposable
 
     public Task PingAsync(double t) => SendAsync(new { v = 1, type = "ping", t });
 
+    /// <summary>A transfer part escaped the way the phone's JSON.stringify does (raw UTF-8 for Hebrew and emoji).</summary>
+    public Task SendPartAsync(string id, string deliver, int part, int parts, string text)
+    {
+        var quoted = new ArrayBufferWriter<byte>();
+        TransferText.WriteQuoted(quoted, text);
+        var frame = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(frame))
+        {
+            writer.WriteStartObject();
+            writer.WriteNumber("v", 1);
+            writer.WriteString("type", "transfer.text");
+            writer.WriteString("id", id);
+            writer.WriteString("deliver", deliver);
+            writer.WriteNumber("part", part);
+            writer.WriteNumber("parts", parts);
+            writer.WritePropertyName("text");
+            writer.WriteRawValue(quoted.WrittenSpan);
+            writer.WriteEndObject();
+        }
+
+        return _socket.SendAsync(frame.WrittenMemory, WebSocketMessageType.Text, true, TestContext.Current.CancellationToken).AsTask();
+    }
+
+    /// <summary>Receives messages until one of <paramref name="type"/>, skipping transfer acknowledgements and results.</summary>
+    public async Task<JsonElement> ReceiveSkippingTransfersAsync(string type)
+    {
+        while (true)
+        {
+            var message = await ReceiveAsync();
+            var kind = message.GetProperty("type").GetString();
+            if (kind == type)
+            {
+                return message;
+            }
+
+            Assert.True(kind is "transfer.ack" or "transfer.result", $"unexpected {kind}");
+        }
+    }
+
+    public Task AckAsync(string id, int part) => SendAsync(new { v = 1, type = "transfer.ack", id, part });
+
+    public Task CancelAsync(string id) => SendAsync(new { v = 1, type = "transfer.cancel", id });
+
+    public Task GetClipboardAsync(string id) => SendAsync(new { v = 1, type = "clipboard.get", id });
+
+    /// <summary>
+    /// Sends text the way the phone does: split by escaped size, each part only after the previous
+    /// one was acknowledged. Returns the final transfer.result (or the first result that ends it early).
+    /// </summary>
+    public async Task<JsonElement> SendTextAsync(string id, string deliver, string text)
+    {
+        var parts = TransferText.Split(text);
+        for (var part = 0; part < parts.Count; part++)
+        {
+            await SendPartAsync(id, deliver, part, parts.Count, parts[part]);
+            var reply = await ReceiveAsync();
+            if (reply.GetProperty("type").GetString() == "transfer.result")
+            {
+                return reply;
+            }
+
+            Assert.Equal("transfer.ack", reply.GetProperty("type").GetString());
+            Assert.Equal(id, reply.GetProperty("id").GetString());
+            Assert.Equal(part, reply.GetProperty("part").GetInt32());
+        }
+
+        var result = await ReceiveAsync();
+        Assert.Equal("transfer.result", result.GetProperty("type").GetString());
+        Assert.Equal(id, result.GetProperty("id").GetString());
+        return result;
+    }
+
+    /// <summary>
+    /// Asks for the PC clipboard and assembles the parts, acknowledging each. Returns the text, or
+    /// null and the result message when the host refused.
+    /// </summary>
+    public async Task<(string? Text, JsonElement? Result, int Parts)> ReceiveClipboardAsync(string id)
+    {
+        await GetClipboardAsync(id);
+        var text = new StringBuilder();
+        for (var expected = 0; ; expected++)
+        {
+            var message = await ReceiveAsync();
+            if (message.GetProperty("type").GetString() == "transfer.result")
+            {
+                return (null, message, expected);
+            }
+
+            Assert.Equal("transfer.text", message.GetProperty("type").GetString());
+            Assert.Equal("clipboard", message.GetProperty("source").GetString());
+            Assert.Equal(expected, message.GetProperty("part").GetInt32());
+            text.Append(message.GetProperty("text").GetString());
+            await AckAsync(id, expected);
+            if (expected == message.GetProperty("parts").GetInt32() - 1)
+            {
+                return (text.ToString(), null, expected + 1);
+            }
+        }
+    }
+
     /// <summary>Receives the next message; fails the test if the host closes instead.</summary>
     public async Task<JsonElement> ReceiveAsync()
     {
@@ -285,7 +427,7 @@ internal sealed class PhoneClient : IAsyncDisposable
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
         var buffer = new byte[4096];
-        var builder = new StringBuilder();
+        using var message = new MemoryStream();
         while (true)
         {
             var result = await _socket.ReceiveAsync(buffer, timeout.Token);
@@ -299,10 +441,11 @@ internal sealed class PhoneClient : IAsyncDisposable
                 return (null, (int?)result.CloseStatus);
             }
 
-            builder.Append(Encoding.UTF8.GetString(buffer, 0, result.Count));
+            // Decode the whole message at once: a UTF-8 sequence can span two receives.
+            message.Write(buffer, 0, result.Count);
             if (result.EndOfMessage)
             {
-                return (builder.ToString(), null);
+                return (Encoding.UTF8.GetString(message.GetBuffer(), 0, (int)message.Length), null);
             }
         }
     }
@@ -322,5 +465,115 @@ internal static class Eventually
 
             await Task.Delay(10, TestContext.Current.CancellationToken);
         }
+    }
+}
+
+/// <summary>
+/// An in-memory PC clipboard. <see cref="Hold"/> keeps the next operations waiting (like requests queued
+/// for the clipboard thread) until <see cref="Release"/>; an operation whose token was cancelled
+/// meanwhile does nothing, exactly like the real adapter.
+/// </summary>
+internal sealed class FakeClipboard : IClipboard
+{
+    private readonly Lock _gate = new();
+    private TaskCompletionSource _held = CompletedSource();
+
+    public string? Text { get; set; }
+
+    /// <summary>When set, reads report this instead of the text.</summary>
+    public ClipboardReadResult? ReadOverride { get; set; }
+
+    public ClipboardWriteStatus WriteStatus { get; set; } = ClipboardWriteStatus.Written;
+
+    public int Reads { get; private set; }
+
+    public int Writes { get; private set; }
+
+    /// <summary>Completed when an operation is waiting on <see cref="Hold"/>.</summary>
+    public TaskCompletionSource Waiting { get; private set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public void Hold()
+    {
+        lock (_gate)
+        {
+            _held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+    }
+
+    public void Release()
+    {
+        lock (_gate)
+        {
+            _held.TrySetResult();
+        }
+    }
+
+    public async Task<ClipboardReadResult> ReadTextAsync(CancellationToken cancellationToken)
+    {
+        await WaitAsync();
+        cancellationToken.ThrowIfCancellationRequested();
+        Reads++;
+        return ReadOverride ?? (string.IsNullOrEmpty(Text) ? ClipboardReadResult.Of(ClipboardReadStatus.Empty) : new ClipboardReadResult(ClipboardReadStatus.Text, Text));
+    }
+
+    public async Task<ClipboardWriteStatus> WriteTextAsync(string text, CancellationToken cancellationToken)
+    {
+        await WaitAsync();
+        cancellationToken.ThrowIfCancellationRequested();
+        Writes++;
+        if (WriteStatus == ClipboardWriteStatus.Written)
+        {
+            Text = text;
+        }
+
+        return WriteStatus;
+    }
+
+    private Task WaitAsync()
+    {
+        Task held;
+        lock (_gate)
+        {
+            held = _held.Task;
+        }
+
+        if (!held.IsCompleted)
+        {
+            Waiting.TrySetResult();
+        }
+
+        return held;
+    }
+
+    private static TaskCompletionSource CompletedSource()
+    {
+        var source = new TaskCompletionSource();
+        source.SetResult();
+        return source;
+    }
+}
+
+/// <summary>Collects every log message the host writes, at every level (canary checks).</summary>
+internal sealed class CapturingLoggerProvider : ILoggerProvider
+{
+    private readonly ConcurrentQueue<string> _messages = new();
+
+    public IReadOnlyList<string> Messages => [.. _messages];
+
+    public ILogger CreateLogger(string categoryName) => new Logger(_messages);
+
+    public void Dispose()
+    {
+    }
+
+    private sealed class Logger(ConcurrentQueue<string> messages) : ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            messages.Enqueue($"{formatter(state, exception)} {exception}");
     }
 }

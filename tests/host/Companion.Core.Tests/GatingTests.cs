@@ -30,10 +30,13 @@ public sealed class FeaturePolicyTests
     }
 
     [Fact]
-    public void No_feature_is_implemented_yet_so_none_is_ever_granted()
+    public void Only_the_clipboard_is_implemented_and_only_a_fully_secure_session_gets_it()
     {
-        Assert.Empty(FeaturePolicy.Implemented);
-        Assert.Empty(FeaturePolicy.Grant(new SessionSecurity(true, true, true)));
+        Assert.Equal([Feature.Clipboard], FeaturePolicy.Implemented);
+        Assert.Equal(new HashSet<Feature> { Feature.Clipboard }, FeaturePolicy.Grant(new SessionSecurity(true, true, true)));
+        Assert.Empty(FeaturePolicy.Grant(new SessionSecurity(EncryptedTransport: false, DevicePairedSecurely: true, NetworkApproved: true)));
+        Assert.Empty(FeaturePolicy.Grant(new SessionSecurity(EncryptedTransport: true, DevicePairedSecurely: false, NetworkApproved: true)));
+        Assert.Empty(FeaturePolicy.Grant(new SessionSecurity(EncryptedTransport: true, DevicePairedSecurely: true, NetworkApproved: false)));
     }
 }
 

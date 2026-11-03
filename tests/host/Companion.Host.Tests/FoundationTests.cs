@@ -149,7 +149,7 @@ public sealed class TrustTests
     }
 
     [Fact]
-    public async Task Session_ready_reports_the_transport_and_grants_no_features_yet()
+    public async Task Session_ready_reports_the_transport_and_grants_the_clipboard_only_over_TLS()
     {
         await using (var http = await HostHarness.StartAsync())
         {
@@ -165,7 +165,7 @@ public sealed class TrustTests
         var (securePhone, _, _) = await https.PairAsync();
         await using var __ = securePhone;
         Assert.True(securePhone.Ready.GetProperty("secure").GetBoolean());
-        Assert.Empty(securePhone.Ready.GetProperty("features").EnumerateArray());
+        Assert.Equal(["clipboard"], securePhone.Ready.GetProperty("features").EnumerateArray().Select(f => f.GetString()));
     }
 }
 

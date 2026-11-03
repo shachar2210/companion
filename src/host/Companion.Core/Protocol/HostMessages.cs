@@ -43,9 +43,27 @@ public sealed record SessionReadyMessage(
 public sealed record PongMessage(double T, double ReceivedAt, double SentAt, double MaxGapMs, double MaxStallMs, double MaxInputMs)
     : HostMessage("pong");
 
+/// <summary>The host received part <paramref name="Part"/> of the phone's transfer; the phone may send the next one.</summary>
+public sealed record HostTransferAckMessage(string Id, int Part) : HostMessage("transfer.ack");
+
+/// <summary>
+/// The outcome of a transfer. For text from the phone it follows delivery; for the PC clipboard it
+/// is sent only on failure (the parts themselves are the success). <paramref name="Error"/> and
+/// <paramref name="Warning"/> are codes from <see cref="TransferErrors"/>, never free text.
+/// </summary>
+/// <param name="Bytes">For <c>too_large</c>: the size that was refused, in UTF-8 bytes (a lower bound when the text was not read).</param>
+public sealed record TransferResultMessage(
+    string Id,
+    bool Ok,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Error = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Warning = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? Bytes = null) : HostMessage("transfer.result");
+
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(PairPendingMessage))]
 [JsonSerializable(typeof(PairApprovedMessage))]
 [JsonSerializable(typeof(SessionReadyMessage))]
 [JsonSerializable(typeof(PongMessage))]
+[JsonSerializable(typeof(HostTransferAckMessage))]
+[JsonSerializable(typeof(TransferResultMessage))]
 public sealed partial class HostMessageJsonContext : JsonSerializerContext;

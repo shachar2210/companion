@@ -22,10 +22,10 @@
 
 | Project | Target | Responsibility |
 |---|---|---|
-| `src/host/Companion.Core` | net10.0, no packages | Protocol parsing/validation and typed messages; `InputDispatcher` (single owner, button tracking, guaranteed release, sub-unit accumulation); pairing tickets and attempts; trusted-device registry; token bucket; LAN address rules. Pure logic, no I/O. |
-| `src/host/Companion.Windows` | net10.0-windows | Win32 adapters behind Core interfaces: `SendInput` mouse injection, including where a gesture drag presses (`DragPressPlanner`); network profile probe (Public/Private). Later: foreground app, clipboard listener, tray. |
-| `src/host/Companion.Host` | net10.0-windows | Composition and I/O: Kestrel, WebSocket sessions (`ControlConnection`, `SessionManager`), console UI, CLI options, dry-run input. |
-| `src/web` | React 19 + TS 7 + Vite 8 | Phone UI. Pure, unit-tested modules (`gestures`, `connection`, `protocol`, `pointerMath`) plus thin React components. |
+| `src/host/Companion.Core` | net10.0, no packages | Protocol parsing/validation and typed messages; `InputDispatcher` (single owner, button tracking, guaranteed release, sub-unit accumulation); pairing tickets and attempts; trusted-device registry; token bucket; LAN address rules; transfer assembly, splitting, escaping and limits (`Transfers`), clipboard privacy policy (`Clipboard`). Pure logic, no I/O. |
+| `src/host/Companion.Windows` | net10.0-windows | Win32 adapters behind Core interfaces: `SendInput` mouse injection, including where a gesture drag presses (`DragPressPlanner`); network profile probe (Public/Private); `Win32Clipboard` (dedicated thread, message-only window, privacy markers); Paste (Ctrl+V) and typing batches. Later: tray. |
+| `src/host/Companion.Host` | net10.0-windows | Composition and I/O: Kestrel, WebSocket sessions (`ControlConnection`, `SessionManager`), console UI, CLI options, dry-run input and clipboard; `TransferSession` (one per connection: delivery, PC-clipboard sends, timeouts). |
+| `src/web` | React 19 + TS 7 + Vite 8 | Phone UI. Pure, unit-tested modules (`gestures`, `connection`, `protocol`, `pointerMath`, `transfer`) plus thin React components (the Transfer panel among them). |
 | `src/shared/protocol` | JSON | Contract fixtures shared by both test suites. |
 
 The only third-party runtime dependencies are React and QRCoder (console QR rendering).
@@ -53,6 +53,34 @@ The rule from the spec: **motion is lossy, button transitions are reliable, clea
 - **Console output** goes through a queue drained by its own thread, so a session's receive loop or
   the dispatcher never waits on the console (a mouse selection in a classic console pauses output).
 
+## Text transfer (M1.1)
+
+```text
+ Phone: TransferSheet ─▶ TransferClient ──── WSS ────▶ ControlConnection ─▶ TransferSession
+        (tap only)       split, stop-and-wait,           size, feature,     assemble (Core), then deliver
+                         timeouts, cancel                 transfer budget    off the receive loop:
+                                                                              ├─ IClipboard ─▶ Win32Clipboard thread
+                                                                              └─ InputLease ─▶ Ctrl+V / typing batches
+```
+
+- **Explicit only.** Text moves when the user taps: Get PC clipboard, Copy to PC, Paste in PC app or
+  Type it. There is no clipboard listener and no background synchronization.
+- **Never blocks input.** A session's receive loop only validates and assembles parts; clipboard
+  calls run on the clipboard thread and typing runs in 64-character chunks through the dispatcher,
+  whose lock is held per chunk, so pointer input and button releases interleave. Parts go one at a
+  time (stop-and-wait), so at most ~16 KB is ever queued ahead of pointer traffic in either direction.
+- **The clipboard thread** owns a message-only window (the clipboard owner) and pumps messages
+  continuously, so other apps that empty the clipboard never wait on it. It needs no COM apartment
+  (the Win32 clipboard API, not OLE). Requests carry the session's cancellation token: a request
+  still queued when the session ends never runs.
+- **Ends with the session.** `ControlConnection` aborts its `TransferSession` on every end path
+  (close, idle timeout, replacement, revocation, LAN closure, shutdown) before the lease is disposed.
+- **Console safety.** Paste and typing announce themselves first; the console then ignores its
+  command keys for a while, in case the focused window is the console itself.
+- **Tests never touch the user's clipboard.** Unit and integration tests use an in-memory clipboard;
+  the real adapter is tested in a separate, non-interactive window station, whose clipboard is not
+  the user's; the browser check stubs `navigator.clipboard`. `--dry-run` uses an in-memory clipboard.
+
 ## Session lifecycle and threading
 
 Each WebSocket is a `ControlConnection` with one receive loop and phases
@@ -78,6 +106,10 @@ decides. `InputDispatcher` serializes all injection behind one lock (SendInput i
 | Additive protocol changes stay in v1 (M0.5) | Host and client ship together; the host is always at least as new as its page. | Bump when clients can be newer than hosts. |
 | Newest session wins; replaced client stays stopped | Reconnects must work even when the host has not noticed a dead socket; tabs must not fight. | Multiple controllers later; protocol already identifies devices. |
 | Host serves the web client | Same origin for page and socket; versions always match. | Depends on the HTTPS decision ([https-trusted-origin.md](https-trusted-origin.md)). |
+| Text transfer over the control socket, stop-and-wait (M1.1) | One connection, one auth; acknowledgements per ~16 KB part keep pointer latency flat during a 256 KB transfer, at the cost of one round trip per part (about 17 for the largest text). | Files and images use HTTPS endpoints later (plan §5.3). |
+| Win32 clipboard on its own thread (M1.1) | No WinForms/WPF dependency; an owner window is required for writes, and continuous message pumping keeps other apps from waiting on us. | — |
+| Text sent to the PC is kept out of clipboard history (M1.1) | It may be a password from the phone; the user chose to send it, not to keep it in Win+V history or synced devices. | Owner may prefer history; one line to change. |
+| Get, then Copy (two taps) on the phone (M1.1) | Safari allows clipboard writes only inside a tap; fetching inside the same tap needs `ClipboardItem` with a promise, which is less predictable. | A one-tap "Get and copy" later. |
 
 ## Verifiable technical risks
 
@@ -91,4 +123,5 @@ decides. `InputDispatcher` serializes all injection behind one lock (SendInput i
 | Third-party security software | A corporate VPN/endpoint-security client (with firewall filter drivers) is installed on the dev PC and may block LAN traffic, especially while connected | First run on the LAN | Open |
 | UIPI / secure desktop | Injected input cannot reach elevated windows, UAC prompts or the lock screen | Try Task Manager, UAC prompt | Documented; untested |
 | Instant tap-drag press placement | The drag press must not become a double click, and should land on the tapped item | Opt-in real-Windows test; checklist §2b | Planner unit-tested. The real-Windows test passes on the dev PC (125%, one monitor; rectangles not DPI-scaled). Works on the owner's iPhone, except in apps that count clicks themselves: Chrome's address bar may select by word. Multiple monitors untested |
-| Trusted HTTPS for a LAN device | Needed for Clipboard API, WebCrypto, PWA features and confidentiality | Spike (see HTTPS doc) | Personal use solved in S1: a free dynv6 hostname and a Let's Encrypt certificate, HTTPS/WSS verified on the owner's iPhone ([s1-https.md](s1-https.md)). Sensitive features still wait for M1.0a. Approach for distribution open |
+| Trusted HTTPS for a LAN device | Needed for Clipboard API, WebCrypto, PWA features and confidentiality | Spike (see HTTPS doc) | Personal use solved in S1: a free dynv6 hostname and a Let's Encrypt certificate, HTTPS/WSS verified on the owner's iPhone ([s1-https.md](s1-https.md)). M1.0a gating and M1.1 text transfer build on it. Approach for distribution open |
+| Clipboard and paste behavior in real apps | Paste and Type it must work in common apps; privacy markers vary by app | iPhone checklist §8d; opt-in manual checks | Adapter tested against a real Windows clipboard in an isolated window station (round trip, markers, busy, oversized). Paste/typing batches unit-tested; **untested on the owner's PC apps and iPhone** |

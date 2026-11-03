@@ -70,6 +70,17 @@ function HoldButton({ label, button, connection, enabled, interceptPress }: Hold
     if (!enabled) held.current = false
   }, [enabled])
 
+  // Unmounted while held (the bar gives way to the Transfer panel): release, or the PC keeps it down.
+  useEffect(
+    () => () => {
+      if (held.current) {
+        held.current = false
+        connection.button(button, 'up')
+      }
+    },
+    [connection, button],
+  )
+
   const press = (e: PointerEvent<HTMLButtonElement>) => {
     if (!enabled || held.current) return
     e.currentTarget.setPointerCapture(e.pointerId)

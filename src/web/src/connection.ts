@@ -1,6 +1,7 @@
 import type { CredentialStore } from './credentials'
 import { DIAGNOSTIC_PING_MS, type Diagnostics } from './diagnostics'
 import { LatencyTracker, type LatencySummary } from './latency'
+import { TransferClient } from './transfer'
 import {
   CloseCode,
   MAX_POINTER_DELTA,
@@ -105,6 +106,9 @@ export class HostConnection {
   private readonly listeners = new Set<() => void>()
   private readonly latency = new LatencyTracker()
 
+  /** Text transfer to and from the PC over this connection (only while the host grants the clipboard feature). */
+  readonly transfers: TransferClient
+
   private snapshot: ConnectionSnapshot
   private socket: SocketLike | null = null
   private pairingToken: string | null = null
@@ -126,6 +130,16 @@ export class HostConnection {
     this.now = options.now ?? (() => performance.now())
     this.random = options.random ?? Math.random
     this.snapshot = { status: { kind: 'connecting' }, paired: options.credentials.load() !== null, latency: null }
+    this.transfers = new TransferClient(
+      { send: (message) => this.send(message), bufferedAmount: () => this.socket?.bufferedAmount ?? 0 },
+      {
+        setTimeout: (callback, ms) => setTimeout(callback, ms),
+        clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+        scheduleFrame: this.scheduleFrame,
+        now: () => Date.now(),
+      },
+      this.random,
+    )
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -179,6 +193,7 @@ export class HostConnection {
 
   dispose(): void {
     this.teardown()
+    this.transfers.dispose()
     this.listeners.clear()
   }
 
@@ -346,7 +361,13 @@ export class HostConnection {
         this.pairingToken = null
         this.update({ paired: true })
         break
+      case 'transfer.text':
+      case 'transfer.ack':
+      case 'transfer.result':
+        this.transfers.handle(message)
+        break
       case 'session.ready':
+        this.transfers.sessionStarted(message.features, message.secure)
         this.ready = true
         this.attempt = 0
         this.hostHeartbeatMs = message.heartbeatIntervalMs
@@ -441,6 +462,7 @@ export class HostConnection {
     const socket = this.socket
     this.socket = null
     this.ready = false
+    this.transfers.sessionEnded()
     this.pending = { dx: 0, dy: 0, sx: 0, sy: 0 }
     this.backlogSince = null
     if (this.heartbeat) clearInterval(this.heartbeat)

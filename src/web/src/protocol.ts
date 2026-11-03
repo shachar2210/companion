@@ -8,6 +8,16 @@ export const MAX_POINTER_DELTA = 4096
 export const MAX_SCROLL_DELTA = 12000
 export const MAX_ZOOM_STEPS = 10
 
+/** Text transfer limits (protocol fixtures, `transfers`). */
+export const MAX_TRANSFER_TEXT_BYTES = 262144
+/** Largest JSON-escaped text per part, in UTF-8 bytes; senders split to stay within it. */
+export const PART_TEXT_BYTES = 16384
+export const MAX_TRANSFER_PARTS = 128
+/** Type it limit, in UTF-16 units. */
+export const MAX_TYPE_CHARS = 2000
+export const MAX_TRANSFER_ID_LENGTH = 32
+export const TRANSFER_IDLE_TIMEOUT_MS = 30000
+
 export const CloseCode = {
   protocolError: 4000,
   unsupportedVersion: 4001,
@@ -34,6 +44,13 @@ export type ClientMessage =
   | { type: 'input.zoom'; seq: number; steps: number }
   | { type: 'input.drag_start'; seq: number; dx: number; dy: number }
   | { type: 'input.release_all'; seq: number }
+  | { type: 'transfer.text'; id: string; deliver: TransferDelivery; part: number; parts: number; text: string }
+  | { type: 'transfer.ack'; id: string; part: number }
+  | { type: 'transfer.cancel'; id: string }
+  | { type: 'clipboard.get'; id: string }
+
+/** What the PC does with text from the phone: put it on its clipboard, also press Ctrl+V, or type it. */
+export type TransferDelivery = 'clipboard' | 'paste' | 'type'
 
 /** Host timing in a pong (host monotonic ms; maxima since the previous pong). See docs/diagnostics.md. */
 export interface PongTiming {
@@ -55,10 +72,23 @@ export type HostMessage =
       idleTimeoutMs: number
       /** The session runs over TLS (HTTPS/WSS). */
       secure: boolean
-      /** Optional features the host granted (keyboard, clipboard); empty until they exist. */
+      /** Optional features the host granted: 'clipboard' (text transfer) over HTTPS; 'keyboard' later. */
       features: string[]
     }
   | ({ type: 'pong'; t: number } & PongTiming)
+  | { type: 'transfer.text'; id: string; source: 'clipboard'; part: number; parts: number; text: string }
+  | { type: 'transfer.ack'; id: string; part: number }
+  | {
+      type: 'transfer.result'
+      id: string
+      ok: boolean
+      /** An error code (docs/protocol.md); never text from the transfer. */
+      error?: string
+      /** On a successful Paste in PC app: why Ctrl+V was not pressed (the text is on the PC clipboard). */
+      warning?: string
+      /** For too_large: the refused size in UTF-8 bytes. */
+      bytes?: number
+    }
 
 export type ParseError = 'malformed' | 'unsupported_version' | 'unknown_type' | 'invalid_field'
 
@@ -114,6 +144,37 @@ export function parseHostMessage(raw: string): ParseResult {
         ? ok({ type: 'pong', t, receivedAt, sentAt, maxGapMs, maxStallMs, maxInputMs })
         : fail('invalid_field')
     }
+    case 'transfer.text': {
+      const { id, source, part, parts, text } = value
+      return isTransferId(id) &&
+        source === 'clipboard' &&
+        isIndex(part) &&
+        isPositiveInteger(parts) &&
+        parts <= MAX_TRANSFER_PARTS &&
+        part < parts &&
+        typeof text === 'string'
+        ? ok({ type: 'transfer.text', id, source, part, parts, text })
+        : fail('invalid_field')
+    }
+    case 'transfer.ack': {
+      const { id, part } = value
+      return isTransferId(id) && isIndex(part) ? ok({ type: 'transfer.ack', id, part }) : fail('invalid_field')
+    }
+    case 'transfer.result': {
+      const { id, ok: delivered, error, warning, bytes } = value
+      if (!isTransferId(id) || typeof delivered !== 'boolean') return fail('invalid_field')
+      if (error !== undefined && typeof error !== 'string') return fail('invalid_field')
+      if (warning !== undefined && typeof warning !== 'string') return fail('invalid_field')
+      if (bytes !== undefined && !isIndex(bytes)) return fail('invalid_field')
+      return ok({
+        type: 'transfer.result',
+        id,
+        ok: delivered,
+        ...(error !== undefined && { error }),
+        ...(warning !== undefined && { warning }),
+        ...(bytes !== undefined && { bytes }),
+      })
+    }
     default:
       return typeof value.type === 'string' ? fail('unknown_type') : fail('invalid_field')
   }
@@ -141,4 +202,12 @@ function isPositiveInteger(value: unknown): value is number {
 
 function isToken(value: unknown): value is string {
   return typeof value === 'string' && /^[A-Za-z0-9_-]{16,128}$/.test(value)
+}
+
+function isIndex(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0
+}
+
+export function isTransferId(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= MAX_TRANSFER_ID_LENGTH && /^[A-Za-z0-9_-]+$/.test(value)
 }

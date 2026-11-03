@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Security;
 using System.Net.WebSockets;
+using Companion.Core.Clipboard;
 using Companion.Core.Input;
 using Companion.Core.Pairing;
 using Companion.Core.Protocol;
@@ -64,6 +65,12 @@ public sealed class CompanionServer : IAsyncDisposable
     public DeviceRegistry Devices { get; }
 
     public SessionManager Sessions { get; }
+
+    /// <summary>Raised when a text transfer finishes, either way: sizes and outcome codes only, never text.</summary>
+    public event Action<TransferReport>? TransferFinished;
+
+    /// <summary>Raised just before Ctrl+V or typed text is injected into the focused window (which may be this console).</summary>
+    public event Action? TextInjecting;
 
     public HostClock Clock { get; }
 
@@ -341,7 +348,9 @@ public sealed class CompanionServer : IAsyncDisposable
         {
             using var socket = await context.WebSockets.AcceptWebSocketAsync();
             var remote = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
-            var connection = new ControlConnection(socket, remote, ArrivedViaLan(context), _options, Sessions, Pairing, Devices, _time, Clock, StallMonitor);
+            var connection = new ControlConnection(
+                socket, remote, ArrivedViaLan(context), _options, Sessions, Pairing, Devices, _time, Clock, StallMonitor,
+                _options.Clipboard ?? UnavailableClipboard.Instance, report => TransferFinished?.Invoke(report), () => TextInjecting?.Invoke());
             await connection.RunAsync();
         }
         finally
@@ -400,4 +409,16 @@ public sealed class CompanionServer : IAsyncDisposable
             ? "public, max-age=31536000, immutable"
             : "no-store";
     }
+}
+
+/// <summary>Stands in when no clipboard is configured: every operation fails cleanly.</summary>
+internal sealed class UnavailableClipboard : IClipboard
+{
+    public static UnavailableClipboard Instance { get; } = new();
+
+    public Task<ClipboardReadResult> ReadTextAsync(CancellationToken cancellationToken) =>
+        Task.FromResult(ClipboardReadResult.Of(ClipboardReadStatus.Failed));
+
+    public Task<ClipboardWriteStatus> WriteTextAsync(string text, CancellationToken cancellationToken) =>
+        Task.FromResult(ClipboardWriteStatus.Failed);
 }

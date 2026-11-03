@@ -4,19 +4,25 @@ import { ConnectionPanel } from './components/ConnectionPanel'
 import { SettingsSheet } from './components/SettingsSheet'
 import { StatusBar } from './components/StatusBar'
 import { Touchpad, type TouchpadActions } from './components/Touchpad'
+import { TransferSheet, type TransferTab } from './components/TransferSheet'
 import type { HostConnection } from './connection'
 import { startFrameMonitor, type Diagnostics } from './diagnostics'
 import { loadSettings, saveSettings, type Settings } from './settings'
 
 /**
  * Default layout: status bar, a large touchpad and explicit buttons. The touchpad never moves or
- * resizes when the connection state changes; status is shown in an overlay on top of it.
+ * resizes when the connection state changes; status is shown in an overlay on top of it. The
+ * Transfer panel takes the buttons' place while open, so the pad stays usable above it.
  */
 export function App({ connection, diagnostics }: { connection: HostConnection; diagnostics: Diagnostics }) {
   const snapshot = useSyncExternalStore(connection.subscribe, connection.getSnapshot)
   const diagnosticsSnapshot = useSyncExternalStore(diagnostics.subscribe, diagnostics.getSnapshot)
   const [settings, setSettings] = useState<Settings>(loadSettings)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [transferOpen, setTransferOpen] = useState(false)
+  const [transferTab, setTransferTab] = useState<TransferTab>('from-pc')
+  // Text for the PC survives closing the panel, but lives only in memory: never stored.
+  const [draft, setDraft] = useState('')
   const [dragLocked, setDragLocked] = useState(false)
   const dragLockedRef = useRef(dragLocked)
   const ready = snapshot.status.kind === 'ready'
@@ -77,6 +83,12 @@ export function App({ connection, diagnostics }: { connection: HostConnection; d
     return () => window.removeEventListener('blur', onBlur)
   }, [connection])
 
+  // The panel replaces the mouse buttons, so it ends a drag lock first rather than leave Left held.
+  const toggleTransfer = () => {
+    if (!transferOpen && dragLockedRef.current) changeDragLock(false)
+    setTransferOpen(!transferOpen)
+  }
+
   const changeSettings = (next: Settings) => {
     setSettings(next)
     saveSettings(next)
@@ -88,13 +100,26 @@ export function App({ connection, diagnostics }: { connection: HostConnection; d
         snapshot={snapshot}
         showLatency={settings.showLatency}
         diagnosticEvents={settings.diagnostics ? diagnosticsSnapshot.total : null}
+        transferOpen={transferOpen}
+        onToggleTransfer={toggleTransfer}
         onOpenSettings={() => setSettingsOpen(true)}
       />
       <main className="pad-area">
         <Touchpad connection={connection} diagnostics={diagnostics} settings={settings} actions={touchpadActions} />
         <ConnectionPanel snapshot={snapshot} connection={connection} />
       </main>
-      <ButtonBar connection={connection} enabled={ready} dragLocked={dragLocked} onDragLockChange={changeDragLock} />
+      {transferOpen ? (
+        <TransferSheet
+          connection={connection}
+          tab={transferTab}
+          onTabChange={setTransferTab}
+          draft={draft}
+          onDraftChange={setDraft}
+          onClose={() => setTransferOpen(false)}
+        />
+      ) : (
+        <ButtonBar connection={connection} enabled={ready} dragLocked={dragLocked} onDragLockChange={changeDragLock} />
+      )}
       {settingsOpen && (
         <SettingsSheet
           settings={settings}

@@ -163,6 +163,47 @@ public sealed class InputDispatcher(IInputController controller, TimeProvider? t
         Report(slow);
     }
 
+    /// <summary>Ctrl+V in the focused app, for Paste in PC app. Nothing stays held afterwards.</summary>
+    internal TextInputOutcome Paste(InputLease lease)
+    {
+        TimeSpan? slow = null;
+        var outcome = TextInputOutcome.Failed;
+        lock (_gate)
+        {
+            if (ReferenceEquals(_owner, lease))
+            {
+                var start = _time.GetTimestamp();
+                outcome = controller.Paste();
+                slow = Measure(start);
+            }
+        }
+
+        Report(slow);
+        return outcome;
+    }
+
+    /// <summary>
+    /// One chunk of Type it. The lock is held for one chunk only, so pointer motion and buttons from the
+    /// same session interleave between chunks instead of waiting for the whole text.
+    /// </summary>
+    internal TextInputOutcome TypeText(InputLease lease, string chunk)
+    {
+        TimeSpan? slow = null;
+        var outcome = TextInputOutcome.Failed;
+        lock (_gate)
+        {
+            if (ReferenceEquals(_owner, lease))
+            {
+                var start = _time.GetTimestamp();
+                outcome = controller.TypeText(chunk);
+                slow = Measure(start);
+            }
+        }
+
+        Report(slow);
+        return outcome;
+    }
+
     /// <summary>Presses the left button for a gesture drag; tracked and released exactly like any other press.</summary>
     internal void StartDrag(InputLease lease, double directionX, double directionY)
     {
@@ -281,6 +322,12 @@ public sealed class InputLease : IDisposable
     public void Zoom(int steps) => _dispatcher.Zoom(this, steps);
 
     public void SetButton(MouseButton button, ButtonState state) => _dispatcher.SetButton(this, button, state);
+
+    /// <summary>Ctrl+V in the focused app; <see cref="TextInputOutcome.Failed"/> if this lease no longer owns input.</summary>
+    public TextInputOutcome Paste() => _dispatcher.Paste(this);
+
+    /// <summary>Types one chunk (see <see cref="IInputController.TypeText"/>); <see cref="TextInputOutcome.Failed"/> if this lease no longer owns input.</summary>
+    public TextInputOutcome TypeText(string chunk) => _dispatcher.TypeText(this, chunk);
 
     /// <summary>Left press that starts a gesture drag moving roughly along (dx, dy); released with SetButton(Left, Up).</summary>
     public void StartDrag(double directionX, double directionY) => _dispatcher.StartDrag(this, directionX, directionY);

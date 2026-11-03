@@ -1,6 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import fixtures from '../../shared/protocol/fixtures/protocol-v1.json'
-import { CloseCode, MAX_POINTER_DELTA, MAX_SCROLL_DELTA, PROTOCOL_VERSION, encodeClientMessage, parseHostMessage, type ClientMessage } from './protocol'
+import {
+  CloseCode,
+  MAX_POINTER_DELTA,
+  MAX_SCROLL_DELTA,
+  MAX_TRANSFER_ID_LENGTH,
+  MAX_TRANSFER_PARTS,
+  MAX_TRANSFER_TEXT_BYTES,
+  MAX_TYPE_CHARS,
+  PART_TEXT_BYTES,
+  PROTOCOL_VERSION,
+  TRANSFER_IDLE_TIMEOUT_MS,
+  encodeClientMessage,
+  parseHostMessage,
+  type ClientMessage,
+} from './protocol'
 
 function withoutVersion(message: Record<string, unknown>): Record<string, unknown> {
   const copy = { ...message }
@@ -25,16 +39,29 @@ describe('protocol v1 contract (src/shared/protocol/fixtures/protocol-v1.json)',
     expect([...sent].sort()).toEqual(Object.keys(fixtures.clientMessageTypes).filter((k) => k !== '$comment').sort())
   })
 
-  it('keeps every current message within 1 KB, ungated, and grants no features yet', () => {
+  it('keeps touchpad messages ungated within 1 KB and gates every transfer message behind the clipboard feature', () => {
     for (const [type, rule] of Object.entries(fixtures.clientMessageTypes)) {
       if (type === '$comment' || typeof rule === 'string') continue
-      expect(rule.maxBytes, type).toBeLessThanOrEqual(fixtures.limits.preAuthFrameBytes)
-      expect(rule.feature, type).toBeNull()
+      if (type.startsWith('transfer.') || type === 'clipboard.get') {
+        expect(rule.feature, type).toBe('clipboard')
+        expect(rule.budget, type).toBe('transfer')
+      } else {
+        expect(rule.maxBytes, type).toBeLessThanOrEqual(fixtures.limits.preAuthFrameBytes)
+        expect(rule.feature, type).toBeNull()
+      }
     }
-    expect(fixtures.features.implemented).toEqual([])
-    for (const { message } of fixtures.hostToClient.valid.filter((c) => c.message.type === 'session.ready')) {
-      expect((message as { features: unknown[] }).features).toEqual([])
-    }
+    expect(fixtures.features.implemented).toEqual(['clipboard'])
+  })
+
+  it('agrees on the transfer limits', () => {
+    expect(MAX_TRANSFER_TEXT_BYTES).toBe(fixtures.transfers.maxTextBytes)
+    expect(PART_TEXT_BYTES).toBe(fixtures.transfers.partTextBytes)
+    expect(MAX_TRANSFER_PARTS).toBe(fixtures.transfers.maxParts)
+    expect(MAX_TYPE_CHARS).toBe(fixtures.transfers.maxTypeChars)
+    expect(MAX_TRANSFER_ID_LENGTH).toBe(fixtures.transfers.maxIdLength)
+    expect(TRANSFER_IDLE_TIMEOUT_MS).toBe(fixtures.transfers.idleTimeoutMs)
+    // A maximal part plus its envelope fits the host's limit for transfer.text with room to spare.
+    expect(PART_TEXT_BYTES + 200).toBeLessThan(fixtures.clientMessageTypes['transfer.text'].maxBytes)
   })
 
   it.each(fixtures.hostToClient.valid)('accepts host message: $name', ({ message }) => {

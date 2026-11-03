@@ -2,10 +2,12 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using Companion.Core;
+using Companion.Core.Clipboard;
 using Companion.Core.Input;
 using Companion.Core.Networking;
 using Companion.Core.Pairing;
 using Companion.Host;
+using Companion.Windows.Clipboard;
 using Companion.Windows.Input;
 using Companion.Windows.Networking;
 using Companion.Windows.Storage;
@@ -117,6 +119,11 @@ using var lanMonitor = endpoint.IsLoopback || approvals is null
 using var dryRun = commandLine.DryRun ? new DryRunInputController(ui) : null;
 IInputController input = dryRun is not null ? dryRun : new Win32InputController();
 
+// The real clipboard is touched only on an explicit request from a phone with the clipboard feature
+// (HTTPS); --dry-run keeps everything in memory.
+using var windowsClipboard = commandLine.DryRun ? null : new Win32Clipboard();
+IClipboard clipboard = windowsClipboard is not null ? windowsClipboard : new DryRunClipboard(ui);
+
 var options = new CompanionServerOptions
 {
     Endpoint = endpoint,
@@ -125,6 +132,7 @@ var options = new CompanionServerOptions
     Tls = tls,
     DeviceStore = tls is null ? null : new DpapiDeviceStore(stateDirectory),
     LanGate = lanMonitor,
+    Clipboard = clipboard,
 };
 
 await using var server = CompanionServer.Create(options, input, configureLogging: logging => logging
@@ -183,6 +191,18 @@ if (lanMonitor is not null)
     lanMonitor.Start();
 }
 
+server.TransferFinished += report =>
+{
+    if (report.Deliver is Companion.Core.Protocol.TransferDelivery.Paste or Companion.Core.Protocol.TransferDelivery.Type)
+    {
+        ui.PauseCommands(TimeSpan.FromSeconds(1.5)); // Keystrokes may still be arriving in this console.
+    }
+
+    ui.ShowTransfer(report);
+};
+
+// Pasted or typed text can land in this console if it has the focus: it must not act as commands.
+server.TextInjecting += () => ui.PauseCommands(TimeSpan.FromSeconds(3));
 server.Pairing.AttemptStarted += ui.OnPairingRequested;
 server.Sessions.Activated += c => ui.Success($"  Controller connected: \"{c.Device?.Name}\" from {c.RemoteAddress}");
 server.Sessions.Ended += c => ui.Info($"  Controller disconnected: \"{c.Device?.Name}\" ({c.EndReason}); its buttons were released.");
@@ -225,6 +245,10 @@ if (tls is not null)
 
     networkNotes = [.. networkNotes, .. TlsAdvice.Describe(tls.HostName, tls.NotAfter, endpoint.IsLoopback ? null : endpoint.Address, DateTimeOffset.UtcNow, resolved)];
 }
+
+networkNotes = [.. networkNotes, new(false, tls is not null
+    ? "Transfer    text both ways with paired phones, only when the phone asks; the clipboard is never read otherwise"
+    : "Transfer    off: text transfer needs HTTPS (--tls-cert)")];
 
 networkNotes = [.. networkNotes, new(false, server.Devices.IsPersistent
     ? $"Trust       {server.Devices.Count} trusted device(s), kept encrypted for this Windows user in {server.Devices.StoreLocation}"

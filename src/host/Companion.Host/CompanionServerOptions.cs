@@ -1,3 +1,4 @@
+using Companion.Core.Clipboard;
 using Companion.Core.Networking;
 using Companion.Core.Pairing;
 using Companion.Core.Protocol;
@@ -59,6 +60,12 @@ public sealed record CompanionServerOptions
     public TimeSpan SendTimeout { get; init; } = TimeSpan.FromSeconds(5);
 
     public TimeSpan CloseHandshakeTimeout { get; init; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// The PC clipboard for text transfer (Windows clipboard, or an in-memory one for <c>--dry-run</c>
+    /// and tests). Only sessions granted the clipboard feature can reach it. Null means unavailable.
+    /// </summary>
+    public IClipboard? Clipboard { get; init; }
 
     /// <summary>After a revocation could not be saved, how often saving is retried (SEC-1).</summary>
     public TimeSpan TrustSaveRetryInterval { get; init; } = TimeSpan.FromSeconds(10);

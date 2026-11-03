@@ -37,13 +37,15 @@ public sealed record RateBudgets(BudgetSpec Motion, BudgetSpec Control, BudgetSp
 {
     /// <summary>
     /// Motion: a 120 Hz client uses about half the sustained rate. Control: buttons, release, pings,
-    /// hello. Keyboard and transfer: reserved for M1.1 and M1.2; nothing draws from them yet.
+    /// hello. Transfer: every transfer message (parts, acknowledgements, cancels, clipboard requests);
+    /// the burst covers the largest transfer (at most 128 parts), and parts are paced one at a time by
+    /// acknowledgements anyway. Keyboard: reserved for M1.2; nothing draws from it yet.
     /// </summary>
     public static RateBudgets Default { get; } = new(
         Motion: new(250, 250),
         Control: new(60, 30),
         Keyboard: new(120, 60),
-        Transfer: new(16, 4));
+        Transfer: new(256, 128));
 }
 
 /// <summary>
@@ -55,6 +57,8 @@ public static class MessagePolicy
 {
     private static readonly MessageRule Motion = new(MessageBudget.Motion, ProtocolConstants.DefaultMessageBytes, null);
     private static readonly MessageRule Control = new(MessageBudget.Control, ProtocolConstants.DefaultMessageBytes, null);
+    private static readonly MessageRule TransferPart = new(MessageBudget.Transfer, ProtocolConstants.MaxFrameBytes, Feature.Clipboard);
+    private static readonly MessageRule TransferControl = new(MessageBudget.Transfer, ProtocolConstants.DefaultMessageBytes, Feature.Clipboard);
 
     /// <summary>Rules by wire type name.</summary>
     public static IReadOnlyDictionary<string, MessageRule> ByType { get; } = new Dictionary<string, MessageRule>(StringComparer.Ordinal)
@@ -68,6 +72,10 @@ public static class MessagePolicy
         ["input.button"] = Control,
         ["input.drag_start"] = Control,
         ["input.release_all"] = Control,
+        ["transfer.text"] = TransferPart,
+        ["transfer.ack"] = TransferControl,
+        ["transfer.cancel"] = TransferControl,
+        ["clipboard.get"] = TransferControl,
     };
 
     public static string TypeOf(ClientMessage message) => message switch
@@ -81,6 +89,10 @@ public static class MessagePolicy
         ButtonMessage => "input.button",
         DragStartMessage => "input.drag_start",
         ReleaseAllMessage => "input.release_all",
+        TransferTextMessage => "transfer.text",
+        TransferAckMessage => "transfer.ack",
+        TransferCancelMessage => "transfer.cancel",
+        ClipboardGetMessage => "clipboard.get",
         _ => throw new ArgumentOutOfRangeException(nameof(message), message.GetType().Name, "No rule for this message type."),
     };
 

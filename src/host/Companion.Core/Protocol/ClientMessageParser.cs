@@ -45,6 +45,13 @@ public static class ClientMessageParser
         ["up"] = ButtonState.Up,
     };
 
+    private static readonly Dictionary<string, TransferDelivery> Deliveries = new(StringComparer.Ordinal)
+    {
+        ["clipboard"] = TransferDelivery.Clipboard,
+        ["paste"] = TransferDelivery.Paste,
+        ["type"] = TransferDelivery.Type,
+    };
+
     public static ParseResult Parse(ReadOnlyMemory<byte> utf8Json)
     {
         JsonDocument document;
@@ -77,13 +84,15 @@ public static class ClientMessageParser
                 return ParseResult.Failure(ProtocolError.UnsupportedVersion, "unsupported protocol version");
             }
 
-            if (!root.TryGetProperty("type", out var typeElement) || typeElement.ValueKind != JsonValueKind.String)
+            if (!root.TryGetProperty("type", out var typeElement)
+                || typeElement.ValueKind != JsonValueKind.String
+                || !TryGetString(typeElement, out var type))
             {
                 return ParseResult.Failure(ProtocolError.InvalidField, "'type' must be a string");
             }
 
             var fields = new FieldReader(root);
-            ClientMessage? message = typeElement.GetString() switch
+            ClientMessage? message = type switch
             {
                 "pair.request" => new PairRequestMessage(fields.Token("token", 16, 64), fields.DisplayName("deviceName", 64)),
                 "auth.request" => new AuthRequestMessage(fields.Token("deviceId", 16, 64), fields.Token("secret", 32, 128)),
@@ -97,6 +106,10 @@ public static class ClientMessageParser
                 "input.drag_start" => new DragStartMessage(
                     fields.Seq(), fields.Number("dx", ProtocolConstants.MaxPointerDelta), fields.Number("dy", ProtocolConstants.MaxPointerDelta)),
                 "input.release_all" => new ReleaseAllMessage(fields.Seq()),
+                "transfer.text" => TransferText(fields),
+                "transfer.ack" => new TransferAckMessage(fields.TransferId(), fields.Integer("part", 0, ProtocolConstants.MaxTransferParts - 1)),
+                "transfer.cancel" => new TransferCancelMessage(fields.TransferId()),
+                "clipboard.get" => new ClipboardGetMessage(fields.TransferId()),
                 _ => null,
             };
 
@@ -108,6 +121,38 @@ public static class ClientMessageParser
             return fields.Error is null
                 ? ParseResult.Success(message)
                 : ParseResult.Failure(ProtocolError.InvalidField, fields.Error);
+        }
+    }
+
+    private static TransferTextMessage TransferText(FieldReader fields)
+    {
+        var id = fields.TransferId();
+        var deliver = fields.Choice("deliver", Deliveries);
+        var parts = fields.Integer("parts", 1, ProtocolConstants.MaxTransferParts);
+        var part = fields.Integer("part", 0, ProtocolConstants.MaxTransferParts - 1);
+        if (fields.Error is null && part >= parts)
+        {
+            fields.Reject("'part' must be less than 'parts'");
+        }
+
+        return new TransferTextMessage(id, deliver, part, parts, fields.TransferText("text"));
+    }
+
+    /// <summary>
+    /// <see cref="JsonElement.GetString"/> throws for strings that are not valid UTF-16 (a lone surrogate
+    /// escape such as <c>\ud800</c>) or not valid UTF-8; the parser reports those as invalid fields.
+    /// </summary>
+    private static bool TryGetString(JsonElement element, out string value)
+    {
+        try
+        {
+            value = element.GetString()!;
+            return true;
+        }
+        catch (InvalidOperationException)
+        {
+            value = string.Empty;
+            return false;
         }
     }
 
@@ -157,11 +202,27 @@ public static class ClientMessageParser
             return Fail<int>($"'{name}' must be a non-zero integer within the allowed range");
         }
 
+        /// <summary>An integer in [<paramref name="min"/>, <paramref name="max"/>] (no fractions).</summary>
+        public int Integer(string name, int min, int max)
+        {
+            if (root.TryGetProperty(name, out var element)
+                && element.ValueKind == JsonValueKind.Number
+                && element.TryGetInt32(out var value)
+                && value >= min
+                && value <= max)
+            {
+                return value;
+            }
+
+            return Fail<int>($"'{name}' must be an integer within the allowed range");
+        }
+
         public T Choice<T>(string name, Dictionary<string, T> allowed)
         {
             if (root.TryGetProperty(name, out var element)
                 && element.ValueKind == JsonValueKind.String
-                && allowed.TryGetValue(element.GetString()!, out var value))
+                && TryGetString(element, out var text)
+                && allowed.TryGetValue(text, out var value))
             {
                 return value;
             }
@@ -172,17 +233,44 @@ public static class ClientMessageParser
         /// <summary>Opaque base64url credential (pairing token, device id or secret).</summary>
         public string Token(string name, int minLength, int maxLength)
         {
-            if (root.TryGetProperty(name, out var element) && element.ValueKind == JsonValueKind.String)
+            if (root.TryGetProperty(name, out var element)
+                && element.ValueKind == JsonValueKind.String
+                && TryGetString(element, out var value)
+                && value.Length >= minLength
+                && value.Length <= maxLength
+                && value.All(IsBase64UrlChar))
             {
-                var value = element.GetString()!;
-                if (value.Length >= minLength && value.Length <= maxLength && value.All(IsBase64UrlChar))
+                return value;
+            }
+
+            return Fail<string>($"'{name}' must be a base64url string of the expected length");
+        }
+
+        /// <summary>A transfer id chosen by the phone: 1-32 characters of [A-Za-z0-9_-].</summary>
+        public string TransferId() => Token("id", 1, ProtocolConstants.MaxTransferIdLength);
+
+        /// <summary>
+        /// Transferred text: untrusted data that is only ever placed on the clipboard or typed, never
+        /// interpreted. It must be well-formed UTF-16 (no lone surrogates), contain no NUL (which would
+        /// end the text early in the Windows clipboard) and fit one part.
+        /// </summary>
+        public string TransferText(string name)
+        {
+            if (root.TryGetProperty(name, out var element)
+                && element.ValueKind == JsonValueKind.String
+                && TryGetString(element, out var value))
+            {
+                if (!value.Contains('\0') && Encoding.UTF8.GetByteCount(value) <= ProtocolConstants.PartTextBytes)
                 {
                     return value;
                 }
             }
 
-            return Fail<string>($"'{name}' must be a base64url string of the expected length");
+            return Fail<string>($"'{name}' must be text without NUL, at most {ProtocolConstants.PartTextBytes.ToString(CultureInfo.InvariantCulture)} UTF-8 bytes per part");
         }
+
+        /// <summary>Records a cross-field validation failure.</summary>
+        public void Reject(string error) => Fail<object>(error);
 
         /// <summary>
         /// Human-readable text that will be shown in the host console. Control, formatting (bidi
@@ -191,9 +279,11 @@ public static class ClientMessageParser
         /// </summary>
         public string DisplayName(string name, int maxLength)
         {
-            if (root.TryGetProperty(name, out var element) && element.ValueKind == JsonValueKind.String)
+            if (root.TryGetProperty(name, out var element)
+                && element.ValueKind == JsonValueKind.String
+                && TryGetString(element, out var raw))
             {
-                var value = element.GetString()!.Trim();
+                var value = raw.Trim();
                 if (value.Length >= 1 && value.Length <= maxLength && value.EnumerateRunes().All(DisplayText.IsDisplayable))
                 {
                     return value;

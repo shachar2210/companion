@@ -31,6 +31,27 @@ public static class ProtocolConstants
 
     /// <summary>JavaScript's <c>Number.MAX_SAFE_INTEGER</c>; sequence numbers must stay exact on both sides.</summary>
     public const long MaxSeq = 9_007_199_254_740_991;
+
+    /// <summary>Largest text in one transfer, in UTF-8 bytes (256 KiB). Larger content belongs to file transfer later.</summary>
+    public const int MaxTransferTextBytes = 256 * 1024;
+
+    /// <summary>
+    /// Largest text in one <c>transfer.text</c> part. Senders split so that each part's JSON-escaped
+    /// text is at most this many UTF-8 bytes, which also bounds the unescaped text.
+    /// </summary>
+    public const int PartTextBytes = 16 * 1024;
+
+    /// <summary>Most parts in one transfer (heavily escaped text needs more than the 16 of plain text).</summary>
+    public const int MaxTransferParts = 128;
+
+    /// <summary>"Type it" limit, in UTF-16 code units; longer text goes through the clipboard.</summary>
+    public const int MaxTypeChars = 2000;
+
+    /// <summary>Transfer ids: 1 to this many characters of <c>[A-Za-z0-9_-]</c>, chosen by whoever starts the transfer.</summary>
+    public const int MaxTransferIdLength = 32;
+
+    /// <summary>A transfer waiting this long for its next part or acknowledgement is abandoned.</summary>
+    public const int TransferIdleTimeoutMs = 30_000;
 }
 
 /// <summary>Application-defined WebSocket close codes (RFC 6455 private range 4000-4999).</summary>

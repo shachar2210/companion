@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization.Metadata;
 using Companion.Core.Input;
 using Companion.Core.Protocol;
+using Companion.Core.Transfers;
 
 namespace Companion.Core.Tests;
 
@@ -55,17 +56,32 @@ public sealed class ProtocolContractTests
     public void Host_messages_serialize_to_the_contract_shape(string name)
     {
         var fixture = Case("hostToClient", "valid", name).GetProperty("message");
-        JsonTypeInfo typeInfo = fixture.GetProperty("type").GetString() switch
+        var type = fixture.GetProperty("type").GetString();
+        string serialized;
+        if (type == "transfer.text")
         {
-            "pair.pending" => HostMessageJsonContext.Default.PairPendingMessage,
-            "pair.approved" => HostMessageJsonContext.Default.PairApprovedMessage,
-            "session.ready" => HostMessageJsonContext.Default.SessionReadyMessage,
-            "pong" => HostMessageJsonContext.Default.PongMessage,
-            var other => throw new InvalidOperationException($"No C# type for '{other}'"),
-        };
+            // Written by hand (raw UTF-8, exact escaping) rather than by the serializer.
+            serialized = Encoding.UTF8.GetString(TransferText.PartMessage(
+                fixture.GetProperty("id").GetString()!,
+                fixture.GetProperty("part").GetInt32(),
+                fixture.GetProperty("parts").GetInt32(),
+                fixture.GetProperty("text").GetString()!));
+        }
+        else
+        {
+            JsonTypeInfo typeInfo = type switch
+            {
+                "pair.pending" => HostMessageJsonContext.Default.PairPendingMessage,
+                "pair.approved" => HostMessageJsonContext.Default.PairApprovedMessage,
+                "session.ready" => HostMessageJsonContext.Default.SessionReadyMessage,
+                "pong" => HostMessageJsonContext.Default.PongMessage,
+                "transfer.ack" => HostMessageJsonContext.Default.HostTransferAckMessage,
+                "transfer.result" => HostMessageJsonContext.Default.TransferResultMessage,
+                var other => throw new InvalidOperationException($"No C# type for '{other}'"),
+            };
 
-        var message = fixture.Deserialize(typeInfo)!;
-        var serialized = JsonSerializer.Serialize(message, typeInfo);
+            serialized = JsonSerializer.Serialize(fixture.Deserialize(typeInfo)!, typeInfo);
+        }
 
         Assert.True(
             JsonNode.DeepEquals(JsonNode.Parse(fixture.GetRawText()), JsonNode.Parse(serialized)),
@@ -141,16 +157,46 @@ public sealed class ProtocolContractTests
 
         Assert.Equal(message.GetProperty("type").GetString(), MessagePolicy.TypeOf(parsed));
         Assert.Equal(parsed is InputMessage { IsLossy: true }, MessagePolicy.For(parsed).Budget == MessageBudget.Motion);
-        Assert.Null(MessagePolicy.For(parsed).Feature); // Touchpad input is never gated.
+        if (parsed is TransferTextMessage or TransferAckMessage or TransferCancelMessage or ClipboardGetMessage)
+        {
+            // Every transfer message needs the clipboard feature and draws from the transfer budget.
+            Assert.Equal(Feature.Clipboard, MessagePolicy.For(parsed).Feature);
+            Assert.Equal(MessageBudget.Transfer, MessagePolicy.For(parsed).Budget);
+        }
+        else
+        {
+            Assert.Null(MessagePolicy.For(parsed).Feature); // Touchpad input is never gated.
+            Assert.NotEqual(MessageBudget.Transfer, MessagePolicy.For(parsed).Budget);
+        }
     }
 
     [Fact]
-    public void Features_match_the_contract_and_none_is_implemented_yet()
+    public void Features_match_the_contract_and_only_the_clipboard_is_implemented()
     {
         var features = Fixtures.GetProperty("features");
 
         Assert.Equal(Enum.GetValues<Feature>().Select(FeaturePolicy.WireName), features.GetProperty("known").EnumerateArray().Select(e => e.GetString()));
         Assert.Equal(FeaturePolicy.Implemented.Select(FeaturePolicy.WireName), features.GetProperty("implemented").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal([Feature.Clipboard], FeaturePolicy.Implemented);
+    }
+
+    [Fact]
+    public void Transfer_limits_and_codes_match_the_contract()
+    {
+        var transfers = Fixtures.GetProperty("transfers");
+
+        Assert.Equal(ProtocolConstants.MaxTransferTextBytes, transfers.GetProperty("maxTextBytes").GetInt32());
+        Assert.Equal(ProtocolConstants.PartTextBytes, transfers.GetProperty("partTextBytes").GetInt32());
+        Assert.Equal(ProtocolConstants.MaxTransferParts, transfers.GetProperty("maxParts").GetInt32());
+        Assert.Equal(ProtocolConstants.MaxTypeChars, transfers.GetProperty("maxTypeChars").GetInt32());
+        Assert.Equal(ProtocolConstants.MaxTransferIdLength, transfers.GetProperty("maxIdLength").GetInt32());
+        Assert.Equal(ProtocolConstants.TransferIdleTimeoutMs, transfers.GetProperty("idleTimeoutMs").GetInt32());
+        Assert.Equal(TransferErrors.All, transfers.GetProperty("errors").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(TransferErrors.Warnings, transfers.GetProperty("warnings").EnumerateArray().Select(e => e.GetString()));
+
+        // A maximal transfer (every part as large as allowed) fits the message rule with room to spare.
+        Assert.True(ProtocolConstants.PartTextBytes + 200 < MessagePolicy.ByType["transfer.text"].MaxBytes);
+        Assert.True(ProtocolConstants.MaxTransferParts + 2 <= RateBudgets.Default.Transfer.Burst);
     }
 
     [Fact]
@@ -213,6 +259,24 @@ public sealed class ProtocolContractTests
                 break;
             case ReleaseAllMessage release:
                 Assert.Equal(expected.GetProperty("seq").GetInt64(), release.Seq);
+                break;
+            case TransferTextMessage text:
+                Assert.Equal(expected.GetProperty("id").GetString(), text.Id);
+                Assert.Equal(expected.GetProperty("deliver").GetString(), text.Deliver.ToString().ToLowerInvariant());
+                Assert.Equal(expected.GetProperty("part").GetInt32(), text.Part);
+                Assert.Equal(expected.GetProperty("parts").GetInt32(), text.Parts);
+                Assert.Equal(expected.GetProperty("text").GetString(), text.Text);
+                Assert.DoesNotContain(text.Text.Length > 0 ? text.Text : "\u0001never", text.ToString());
+                break;
+            case TransferAckMessage ack:
+                Assert.Equal(expected.GetProperty("id").GetString(), ack.Id);
+                Assert.Equal(expected.GetProperty("part").GetInt32(), ack.Part);
+                break;
+            case TransferCancelMessage cancel:
+                Assert.Equal(expected.GetProperty("id").GetString(), cancel.Id);
+                break;
+            case ClipboardGetMessage get:
+                Assert.Equal(expected.GetProperty("id").GetString(), get.Id);
                 break;
             default:
                 Assert.Fail($"Unexpected message type {actual.GetType().Name}");

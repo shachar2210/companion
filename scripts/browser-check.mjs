@@ -77,7 +77,12 @@ const host = await startDryRunHost({ tls })
 const browser = await launchBrowser(tls ? [`--host-resolver-rules=MAP ${host.hostName} 127.0.0.1`] : [])
 const cdp = browser.send
 
-const evaluate = async (expression) => (await cdp('Runtime.evaluate', { expression, returnByValue: true })).result.value
+/** Evaluates in the page; `gesture` makes it count as a user tap (clipboard APIs need one). */
+const evaluate = async (expression, { gesture = false } = {}) => {
+  const { result, exceptionDetails } = await cdp('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true, userGesture: gesture })
+  if (exceptionDetails) throw new Error(`page error: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`)
+  return result.value
+}
 const until = (expression, what) => poll(() => evaluate(expression), what)
 const statusText = "document.querySelector('.status-text')?.textContent ?? ''"
 const center = (selector) =>
@@ -86,7 +91,7 @@ const touch = (type, points) => cdp('Input.dispatchTouchEvent', { type, touchPoi
 const colorScheme = (value) => cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] })
 
 async function openSettings() {
-  await evaluate("document.querySelector('.icon-button').click()")
+  await evaluate("document.querySelector('[aria-label=\"Settings\"]').click()")
   await until("document.querySelector('.sheet') !== null", 'the settings sheet')
 }
 
@@ -118,6 +123,17 @@ async function screenshot(name) {
 
 try {
   await cdp('Page.enable')
+  // Never the real clipboard: Chrome on Windows would read and write the user's system clipboard.
+  // Every page this check opens gets an in-memory stand-in for navigator.clipboard instead.
+  await cdp('Page.addScriptToEvaluateOnNewDocument', {
+    source: `Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (text) => { window.__phoneClipboard = String(text) },
+        readText: async () => window.__phoneClipboard ?? '',
+      },
+    })`,
+  })
   await cdp('Runtime.enable')
   await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
   await cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 })
@@ -325,7 +341,7 @@ try {
   step('Reload reconnects with the stored credential')
   await cdp('Page.navigate', { url: `${host.baseUrl}/` })
   await until(`${statusText}.startsWith('Connected')`, 'automatic reconnection')
-  await evaluate("document.querySelector('.icon-button').click()")
+  await evaluate("document.querySelector('[aria-label=\"Settings\"]').click()")
   await sleep(300)
   await screenshot('6-settings.png')
   pass('reconnected without pairing again')
@@ -338,6 +354,108 @@ try {
   await evaluate("document.querySelector('.diagnostics').scrollIntoView()")
   await screenshot('7-diagnostics.png')
   pass('diagnostics panel shows network round trips from fast pings')
+
+  step('Text transfer panel')
+  await closeSettings()
+  const clickInSheet = (label, options) =>
+    evaluate(
+      `(() => { const b = [...document.querySelectorAll('.transfer-sheet button, .transfer-sheet a')].find((e) => e.textContent.trim() === ${JSON.stringify(label)}); if (!b) throw new Error('no ' + ${JSON.stringify(label)}); b.click() })()`,
+      options,
+    )
+  const status = "[...document.querySelectorAll('.transfer-status')].map((e) => e.textContent).join(' | ')"
+  await evaluate("document.querySelector('[aria-label=\"Transfer text\"]').click()")
+  await until("document.querySelector('.transfer-sheet') !== null && document.querySelector('.touchpad') !== null", 'the transfer panel beside the touchpad')
+
+  if (!tls) {
+    await until("document.querySelector('.transfer-banner')?.textContent.includes('needs the secure HTTPS connection')", 'the HTTPS-only explanation')
+    if (!(await evaluate("[...document.querySelectorAll('.transfer-sheet .transfer-button')].every((b) => b.disabled)"))) {
+      throw new Error('transfer actions must be disabled over HTTP')
+    }
+    await clickInSheet('To PC')
+    if (!(await evaluate("[...document.querySelectorAll('.transfer-sheet .transfer-button')].every((b) => b.disabled)"))) {
+      throw new Error('sending must be disabled over HTTP')
+    }
+    await screenshot('8-transfer-http.png')
+    pass('over HTTP the panel explains that transfer needs HTTPS, and every transfer action is disabled')
+  } else {
+    // navigator.clipboard is the in-memory stand-in installed at the start: the check reads what the UI put there.
+    if (!(await evaluate("String(navigator.clipboard.writeText).includes('__phoneClipboard')"))) {
+      throw new Error('the clipboard stand-in is missing; refusing to touch the real clipboard')
+    }
+    const canary = 'CANARY-c1 שלום עולם 👋\nשורה שנייה with "quotes" & <b>not html</b>\n\tend'
+    const done = (text) => until(`${status}.includes(${JSON.stringify(text)})`, text)
+
+    await clickInSheet('To PC')
+    await evaluate("document.querySelector('.transfer-input').focus()")
+    await cdp('Input.insertText', { text: canary })
+    await until(`document.querySelector('.transfer-input').value === ${JSON.stringify(canary)}`, 'the text in the field')
+    await clickInSheet('Copy to PC')
+    await done('Copied to the PC clipboard.')
+    await host.waitFor((o) => o.includes(`[dry-run] PC clipboard set (${canary.split('\n').length - 1 + canary.length} characters)`), 'the text on the (dry-run) PC clipboard')
+    pass('Copy to PC: Hebrew, emoji, quotes and line breaks reach the PC clipboard (CR LF line breaks)')
+
+    await clickInSheet('Paste in PC app')
+    await done('Pasted in the PC app')
+    await host.waitFor((o) => o.includes('[dry-run] paste (Ctrl+V)'), 'Ctrl+V on the PC')
+    await clickInSheet('Type it')
+    await done('Typed on the PC.')
+    await host.waitFor((o) => o.includes('[dry-run] typed '), 'typing on the PC')
+    await screenshot('8-transfer-to-pc.png')
+    pass('Paste in PC app presses Ctrl+V; Type it types; each is its own explicit button')
+
+    await clickInSheet('From PC')
+    await clickInSheet('Get PC clipboard')
+    await until(`document.querySelector('.transfer-text')?.textContent === ${JSON.stringify(canary)}`, 'the PC clipboard text on the phone')
+    if ((await evaluate("document.querySelector('.transfer-text').innerHTML")).includes('<b>')) throw new Error('received text was rendered as HTML')
+    await clickInSheet('Copy', { gesture: true })
+    await done('Copied. You can paste it anywhere')
+    const copied = await evaluate('window.__phoneClipboard')
+    if (copied !== canary) throw new Error(`the phone clipboard holds ${JSON.stringify(copied)}`)
+    await screenshot('9-transfer-from-pc.png')
+    await colorScheme('dark')
+    await screenshot('10-transfer-from-pc-dark.png')
+    await colorScheme('light')
+    pass('Get PC clipboard shows the exact text as plain text (no HTML); Copy puts it on the phone clipboard')
+
+    const url = 'https://example.com/path?q=1&x=%D7%90'
+    await clickInSheet('To PC')
+    await clickInSheet('Clear')
+    await evaluate("document.querySelector('.transfer-input').focus()")
+    await cdp('Input.insertText', { text: url })
+    await clickInSheet('Copy to PC')
+    await done('Copied to the PC clipboard.')
+    await clickInSheet('From PC')
+    await clickInSheet('Get PC clipboard')
+    await until(`document.querySelector('.transfer-sheet a')?.href === ${JSON.stringify(url)}`, 'an Open link for the URL')
+    const link = await evaluate("(() => { const a = document.querySelector('.transfer-sheet a'); return { target: a.target, rel: a.rel } })()")
+    if (link.target !== '_blank' || !link.rel.includes('noopener')) throw new Error(`unsafe link ${JSON.stringify(link)}`)
+    pass('a single URL gets an Open link (new tab, noopener); other text does not')
+
+    // A large transfer while the touchpad keeps moving the pointer.
+    const large = 'שורה בעברית עם טקסט 👋 and English\n'.repeat(4500) // About 233 KB of UTF-8, under the 256 KB limit.
+    await clickInSheet('To PC')
+    await evaluate(`(() => {
+      const field = document.querySelector('.transfer-input')
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, ${JSON.stringify(large)})
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })()`)
+    const pad = await center('.touchpad')
+    const mark = host.output().length
+    await clickInSheet('Copy to PC')
+    await touch('touchStart', [[pad.x, pad.y]])
+    for (let i = 1; i <= 20; i++) {
+      await touch('touchMove', [[pad.x + i * 4, pad.y + (i % 2)]])
+      await sleep(16)
+    }
+    await touch('touchEnd', [])
+    await done('Copied to the PC clipboard.')
+    await host.waitFor(() => /\[dry-run\] [1-9]\d* move\(s\)/.test(host.output().slice(mark)), 'pointer motion during the transfer', 5000)
+    await host.waitFor((o) => o.includes(`[dry-run] PC clipboard set (${large.length + 4500} characters)`), 'the large text on the PC')
+    pass(`a ${Math.round(new TextEncoder().encode(large).length / 1024)} KB transfer arrives exactly while the touchpad keeps moving the pointer`)
+
+    if (host.output().includes('CANARY')) throw new Error('transferred text appeared in the host output')
+    pass('no transferred text appeared in the host output')
+  }
 
   console.log(`\nBrowser check passed (Chromium ${browserPath.includes('msedge') ? 'Edge' : 'Chrome'}). Screenshots: ${outDir}`)
 } catch (error) {

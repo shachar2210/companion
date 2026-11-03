@@ -39,4 +39,35 @@ public interface IInputController
     /// is expressed is platform-specific (Windows: Ctrl + one wheel notch per step).
     /// </summary>
     bool Zoom(int steps);
+
+    /// <summary>
+    /// Presses the paste shortcut (Windows: Ctrl+V) in the focused application, as one atomic batch
+    /// that leaves no key held.
+    /// </summary>
+    TextInputOutcome Paste();
+
+    /// <summary>
+    /// Types <paramref name="chunk"/> into the focused application as characters, as one atomic batch:
+    /// line breaks (LF) press Enter and tabs press Tab. Chunks are at most 64 UTF-16 units and never
+    /// split a surrogate pair. Refused while Ctrl, Alt or Windows is held, which could turn characters
+    /// into shortcuts.
+    /// </summary>
+    TextInputOutcome TypeText(string chunk);
+}
+
+public enum TextInputOutcome
+{
+    Sent,
+
+    /// <summary>Ctrl, Alt or Windows is held down (for example on the PC's own keyboard).</summary>
+    ModifierHeld,
+
+    /// <summary>The focused app runs with higher privileges (as administrator); Windows would discard the input.</summary>
+    ElevatedTarget,
+
+    /// <summary>No app has the keyboard focus (for example, the PC is locked).</summary>
+    NoTarget,
+
+    /// <summary>Windows refused the input, or this session no longer owns input.</summary>
+    Failed,
 }

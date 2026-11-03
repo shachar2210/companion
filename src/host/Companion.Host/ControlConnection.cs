@@ -1,20 +1,23 @@
 using System.Net.WebSockets;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
+using Companion.Core.Clipboard;
 using Companion.Core.Input;
 using Companion.Core.Pairing;
 using Companion.Core.Protocol;
+using Companion.Core.Transfers;
 
 namespace Companion.Host;
 
 /// <summary>
 /// One phone WebSocket connection: protocol state machine, authentication, heartbeat, message limits,
-/// rate budgets, feature gating and input forwarding. Phases: awaiting hello -> (awaiting approval) ->
-/// active -> closing.
+/// rate budgets, feature gating, input forwarding and text transfer. Phases: awaiting hello ->
+/// (awaiting approval) -> active -> closing.
 /// Whatever ends the connection (close, error, idle timeout, replacement, revocation, shutdown),
-/// the input lease is disposed, which releases every button this session pressed.
+/// the input lease is disposed, which releases every button this session pressed, and any transfer
+/// is abandoned before it can reach the clipboard or the keyboard.
 /// </summary>
-public sealed class ControlConnection
+public sealed class ControlConnection : ITransferChannel
 {
     private static readonly HostMessageJsonContext Json = HostMessageJsonContext.Default;
 
@@ -33,7 +36,11 @@ public sealed class ControlConnection
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private readonly CancellationTokenSource _receiveDeadline = new();
     private readonly MessageGate _messageGate;
+    private readonly TransferSession _transfers;
     private readonly byte[] _discard = new byte[1024];
+
+    // The receive buffer: 1 KB until the session is active, then 32 KB (see ReceiveMessageAsync).
+    private byte[] _frame = new byte[ProtocolConstants.PreAuthFrameBytes];
     private readonly Lock _gate = new();
 
     private Phase _phase = Phase.AwaitingHello;
@@ -58,7 +65,10 @@ public sealed class ControlConnection
         DeviceRegistry devices,
         TimeProvider time,
         HostClock clock,
-        HostStallMonitor stalls)
+        HostStallMonitor stalls,
+        IClipboard clipboard,
+        Action<TransferReport>? transferReport,
+        Action? textInjecting = null)
     {
         _socket = socket;
         RemoteAddress = remoteAddress;
@@ -72,6 +82,7 @@ public sealed class ControlConnection
         _stalls = stalls;
         _pongWindowStart = clock.Now();
         _messageGate = new MessageGate(options.Budgets, time);
+        _transfers = new TransferSession(clipboard, time, this, () => Device?.Name, transferReport, textInjecting);
     }
 
     private enum Phase
@@ -109,19 +120,11 @@ public sealed class ControlConnection
     {
         _sessions.Track(this);
         _receiveDeadline.CancelAfter(_options.HelloTimeout);
-        // Strict before authentication: at most 1 KB is read. Only an active session gets the larger
-        // buffer, and each message must still fit its own type's limit (checked after parsing).
-        var buffer = new byte[ProtocolConstants.PreAuthFrameBytes];
         try
         {
             while (true)
             {
-                if (buffer.Length < ProtocolConstants.MaxFrameBytes && IsActive)
-                {
-                    buffer = new byte[ProtocolConstants.MaxFrameBytes];
-                }
-
-                var (kind, length) = await ReceiveMessageAsync(buffer);
+                var (kind, length) = await ReceiveMessageAsync();
                 var receivedAt = _clock.Now();
                 switch (kind)
                 {
@@ -143,7 +146,7 @@ public sealed class ControlConnection
 
                 TrackGap(receivedAt);
                 _receiveDeadline.CancelAfter(_options.IdleTimeout);
-                await HandleAsync(buffer.AsMemory(0, length), receivedAt);
+                await HandleAsync(_frame.AsMemory(0, length), receivedAt);
             }
         }
         catch (OperationCanceledException)
@@ -185,6 +188,7 @@ public sealed class ControlConnection
         }
 
         EndReason = reason;
+        _transfers.Abort();
         lease?.Dispose();
         attempt?.Cancel();
         _ = SendCloseAsync((WebSocketCloseStatus)closeCode, reason);
@@ -263,15 +267,49 @@ public sealed class ControlConnection
                 return;
             case (_, PingMessage ping):
                 await SendAsync(CreatePong(ping, receivedAt), Json.PongMessage);
-                return;
+                break;
             case (Phase.Active, InputMessage input):
                 ApplyInput(input);
-                return;
+                break;
+            case (Phase.Active, TransferTextMessage text):
+                await _transfers.OnTextAsync(text);
+                break;
+            case (Phase.Active, TransferAckMessage ack):
+                await _transfers.OnAckAsync(ack);
+                break;
+            case (Phase.Active, TransferCancelMessage cancel):
+                await _transfers.OnCancelAsync(cancel);
+                break;
+            case (Phase.Active, ClipboardGetMessage get):
+                await _transfers.OnClipboardGetAsync(get);
+                break;
             default:
                 RequestClose(CloseCodes.ProtocolError, "unexpected message in this state");
                 return;
         }
+
+        // Any message from an active session (pings arrive every 2 s) also expires stalled transfers.
+        await _transfers.CheckTimeoutsAsync();
     }
+
+    InputLease? ITransferChannel.Lease
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _phase == Phase.Active ? _lease : null;
+            }
+        }
+    }
+
+    Task ITransferChannel.SendAckAsync(string id, int part) =>
+        SendAsync(new HostTransferAckMessage(id, part), Json.HostTransferAckMessage);
+
+    Task ITransferChannel.SendResultAsync(TransferResultMessage result) => SendAsync(result, Json.TransferResultMessage);
+
+    Task ITransferChannel.SendPartAsync(string id, int part, int parts, string text) =>
+        SendPayloadAsync(TransferText.PartMessage(id, part, parts, text));
 
     private void ApplyInput(InputMessage input)
     {
@@ -521,25 +559,39 @@ public sealed class ControlConnection
             attempt = _attempt;
         }
 
+        _transfers.Abort();
         lease?.Dispose();
         attempt?.Cancel();
         _sessions.Untrack(this);
     }
 
-    private async Task<(FrameKind Kind, int Length)> ReceiveMessageAsync(byte[] buffer)
+    /// <summary>
+    /// Reads one message into <see cref="_frame"/>. Strict before authentication: at most 1 KB is read.
+    /// Once the session is active, a message that outgrows the buffer gets the full 32 KB, even if
+    /// its first bytes were read before activation (pairing approval completes while this loop is
+    /// already waiting). Each message must still fit its own type's limit, checked after parsing.
+    /// </summary>
+    private async Task<(FrameKind Kind, int Length)> ReceiveMessageAsync()
     {
         var count = 0;
         var tooLarge = false;
         while (true)
         {
-            var target = count < buffer.Length ? buffer.AsMemory(count) : _discard.AsMemory();
+            if (count == _frame.Length && _frame.Length < ProtocolConstants.MaxFrameBytes && !tooLarge && IsActive)
+            {
+                var larger = new byte[ProtocolConstants.MaxFrameBytes];
+                _frame.AsSpan(0, count).CopyTo(larger);
+                _frame = larger;
+            }
+
+            var target = count < _frame.Length ? _frame.AsMemory(count) : _discard.AsMemory();
             var result = await _socket.ReceiveAsync(target, _receiveDeadline.Token);
             if (result.MessageType == WebSocketMessageType.Close)
             {
                 return (FrameKind.Close, 0);
             }
 
-            if (count < buffer.Length)
+            if (count < _frame.Length)
             {
                 count += result.Count;
             }
@@ -560,10 +612,15 @@ public sealed class ControlConnection
         }
     }
 
-    private async Task SendAsync<T>(T message, JsonTypeInfo<T> typeInfo)
-        where T : HostMessage
+    private Task SendAsync<T>(T message, JsonTypeInfo<T> typeInfo)
+        where T : HostMessage => SendPayloadAsync(JsonSerializer.SerializeToUtf8Bytes(message, typeInfo));
+
+    /// <summary>
+    /// Sends one complete text frame. Frames never interleave: each send holds the lock for one frame,
+    /// so a transfer part (at most ~16 KB) is the most a pong or result ever waits behind.
+    /// </summary>
+    private async Task SendPayloadAsync(byte[] payload)
     {
-        var payload = JsonSerializer.SerializeToUtf8Bytes(message, typeInfo);
         await _sendLock.WaitAsync();
         try
         {

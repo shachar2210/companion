@@ -3,6 +3,8 @@ using System.Globalization;
 using System.Text;
 using Companion.Core.Networking;
 using Companion.Core.Pairing;
+using Companion.Core.Protocol;
+using Companion.Core.Transfers;
 using QRCoder;
 
 namespace Companion.Host;
@@ -31,6 +33,7 @@ internal sealed class ConsoleUi
     private readonly List<PairingAttempt> _approvals = [];
     private readonly BlockingCollection<Action> _output = [];
     private IReadOnlyList<TrustedDevice>? _revokeChoices;
+    private long _ignoreKeysUntil;
 
     public ConsoleUi()
     {
@@ -107,11 +110,11 @@ internal sealed class ConsoleUi
         Console.WriteLine($"  Listening   {baseUri.GetLeftPart(UriPartial.Authority)}   ({network})");
         if (dryRun)
         {
-            Write(ConsoleColor.Cyan, "  Input       DRY RUN: input is NOT injected into Windows\n");
+            Write(ConsoleColor.Cyan, "  Input       DRY RUN: input is NOT injected into Windows, and the PC clipboard is not touched\n");
         }
         else
         {
-            Console.WriteLine("  Input       Windows SendInput (mouse, Ctrl+wheel zoom)");
+            Console.WriteLine("  Input       Windows SendInput (mouse, Ctrl+wheel zoom; Ctrl+V or typing when a phone sends text)");
         }
 
         if (!webClientAvailable)
@@ -170,6 +173,70 @@ internal sealed class ConsoleUi
             Console.WriteLine($"  {i + 1}. {device.Name}   last used {lastUsed}, trusted until {until}{active}");
         }
     });
+
+    /// <summary>
+    /// One line per finished transfer, so the PC user sees every time text arrived or the clipboard
+    /// left the PC. Sizes and outcomes only: the text itself is never shown.
+    /// </summary>
+    public void ShowTransfer(TransferReport report)
+    {
+        var device = report.DeviceName is { } name ? $"\"{name}\"" : "the phone";
+        var size = $"{report.Characters.ToString("N0", CultureInfo.InvariantCulture)} characters";
+        if (report.Direction == TransferDirection.FromPc)
+        {
+            if (report.Error is null)
+            {
+                Info($"  PC clipboard sent to {device} ({size}).");
+            }
+            else
+            {
+                Warn($"  PC clipboard not sent to {device}: {Describe(report.Error)}.");
+            }
+
+            return;
+        }
+
+        if (report.Error is not null)
+        {
+            Warn($"  Text from {device} not delivered: {Describe(report.Error)}.");
+            return;
+        }
+
+        switch (report.Deliver)
+        {
+            case TransferDelivery.Paste when report.Warning is not null:
+                Warn($"  Text from {device} copied to the PC clipboard ({size}), but not pasted: {Describe(report.Warning)}.");
+                break;
+            case TransferDelivery.Paste:
+                Info($"  Text from {device} copied to the PC clipboard and pasted with Ctrl+V ({size}).");
+                break;
+            case TransferDelivery.Type:
+                Info($"  Typed text from {device} ({size}).");
+                break;
+            default:
+                Info($"  Text from {device} copied to the PC clipboard ({size}).");
+                break;
+        }
+    }
+
+    private static string Describe(string code) => code switch
+    {
+        TransferErrors.Busy => "another transfer was still running",
+        TransferErrors.Duplicate or TransferErrors.OutOfOrder => "the transfer was garbled",
+        TransferErrors.TooLarge => "too large",
+        TransferErrors.Timeout => "it stalled and timed out",
+        TransferErrors.Cancelled => "cancelled on the phone",
+        TransferErrors.Empty => "empty",
+        TransferErrors.NotText => "the clipboard holds no text",
+        TransferErrors.Private => "the app that copied it marked it private",
+        TransferErrors.ClipboardBusy => "another app kept the clipboard open",
+        TransferErrors.ClipboardFailed => "the clipboard could not be used",
+        TransferErrors.ModifierHeld => "Ctrl, Alt or Windows is held down on the PC",
+        TransferErrors.ElevatedTarget => "the focused app runs as administrator, so Windows blocks input into it",
+        TransferErrors.NoTarget => "no app has the keyboard focus",
+        TransferErrors.InputFailed => "Windows refused the keystrokes",
+        _ => "failed",
+    };
 
     /// <summary>Shown instead of a QR code when every device slot is taken.</summary>
     public void ShowDeviceLimit(int capacity) =>
@@ -234,8 +301,36 @@ internal sealed class ConsoleUi
 
     private void Post(Action write) => _output.Add(write);
 
+    /// <summary>
+    /// Ignores command keys for a while. Paste in PC app and Type it inject keystrokes into whatever
+    /// window has the focus, which can be this console: pasted or typed text must never act as
+    /// commands (R would revoke every device, Y approve a pairing, Q quit).
+    /// </summary>
+    public void PauseCommands(TimeSpan duration)
+    {
+        var until = Environment.TickCount64 + (long)duration.TotalMilliseconds;
+        long current;
+        do
+        {
+            current = Interlocked.Read(ref _ignoreKeysUntil);
+            if (current >= until)
+            {
+                return;
+            }
+        }
+        while (Interlocked.CompareExchange(ref _ignoreKeysUntil, until, current) != current);
+    }
+
+    /// <summary>False while <see cref="PauseCommands"/> is in effect.</summary>
+    internal bool AcceptsCommands => Environment.TickCount64 >= Interlocked.Read(ref _ignoreKeysUntil);
+
     private void Handle(char key, ConsoleCommands commands)
     {
+        if (!AcceptsCommands)
+        {
+            return; // Most likely text a phone just pasted or typed into this console.
+        }
+
         PairingAttempt? pending;
         IReadOnlyList<TrustedDevice>? choices;
         lock (_gate)

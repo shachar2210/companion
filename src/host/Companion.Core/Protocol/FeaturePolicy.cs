@@ -13,8 +13,11 @@ public readonly record struct SessionSecurity(bool EncryptedTransport, bool Devi
 /// </summary>
 public static class FeaturePolicy
 {
-    /// <summary>Features this build implements. Empty until keyboard (M1.2) and clipboard (M1.1) exist.</summary>
-    public static IReadOnlyList<Feature> Implemented { get; } = [];
+    /// <summary>
+    /// Features this build implements. <see cref="Feature.Clipboard"/> (M1.1) covers text transfer both
+    /// ways: Get PC clipboard, Copy to PC, Paste in PC app and Type it. Keyboard comes with M1.2.
+    /// </summary>
+    public static IReadOnlyList<Feature> Implemented { get; } = [Feature.Clipboard];
 
     private static readonly IReadOnlySet<Feature> None = new HashSet<Feature>();
 

@@ -43,7 +43,13 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   closed. Never change firewall rules, router settings or network profiles from code.
 - Never commit certificates, private keys or DNS tokens. S1 material lives in
   `%LOCALAPPDATA%\Companion\S1` and WSL `~/companion-s1`.
-- Never log pointer trajectories, message contents or secrets.
+- Never log pointer trajectories, message contents, transferred text or secrets. Transfer results
+  carry codes, never text; message records redact text in `ToString`.
+- Text transfer (M1.1): only on an explicit tap (no clipboard listener, no polling); every transfer
+  message needs the `clipboard` feature; nothing is delivered until a transfer is complete; every
+  session end path aborts the `TransferSession` before the lease is disposed. Clipboard work and
+  typing never run on a session's receive loop, and parts stay stop-and-wait (at most one ~16 KB
+  part ahead of pointer input). The host splits and escapes text exactly like `JSON.stringify`.
 
 ## Testing on this machine
 
@@ -52,4 +58,10 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   test runs never write the owner's trusted devices (the smoke and browser checks do this).
 - The opt-in real-Windows tests (`COMPANION_WIN32_INPUT_TESTS=1`) click on the user's desktop: run them
   only when the user asks.
+- **Never touch the user's clipboard.** Tests use `FakeClipboard`; the real `Win32Clipboard` is tested
+  only inside the non-interactive window station of `IsolatedClipboardStation` (its guards skip the
+  tests rather than write anywhere else); `--dry-run` uses an in-memory clipboard; the browser check
+  stubs `navigator.clipboard`, because headless Chrome on Windows would use the real system clipboard.
+  Never call `navigator.clipboard` against a real browser profile, and never inject Ctrl+V or typing
+  outside an opt-in test.
 - Real-iPhone results only come from the user; never claim device testing that didn't happen.

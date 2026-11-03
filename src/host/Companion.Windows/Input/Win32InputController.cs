@@ -141,6 +141,173 @@ public sealed class Win32InputController : IInputController
         return [.. inputs];
     }
 
+    /// <summary>
+    /// Ctrl+V as one batch. Refused while Alt or Windows is held (the chord would become another
+    /// shortcut), when nothing has the focus, or when the focused app runs at a higher integrity level
+    /// (as administrator): Windows would silently drop the input (UIPI), so the caller can say so instead.
+    /// </summary>
+    public TextInputOutcome Paste()
+    {
+        if (IsHeld(VirtualKeyAlt) || IsHeld(VirtualKeyLeftWindows) || IsHeld(VirtualKeyRightWindows))
+        {
+            return TextInputOutcome.ModifierHeld;
+        }
+
+        if (CheckTarget() is { } blocked)
+        {
+            return blocked;
+        }
+
+        var scanCode = MapVirtualKey(VirtualKeyV, MapVkVkToVsc) is var mapped and > 0 and <= ushort.MaxValue ? (ushort)mapped : ScanCodeV;
+        return Send(BuildPaste(IsHeld(VirtualKeyControl), scanCode)) ? TextInputOutcome.Sent : TextInputOutcome.Failed;
+    }
+
+    /// <summary>Types one chunk as Unicode characters (Enter and Tab as keys); see <see cref="BuildTyping"/>.</summary>
+    public TextInputOutcome TypeText(string chunk)
+    {
+        if (IsHeld(VirtualKeyControl) || IsHeld(VirtualKeyAlt) || IsHeld(VirtualKeyLeftWindows) || IsHeld(VirtualKeyRightWindows))
+        {
+            return TextInputOutcome.ModifierHeld;
+        }
+
+        if (CheckTarget() is { } blocked)
+        {
+            return blocked;
+        }
+
+        var inputs = BuildTyping(chunk);
+        return inputs.Length == 0 || Send(inputs) ? TextInputOutcome.Sent : TextInputOutcome.Failed;
+    }
+
+    /// <summary>
+    /// [Ctrl down], V down, V up, [Ctrl up]: one SendInput batch, so no key stays down between calls. If
+    /// Ctrl is already held (e.g. on the physical keyboard), it is left alone, as with zoom.
+    /// </summary>
+    internal static NativeInput[] BuildPaste(bool ctrlAlreadyDown, ushort scanCodeV)
+    {
+        var inputs = new List<NativeInput>(4);
+        if (!ctrlAlreadyDown)
+        {
+            inputs.Add(Key(VirtualKeyControl, ScanCodeLeftControl, keyUp: false));
+        }
+
+        inputs.Add(Key(VirtualKeyV, scanCodeV, keyUp: false));
+        inputs.Add(Key(VirtualKeyV, scanCodeV, keyUp: true));
+        if (!ctrlAlreadyDown)
+        {
+            inputs.Add(Key(VirtualKeyControl, ScanCodeLeftControl, keyUp: true));
+        }
+
+        return [.. inputs];
+    }
+
+    /// <summary>
+    /// A down/up pair per UTF-16 unit with <c>KEYEVENTF_UNICODE</c>, so the text arrives exactly whatever
+    /// the PC's keyboard layout (Hebrew included); a surrogate pair is two units. LF presses Enter and
+    /// TAB presses Tab, as real keys, because apps act on those keys rather than on characters. CR and
+    /// other control characters are skipped.
+    /// </summary>
+    internal static NativeInput[] BuildTyping(string chunk)
+    {
+        var inputs = new List<NativeInput>(chunk.Length * 2);
+        foreach (var c in chunk)
+        {
+            switch (c)
+            {
+                case '\n':
+                    inputs.Add(Key(VirtualKeyReturn, ScanCodeReturn, keyUp: false));
+                    inputs.Add(Key(VirtualKeyReturn, ScanCodeReturn, keyUp: true));
+                    break;
+                case '\t':
+                    inputs.Add(Key(VirtualKeyTab, ScanCodeTab, keyUp: false));
+                    inputs.Add(Key(VirtualKeyTab, ScanCodeTab, keyUp: true));
+                    break;
+                case < ' ' or '\u007f':
+                    break;
+                default:
+                    inputs.Add(Unicode(c, keyUp: false));
+                    inputs.Add(Unicode(c, keyUp: true));
+                    break;
+            }
+        }
+
+        return [.. inputs];
+    }
+
+    private static bool IsHeld(ushort virtualKey) => (GetAsyncKeyState(virtualKey) & 0x8000) != 0;
+
+    /// <summary>
+    /// Null when input can reach the focused window. A foreground window owned by a process at a
+    /// higher integrity level (elevated) won't receive our input; when the level can't be read, the
+    /// input is sent anyway (Windows then decides).
+    /// </summary>
+    private static TextInputOutcome? CheckTarget()
+    {
+        var window = GetForegroundWindow();
+        if (window == 0)
+        {
+            return TextInputOutcome.NoTarget;
+        }
+
+        GetWindowThreadProcessId(window, out var processId);
+        var target = processId == 0 ? null : IntegrityLevelOf(processId);
+        var own = OwnIntegrityLevel.Value;
+        return target is { } level && own is { } ours && level > ours ? TextInputOutcome.ElevatedTarget : null;
+    }
+
+    private static readonly Lazy<uint?> OwnIntegrityLevel = new(() => IntegrityLevelOf(GetCurrentProcess()));
+
+    private static uint? IntegrityLevelOf(uint processId)
+    {
+        var process = OpenProcess(ProcessQueryLimitedInformation, false, processId);
+        if (process == 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            return IntegrityLevelOf(process);
+        }
+        finally
+        {
+            CloseHandle(process);
+        }
+    }
+
+    /// <summary>The mandatory integrity RID of a process (0x2000 medium, 0x3000 high), or null if it can't be read.</summary>
+    private static unsafe uint? IntegrityLevelOf(nint process)
+    {
+        if (!OpenProcessToken(process, TokenQuery, out var token))
+        {
+            return null;
+        }
+
+        try
+        {
+            var buffer = stackalloc byte[128];
+            if (!GetTokenInformation(token, TokenIntegrityLevel, buffer, 128, out _))
+            {
+                return null;
+            }
+
+            // TOKEN_MANDATORY_LABEL starts with SID_AND_ATTRIBUTES, whose first field is the SID pointer.
+            var sid = *(nint*)buffer;
+            var count = *GetSidSubAuthorityCount(sid);
+            return count == 0 ? null : *GetSidSubAuthority(sid, (uint)(count - 1));
+        }
+        finally
+        {
+            CloseHandle(token);
+        }
+    }
+
+    private static NativeInput Unicode(char c, bool keyUp) => new()
+    {
+        Type = InputKeyboard,
+        Data = new InputUnion { Keyboard = new KeyboardInput { ScanCode = c, Flags = KeyEventFUnicode | (keyUp ? KeyEventFKeyUp : 0) } },
+    };
+
     private static NativeInput Mouse(uint flags, int dx = 0, int dy = 0, uint mouseData = 0) => new()
     {
         Type = InputMouse,

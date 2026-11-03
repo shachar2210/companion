@@ -514,3 +514,200 @@ button {
   background: transparent;
   color: var(--bad);
 }
+
+/* Transfer panel: takes the mouse buttons' row, so the touchpad stays in place and usable above it. */
+.transfer-toggle[aria-expanded='true'] {
+  background: var(--surface-pressed);
+  color: var(--accent);
+}
+
+.transfer-sheet {
+  max-height: min(52dvh, 470px);
+  overflow-y: auto;
+  padding: 6px 12px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overscroll-behavior: contain;
+}
+
+.transfer-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.transfer-header h2 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.transfer-header .segmented {
+  margin-left: auto;
+}
+
+.segmented button[role='tab'][aria-selected='true'] {
+  background: var(--surface);
+  color: var(--accent);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.15);
+}
+
+.transfer-banner {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--busy) 14%, transparent);
+  font-size: 13px;
+}
+
+.transfer-body {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.transfer-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.transfer-row .transfer-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.transfer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.transfer-actions.three {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.transfer-button {
+  display: inline-grid;
+  place-items: center;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.15;
+  text-align: center;
+  text-decoration: none;
+}
+
+.transfer-actions.three .transfer-button {
+  padding: 0 6px;
+  font-size: 14px;
+}
+
+.transfer-button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.transfer-button.subtle {
+  color: var(--muted);
+}
+
+.transfer-button:disabled {
+  opacity: 0.45;
+}
+
+/* Text from and for the PC: selectable (the page otherwise is not), plain text, each line in its own direction. */
+.transfer-text,
+.transfer-input {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+  unicode-bidi: plaintext;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.transfer-text {
+  max-height: 24dvh;
+  overflow-y: auto;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--pad);
+  font-size: 15px;
+  white-space: pre-wrap;
+}
+
+.transfer-input {
+  width: 100%;
+  min-height: 72px;
+  max-height: 22dvh;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--pad);
+  color: var(--text);
+  /* At least 16 px: iOS Safari zooms the page into smaller text fields on focus. */
+  font: inherit;
+  font-size: 16px;
+  resize: vertical;
+}
+
+.transfer-input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.transfer-meta,
+.transfer-placeholder,
+.transfer-hint,
+.transfer-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.transfer-placeholder {
+  font-size: 13px;
+}
+
+.transfer-note {
+  margin-top: 10px;
+}
+
+.transfer-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.transfer-status .text-button {
+  min-height: 32px;
+}
+
+.transfer-status[data-tone='ok'] {
+  color: var(--ok);
+}
+
+.transfer-status[data-tone='warn'] {
+  color: var(--busy);
+}
+
+.transfer-status[data-tone='bad'] {
+  color: var(--bad);
+}
+
+.transfer-status[data-tone='busy'] {
+  color: var(--muted);
+}

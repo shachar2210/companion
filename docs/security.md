@@ -1,4 +1,4 @@
-# Security (M0 → M1.0a)
+# Security (M0 → M1.1)
 
 > **Two transports.** With `--tls-cert`/`--tls-key` the host serves HTTPS/WSS with a publicly trusted
 > certificate ([s1-https.md](s1-https.md)). With `--insecure-dev-http` it serves the unencrypted
@@ -39,6 +39,35 @@
   instructs. Until then the running host trusts no one ([m1.0a-report.md](m1.0a-report.md#sec-1-durable-revocation-found-2026-11-03-fixed-before-the-merge)).
 - **Network changes reopen automatically only for the same address.** A new DHCP address, or a new
   network, needs a host restart (and an approval, for a new network).
+
+## M1.1: text and clipboard transfer
+
+| Threat | Mitigation | Tested by |
+|---|---|---|
+| Clipboard text over the unencrypted development transport | Every transfer message needs the `clipboard` feature, granted only to TLS sessions of devices paired over TLS on an approved network (M1.0a). Otherwise the host closes the session (`4009`) before the message is processed; the page also disables its buttons, but the host does not rely on that | `TransferTests.Transfers_are_refused_over_the_development_transport…`, `…before_authentication…`, smoke test, browser check (HTTP) |
+| The PC clipboard leaking without the user knowing | Read only on an explicit tap (`clipboard.get`); no listener, no polling, no background sync. The console shows a line for every transfer ("PC clipboard sent to …"), so the PC user sees each read | `TransferTests.Transfer_reports…`, review |
+| Sending content an app marked private | Before reading any text, the host checks the markers Windows defines for clipboard history and cloud sync (`ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory` = 0, `CanUploadToCloudClipboard` = 0) and the older `Clipboard Viewer Ignore` convention. Marked content is refused (`private`) without being read. **Best effort:** apps that set no marker can't be recognized, which is why the clipboard only leaves the PC on a tap | `ClipboardPrivacyTests`, `Win32ClipboardTests` (real clipboard in an isolated window station) |
+| Text from the phone ending up in Windows clipboard history or cloud sync | Text the host writes carries `CanIncludeInClipboardHistory` = 0 and `CanUploadToCloudClipboard` = 0, plus Companion's own marker. The marker plus the clipboard sequence number let that text go back to the phone; another app reusing the marker doesn't bypass the check | `Win32ClipboardTests` |
+| A partial or stale transfer reaching the PC | Nothing is delivered until every part arrived and passed the limits; then one clipboard write. Cancel, timeout (30 s), disconnect, replacement, revocation and LAN closure abandon the transfer first; a clipboard write still queued is skipped, and typing stops between chunks | `TransferTests` (cancel, disconnect, revocation while the write waits, disconnect while typing), `InboundTransferTests` |
+| Memory or CPU exhaustion | 256 KB per transfer, checked as parts arrive; at most 128 parts of ≤ 16 KB in frames ≤ 32 KB; one transfer per direction per session; the transfer budget (burst 256, 128/s) closes a flooding session. Clipboard text over 256 KB is refused without being copied | `MessageGateTests`, `InboundTransferTests`, `Win32ClipboardTests` |
+| Transfers making the touchpad sluggish or delaying a button release | Stop-and-wait parts, the transfer budget separate from motion and control, and the phone holding parts while its socket is backed up. All clipboard work runs on its own thread, never on a session's receive loop | `TransferTests.Pointer_input_keeps_flowing…`, `…button_press_during_a_large_transfer…`, browser check |
+| Transferred text in logs | Message records redact text in `ToString`; results carry codes, never text; the console and dry run print sizes only. Canary checks over every path (successful, refused, oversized, out of order) | `TransferTests.Transferred_text_never_appears_in_any_log_output`, `DryRunTextTests`, smoke test, browser check |
+| Received text executing in the page | Shown as plain text (React text, never HTML). "Open" appears only for a single `http`/`https` URL and opens it in a new tab with `noopener` | `transfer.test.ts` (`httpUrl`), browser check |
+| Pasted or typed text acting as console commands | When Companion's own console has the focus, Ctrl+V or typing would arrive there as key presses (R revokes all, Y approves a pairing, Q quits). The console ignores command keys from just before any injection until 1.5 s after it | `ConsoleCommandPauseTests`, `TransferTests.Paste_and_Type_announce…` |
+| Typing into elevated apps or with modifiers held | Paste and Type it check the focused window first: no focus or an app at a higher integrity level (administrator) is reported instead of silently dropped (UIPI). Typing is refused while Ctrl, Alt or Windows is held, so characters can't become shortcuts | `TextInputTests`, `TransferTests` |
+
+**Not protected in M1.1 (known limits):**
+- **Unmarked sensitive text.** If the copying app sets no privacy marker, a tap on Get PC clipboard
+  sends it.
+- **What the user sends.** Paste in PC app and Type it act on whatever window has the focus on the
+  PC. Line breaks in Type it press Enter, which can send a message or run a command (the panel says
+  so).
+- **Memory.** Transferred text passes through process memory (strings and JSON buffers) and is not
+  wiped, as before; it is never written to disk or logs by Companion.
+- **The phone's clipboard.** Once copied on the iPhone, the text is subject to iOS (Universal
+  Clipboard can sync it to the user's other Apple devices).
+- **Typing partially.** Cancel or a disconnect stops Type it between chunks; characters already
+  typed stay.
 
 ## M0 notes
 
@@ -131,3 +160,5 @@ design. That's why pairing needs a single-use token *and* approval with a matchi
 2. Persistent device trust only with revocation and an expiry (done in M1.0a: X/R, 90 days).
 3. Keep the pairing approval on the PC; never embed a long-lived secret in a shareable QR code.
 4. Keep the "no arbitrary commands" rule: only allowlisted actions and user-configured macros.
+5. Transferred text is data: never logged, never rendered as HTML, never interpreted by the host,
+   and delivered only whole. Clipboard content leaves the PC only on an explicit request (M1.1).

@@ -145,6 +145,17 @@ try {
   )
   pass('held buttons (including a gesture drag) released when the phone disconnected')
 
+  step('Text transfer needs HTTPS')
+  const plain = await connectPhone(`ws://127.0.0.1:${port}/ws`)
+  plain.send({ type: 'auth.request', deviceId: approved.deviceId, secret: approved.secret })
+  const plainReady = await plain.next()
+  if (plainReady.type !== 'session.ready' || plainReady.features.length !== 0) fail('an HTTP session must get no features')
+  plain.send({ type: 'transfer.text', id: 't1', deliver: 'clipboard', part: 0, parts: 1, text: 'CANARY-smoke שלום' })
+  const refusedCode = await plain.closed
+  if (refusedCode !== 4009) fail(`expected close 4009 for a transfer over HTTP, got ${refusedCode}`)
+  if (host.output().includes('CANARY') || host.output().includes('clipboard set')) fail('the refused text reached the host')
+  pass('a transfer over the HTTP development transport is refused with 4009; nothing reached the (dry-run) clipboard')
+
   step('Re-authentication and revocation')
   const again = await connectPhone(`ws://127.0.0.1:${port}/ws`)
   again.send({ type: 'auth.request', deviceId: approved.deviceId, secret: approved.secret })

@@ -9,8 +9,59 @@ internal static partial class NativeMethods
     public const uint InputKeyboard = 1;
 
     public const uint KeyEventFKeyUp = 0x0002;
+    public const uint KeyEventFUnicode = 0x0004;
     public const ushort VirtualKeyControl = 0x11;
     public const ushort ScanCodeLeftControl = 0x1D;
+    public const ushort VirtualKeyAlt = 0x12;
+    public const ushort VirtualKeyLeftWindows = 0x5B;
+    public const ushort VirtualKeyRightWindows = 0x5C;
+    public const ushort VirtualKeyReturn = 0x0D;
+    public const ushort ScanCodeReturn = 0x1C;
+    public const ushort VirtualKeyTab = 0x09;
+    public const ushort ScanCodeTab = 0x0F;
+    public const ushort VirtualKeyV = 0x56;
+
+    /// <summary>The scan code of V on a US layout (set 1); used if Windows can't map it.</summary>
+    public const ushort ScanCodeV = 0x2F;
+
+    public const uint MapVkVkToVsc = 0;
+
+    [LibraryImport("user32.dll", EntryPoint = "MapVirtualKeyW")]
+    public static partial uint MapVirtualKey(uint code, uint mapType);
+
+    [LibraryImport("user32.dll")]
+    public static partial nint GetForegroundWindow();
+
+    [LibraryImport("user32.dll")]
+    public static partial uint GetWindowThreadProcessId(nint window, out uint processId);
+
+    public const uint ProcessQueryLimitedInformation = 0x1000;
+    public const uint TokenQuery = 0x0008;
+    public const int TokenIntegrityLevel = 25;
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    public static partial nint OpenProcess(uint access, [MarshalAs(UnmanagedType.Bool)] bool inheritHandle, uint processId);
+
+    [LibraryImport("kernel32.dll")]
+    public static partial nint GetCurrentProcess();
+
+    [LibraryImport("kernel32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool CloseHandle(nint handle);
+
+    [LibraryImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool OpenProcessToken(nint process, uint access, out nint token);
+
+    [LibraryImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static unsafe partial bool GetTokenInformation(nint token, int informationClass, void* information, uint length, out uint returnLength);
+
+    [LibraryImport("advapi32.dll")]
+    public static unsafe partial byte* GetSidSubAuthorityCount(nint sid);
+
+    [LibraryImport("advapi32.dll")]
+    public static unsafe partial uint* GetSidSubAuthority(nint sid, uint index);
     public const int WheelDelta = 120;
 
     public const uint MouseEventFMove = 0x0001;

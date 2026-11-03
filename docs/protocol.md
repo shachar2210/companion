@@ -23,7 +23,7 @@ then make both sides pass.
   | motion | `input.pointer.move`, `input.scroll`, `input.zoom` | 250 | 250 | **dropped** |
   | control | hello, `ping`, `input.button`, `input.drag_start`, `input.release_all` | 60 | 30 | session **closed** (`4008`) |
   | keyboard | reserved for M1.2 | 120 | 60 | session closed (`4008`) |
-  | transfer | reserved for M1.1 | 16 | 4 | session closed (`4008`) |
+  | transfer | `transfer.text`, `transfer.ack`, `transfer.cancel`, `clipboard.get` | 256 | 128 | session closed (`4008`) |
 
   Closing instead of dropping keeps the reliable-message guarantee: closing releases every button.
 - **Order of checks** for each message: parse and validate, then size for its type, then the
@@ -58,6 +58,10 @@ Input is accepted only after `session.ready`. Pings are allowed in any state aft
 | `input.button` | `seq`, `button`: `left`\|`right`\|`middle`, `state`: `down`\|`up` | reliable |
 | `input.drag_start` | `seq`, `dx`, `dy`: direction of the drag's first motion (pointer units, \|dx\|, \|dy\| ≤ 4096). Presses left for a gesture drag; released by `input.button` left up | reliable |
 | `input.release_all` | `seq` | reliable |
+| `transfer.text` | `id` (1-32 of `[A-Za-z0-9_-]`, unique per session), `deliver`: `clipboard`\|`paste`\|`type`, `part`, `parts` (1-128), `text`: one part (no NUL, well-formed, ≤ 16 KB) | transfer; needs `clipboard` |
+| `transfer.ack` | `id`, `part`: the phone received this part of the PC clipboard | transfer; needs `clipboard` |
+| `transfer.cancel` | `id`: abandon a transfer in either direction | transfer; needs `clipboard` |
+| `clipboard.get` | `id`: send me the PC clipboard's text (only ever on a tap) | transfer; needs `clipboard` |
 
 `deviceName` rejects control, format (bidi override, zero-width), separator, private-use and
 unassigned characters, because it is shown in the PC's approval prompt.
@@ -68,8 +72,11 @@ unassigned characters, because it is shown in the PC's approval prompt.
 |---|---|
 | `pair.pending` | `code`: six digits, also shown on the PC; `expiresInMs` |
 | `pair.approved` | `deviceId`, `secret`: the device credential, sent exactly once |
-| `session.ready` | `sessionId`, `hostName`, `heartbeatIntervalMs`, `idleTimeoutMs`; `secure`: true over TLS (HTTPS/WSS); `features`: the optional features the host granted (`keyboard`, `clipboard`), **always empty in M1.0a** |
+| `session.ready` | `sessionId`, `hostName`, `heartbeatIntervalMs`, `idleTimeoutMs`; `secure`: true over TLS (HTTPS/WSS); `features`: the optional features the host granted: `clipboard` (M1.1) over HTTPS, empty over the development transport |
 | `pong` | `t`: echoed from the ping; host timing for [diagnostics](diagnostics.md): `receivedAt`, `sentAt` (host monotonic ms; only differences matter), `maxGapMs` (longest silence from this client), `maxStallMs` (longest host stall), `maxInputMs` (slowest SendInput call), all since the previous pong |
+| `transfer.text` | `id` (of the `clipboard.get`), `source`: `clipboard`, `part`, `parts`, `text` |
+| `transfer.ack` | `id`, `part`: the host received this part from the phone |
+| `transfer.result` | `id`, `ok`; `error`: a code (below); `warning`: on a successful Paste in PC app, why Ctrl+V was not pressed; `bytes`: the refused size for `too_large` |
 
 ## Semantics
 
@@ -95,12 +102,55 @@ unassigned characters, because it is shown in the PC's approval prompt.
   TLS, the device was paired over TLS, and the connection comes from this PC or from the LAN on an
   approved network. The development transport never gets one, not even on loopback. Each client
   message type declares the feature it needs (`clientMessageTypes`); every touchpad message needs
-  none. A message that needs a feature the session lacks closes it with `4009`. No message type
-  needs a feature yet; the first will come with M1.1.
+  none. A message that needs a feature the session lacks closes it with `4009`. Since M1.1 every
+  transfer message needs `clipboard`.
 - **Head-of-line blocking.** All messages share one TCP connection, so a large frame delays the ones
-  behind it. The 32 KB frame cap and the transfer budget (at most ~128 KB/s sustained) bound that
-  delay; M1.1's client will also send transfer parts only while its socket buffer is below 8 KB, as
-  it already does for motion.
+  behind it. Transfers are therefore stop-and-wait in both directions (below): at most one part of
+  about 16 KB is ever queued ahead of pointer input or a pong.
+
+## Text transfer (M1.1)
+
+Explicit, user-initiated text transfer both ways. Nothing is sent automatically and nothing is kept
+beyond the PC clipboard itself. Limits are in the fixtures' `transfers` section.
+
+```text
+ phone → PC (Copy to PC, Paste in PC app, Type it)        PC → phone (Get PC clipboard)
+ transfer.text {id, deliver, part 0, parts n} ──▶         clipboard.get {id} ──▶
+           ◀── transfer.ack {id, part 0}                            (reads the clipboard, privacy check)
+ transfer.text {part 1} ──▶                                         ◀── transfer.text {id, part 0, parts n}
+           ◀── transfer.ack {part 1}                     transfer.ack {id, part 0} ──▶
+   …                                                                ◀── transfer.text {id, part 1}
+           ◀── transfer.ack {last part}                    …
+   (PC delivers: clipboard, Ctrl+V or typing)            transfer.ack {id, last part} ──▶
+           ◀── transfer.result {id, ok, warning?}         (or, instead of any part: transfer.result {id, ok: false, error})
+```
+
+- **Splitting.** The sender splits text so that each part's JSON-escaped text (escaped exactly as
+  `JSON.stringify` does: `"` `\` and C0 controls; everything else raw UTF-8) is at most 16 KB. Both sides
+  use the same rule; parts never split an emoji. A whole transfer is at most 256 KB of UTF-8 (2,000
+  UTF-16 units for Type it) and at most 128 parts.
+- **Flow control.** Stop-and-wait: the next part goes out only after the previous one was
+  acknowledged. The phone also waits while its socket buffer holds more than 8 KB, as it does for
+  motion. So a large transfer never queues more than one part ahead of pointer input, and the host
+  sends its pongs and results between parts.
+- **One transfer per direction per session.** A second one gets `busy`; an id used before in the
+  session gets `duplicate`; a part out of sequence (or with different `parts`/`deliver`) abandons
+  the transfer with `out_of_order`.
+- **Atomic delivery.** The PC delivers only after the last part arrived and every limit passed: one
+  clipboard write (CR LF line breaks on Windows), then for `paste` one Ctrl+V batch, or for `type`
+  typing in chunks of 64 characters. An abandoned, cancelled, timed-out or disconnected transfer
+  leaves nothing on the clipboard.
+- **Timeouts.** A transfer that sees no part or acknowledgement for 30 s is abandoned on both sides
+  (`timeout`).
+- **Cancel.** `transfer.cancel` abandons a transfer still arriving (result `cancelled`), stops sending
+  the PC clipboard, or stops Type it between chunks. A clipboard write that already happened stays.
+- **Session end.** Disconnect, replacement, revocation or a LAN-access change abandons everything in
+  flight before it can reach the clipboard or the keyboard. Nothing is retried automatically.
+- **Codes** (`transfer.result`): `busy`, `duplicate`, `out_of_order`, `too_large`, `timeout`,
+  `cancelled`, `empty`, `not_text`, `private` (the copying app marked the content private),
+  `clipboard_busy`, `clipboard_failed`, and for typing `modifier_held`, `elevated_target`,
+  `no_target`, `input_failed`. The last four are *warnings* on a successful Paste in PC app: the text
+  is on the PC clipboard, but Ctrl+V was not pressed. Results never contain transferred text.
 
 ## Close codes
 
@@ -130,5 +180,5 @@ Additive changes stay in v1 while host and client ship together: new fields (rec
 unknown fields) and new client message types, because a page always comes from a host at least as new
 as itself, and a stale page only sends types its host already knows. M0.5 added `input.zoom`,
 `input.drag_start` and the pong timing fields this way; M1.0a added `secure`, `features`, `4009` and
-the per-type limits. A bump becomes necessary once clients can be newer than hosts (e.g. a
+the per-type limits; M1.1 added the transfer messages. A bump becomes necessary once clients can be newer than hosts (e.g. a
 separately hosted client, see [https-trusted-origin.md](https-trusted-origin.md)).

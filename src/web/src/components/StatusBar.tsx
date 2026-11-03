@@ -6,10 +6,12 @@ interface StatusBarProps {
   showLatency: boolean
   /** Diagnostic events recorded so far, or null when diagnostics are off. */
   diagnosticEvents: number | null
+  transferOpen: boolean
+  onToggleTransfer: () => void
   onOpenSettings: () => void
 }
 
-export function StatusBar({ snapshot, showLatency, diagnosticEvents, onOpenSettings }: StatusBarProps) {
+export function StatusBar({ snapshot, showLatency, diagnosticEvents, transferOpen, onToggleTransfer, onOpenSettings }: StatusBarProps) {
   const { status, latency } = snapshot
   const link = transport(location.protocol)
   return (
@@ -34,6 +36,20 @@ export function StatusBar({ snapshot, showLatency, diagnosticEvents, onOpenSetti
       <span className="dev-badge" data-secure={link.secure} title={link.description}>
         {link.badge}
       </span>
+      <button
+        type="button"
+        className="icon-button transfer-toggle"
+        aria-label="Transfer text"
+        aria-expanded={transferOpen}
+        onClick={onToggleTransfer}
+      >
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+          <path
+            fill="currentColor"
+            d="M9 2h6a2 2 0 0 1 2 2h1.5A1.5 1.5 0 0 1 20 5.5v15a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 20.5v-15A1.5 1.5 0 0 1 5.5 4H7a2 2 0 0 1 2-2zm0 2v1h6V4H9zM6 6v14h12V6h-1a2 2 0 0 1-2 1H9a2 2 0 0 1-2-1H6zm2.5 4h7a1 1 0 0 1 0 2h-7a1 1 0 0 1 0-2zm0 4h5a1 1 0 0 1 0 2h-5a1 1 0 0 1 0-2z"
+          />
+        </svg>
+      </button>
       <button type="button" className="icon-button" aria-label="Settings" onClick={onOpenSettings}>
         <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
           <path

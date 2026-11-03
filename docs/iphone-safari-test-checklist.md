@@ -1,4 +1,4 @@
-# Manual test checklist: iPhone Safari (M0, M0.5, S1, M1.0a)
+# Manual test checklist: iPhone Safari (M0, M0.5, S1, M1.0a, M1.1)
 
 Run on a real iPhone and a real Windows PC on the same trusted Wi-Fi. Record the iOS and Safari
 versions, PC model, Windows version and the network (router, 2.4/5 GHz). Mark each item pass, fail
@@ -152,10 +152,50 @@ trust store, so the first connection asks to pair again (expected, once).
 - [ ] Optional: start the host on a network you don't approve (answer **N**): the console says it listens
       on this PC only, and the phone can't connect.
 
+## 8d. Text and clipboard transfer (M1.1)
+
+Run the host with the certificate (HTTPS), as in §8b, **without** `--dry-run`. Open the panel with the
+clipboard icon next to ⚙ in the status bar. The touchpad stays usable above it.
+
+**PC → iPhone**
+- [ ] On the PC, copy a mixed text (Hebrew and English on separate lines, an emoji, a URL). Tap **Get PC
+      clipboard**: the same text appears; Hebrew lines read right to left, English lines left to right.
+- [ ] **Copy**, then paste it in Notes on the iPhone: identical, line breaks included. **Share** opens the
+      iOS share sheet.
+- [ ] Copy just a URL on the PC, Get it: **Open** appears and opens it in a new Safari tab.
+- [ ] The PC console shows "PC clipboard sent to …" with a character count, and never the text.
+- [ ] If you use a password manager on the PC: copy a password from it, then Get. Expected: "marked as
+      private" (if that manager sets the markers; note which manager and the result either way).
+- [ ] Copy an image on the PC (or empty the clipboard), then Get: "holds something other than text".
+
+**iPhone → PC** (put the PC's focus in Notepad first)
+- [ ] Type a few lines (Hebrew, English, emoji) in the field, **Copy to PC**, then press Ctrl+V on the PC:
+      identical text.
+- [ ] **Paste from iPhone** (tap Paste in the iOS bubble) fills the field from the iPhone clipboard.
+- [ ] **Paste in PC app**: the text appears in Notepad at once.
+- [ ] **Type it** with two lines: typed, and the line break pressed Enter.
+- [ ] Repeat Paste in PC app into Chrome (a page's text box), Word or another app you use. Note any app
+      where it fails.
+- [ ] Focus the Companion console window on the PC, then **Paste in PC app**: no console command runs (no
+      revoke, no quit); the text is simply swallowed.
+- [ ] Optional: with an app running as administrator focused (e.g. Task Manager), Paste in PC app says the
+      text is on the PC clipboard but was not pasted.
+
+**Large text and the touchpad**
+- [ ] Paste about 100 KB of text into the field (e.g. a long article), **Copy to PC**, and move the
+      touchpad while it shows "Sending…": the pointer keeps moving smoothly and clicks work.
+- [ ] Turn Wi-Fi off on the phone during a large transfer: the panel says the connection dropped; the
+      PC clipboard is unchanged (check with Ctrl+V on the PC). The text is still in the field.
+
+**Security spot checks**
+- [ ] Run the development transport instead (`npm.cmd run dev`, HTTP): the panel says transfer needs
+      HTTPS, and all its buttons are disabled.
+
 ## 9. Known limits (expected, not failures)
 
-Development transport: unencrypted HTTP, pairing lost when the host restarts. A new IP means a new origin (pair again);
-no keyboard, media keys, context actions or transfers yet; elevated windows and UAC prompts don't accept injected input.
+Development transport: unencrypted HTTP, pairing lost when the host restarts, and no text transfer. A new IP means a
+new origin (pair again); no keyboard, media keys or context actions yet; elevated windows and UAC prompts don't accept
+injected input. Get PC clipboard can't recognize sensitive text from apps that set no privacy marker.
 
 ## Report template
 

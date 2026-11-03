@@ -3,8 +3,9 @@ using Companion.Core.Input;
 namespace Companion.Host;
 
 /// <summary>
-/// Accepts input without injecting it, for testing the host safely. Prints button transitions and a
-/// periodic count of motion/scroll events (never pointer trajectories).
+/// Accepts input without injecting it, for testing the host safely. Prints button transitions, paste
+/// shortcuts, the number of typed characters and a periodic count of motion/scroll events (never
+/// pointer trajectories or typed text).
 /// </summary>
 internal sealed class DryRunInputController : IInputController, IDisposable
 {
@@ -47,6 +48,19 @@ internal sealed class DryRunInputController : IInputController, IDisposable
     {
         _ui.Info($"[dry-run] {button.ToString().ToLowerInvariant()} {state.ToString().ToLowerInvariant()}");
         return true;
+    }
+
+    public TextInputOutcome Paste()
+    {
+        _ui.Info("[dry-run] paste (Ctrl+V)");
+        return TextInputOutcome.Sent;
+    }
+
+    /// <summary>Counts only: typed text is never printed.</summary>
+    public TextInputOutcome TypeText(string chunk)
+    {
+        _ui.Info($"[dry-run] typed {chunk.Length} character(s)");
+        return TextInputOutcome.Sent;
     }
 
     public void Dispose()

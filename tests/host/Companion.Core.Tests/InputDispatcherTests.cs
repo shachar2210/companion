@@ -214,6 +214,24 @@ public sealed class InputDispatcherTests
             return true;
         }
 
+        public List<string> Texts { get; } = [];
+
+        public int Pastes { get; private set; }
+
+        public TextInputOutcome Paste()
+        {
+            OnCall?.Invoke();
+            Pastes++;
+            return TextInputOutcome.Sent;
+        }
+
+        public TextInputOutcome TypeText(string chunk)
+        {
+            OnCall?.Invoke();
+            Texts.Add(chunk);
+            return TextInputOutcome.Sent;
+        }
+
         public bool StartDrag(MouseButton button, double directionX, double directionY)
         {
             OnCall?.Invoke();

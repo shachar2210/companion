@@ -7,16 +7,16 @@
     "maxFrameBytes": 32768
   },
   "budgets": {
-    "$comment": "Per-connection token buckets. 'drop' discards the message (lossy motion only); 'close' ends the session (4008), which releases every button. Each budget is separate, so one category can never use up another's.",
+    "$comment": "Per-connection token buckets. 'drop' discards the message (lossy motion only); 'close' ends the session (4008), which releases every button. Each budget is separate, so one category can never use up another's. Every transfer message draws from 'transfer'; its burst covers the largest transfer (at most 128 parts).",
     "motion": { "burst": 250, "perSecond": 250, "whenExceeded": "drop" },
     "control": { "burst": 60, "perSecond": 30, "whenExceeded": "close" },
     "keyboard": { "burst": 120, "perSecond": 60, "whenExceeded": "close" },
-    "transfer": { "burst": 16, "perSecond": 4, "whenExceeded": "close" }
+    "transfer": { "burst": 256, "perSecond": 128, "whenExceeded": "close" }
   },
   "features": {
-    "$comment": "Feature names that session.ready may grant. The host grants them only over TLS, to a device paired over TLS, on an approved network; none is implemented yet, so session.ready.features is empty.",
+    "$comment": "Feature names that session.ready may grant. The host grants them only over TLS, to a device paired over TLS, from this PC or an approved network. 'clipboard' (M1.1) covers text transfer both ways; 'keyboard' comes with M1.2.",
     "known": ["keyboard", "clipboard"],
-    "implemented": []
+    "implemented": ["clipboard"]
   },
   "clientMessageTypes": {
     "$comment": "Every client-to-host type: its rate budget, largest size in UTF-8 bytes, and the feature a session needs to send it (null = always allowed once authenticated). Messages needing a feature the session lacks close it with 4009.",
@@ -28,7 +28,22 @@
     "input.zoom": { "budget": "motion", "maxBytes": 1024, "feature": null },
     "input.button": { "budget": "control", "maxBytes": 1024, "feature": null },
     "input.drag_start": { "budget": "control", "maxBytes": 1024, "feature": null },
-    "input.release_all": { "budget": "control", "maxBytes": 1024, "feature": null }
+    "input.release_all": { "budget": "control", "maxBytes": 1024, "feature": null },
+    "transfer.text": { "budget": "transfer", "maxBytes": 32768, "feature": "clipboard" },
+    "transfer.ack": { "budget": "transfer", "maxBytes": 1024, "feature": "clipboard" },
+    "transfer.cancel": { "budget": "transfer", "maxBytes": 1024, "feature": "clipboard" },
+    "clipboard.get": { "budget": "transfer", "maxBytes": 1024, "feature": "clipboard" }
+  },
+  "transfers": {
+    "$comment": "Text transfer (M1.1). Senders split text so that each part's JSON-escaped text (escaped as JSON.stringify does) is at most partTextBytes UTF-8 bytes, and send the next part only after transfer.ack for the previous one. maxTextBytes is the UTF-8 size of the whole text; maxTypeChars counts UTF-16 units. A transfer that sees no part or acknowledgement for idleTimeoutMs is abandoned. Results carry error and warning codes, never text. A warning on a successful Paste in PC app means the text is on the PC clipboard but Ctrl+V was not pressed.",
+    "maxTextBytes": 262144,
+    "partTextBytes": 16384,
+    "maxParts": 128,
+    "maxTypeChars": 2000,
+    "maxIdLength": 32,
+    "idleTimeoutMs": 30000,
+    "errors": ["busy", "duplicate", "out_of_order", "too_large", "timeout", "cancelled", "empty", "not_text", "private", "clipboard_busy", "clipboard_failed", "modifier_held", "elevated_target", "no_target", "input_failed"],
+    "warnings": ["elevated_target", "no_target", "modifier_held", "input_failed"]
   },
   "closeCodes": {
     "protocolError": 4000,
@@ -59,7 +74,15 @@
       { "name": "zoom out three steps", "message": { "v": 1, "type": "input.zoom", "seq": 111, "steps": -3 } },
       { "name": "drag start", "message": { "v": 1, "type": "input.drag_start", "seq": 112, "dx": 12.5, "dy": -1 } },
       { "name": "ping", "message": { "v": 1, "type": "ping", "t": 84512.25 } },
-      { "name": "unknown fields are ignored", "extraFields": true, "message": { "v": 1, "type": "input.pointer.move", "seq": 109, "dx": 1, "dy": 1, "future": { "x": 1 } } }
+      { "name": "unknown fields are ignored", "extraFields": true, "message": { "v": 1, "type": "input.pointer.move", "seq": 109, "dx": 1, "dy": 1, "future": { "x": 1 } } },
+      { "name": "text for the PC clipboard", "message": { "v": 1, "type": "transfer.text", "id": "t1", "deliver": "clipboard", "part": 0, "parts": 1, "text": "https://example.com/a?b=1" } },
+      { "name": "text to paste, multiline Hebrew and emoji", "message": { "v": 1, "type": "transfer.text", "id": "t2", "deliver": "paste", "part": 0, "parts": 1, "text": "שלום עולם\nsecond line 👋\tend" } },
+      { "name": "text to type, second of three parts", "message": { "v": 1, "type": "transfer.text", "id": "p-9_x", "deliver": "type", "part": 1, "parts": 3, "text": "part two" } },
+      { "name": "empty text part", "message": { "v": 1, "type": "transfer.text", "id": "t3", "deliver": "clipboard", "part": 0, "parts": 1, "text": "" } },
+      { "name": "text with quotes, backslashes and a control character", "message": { "v": 1, "type": "transfer.text", "id": "t4", "deliver": "clipboard", "part": 0, "parts": 1, "text": "say \"hi\" \\ path \u0007 bell" } },
+      { "name": "acknowledgement of a part from the PC", "message": { "v": 1, "type": "transfer.ack", "id": "r1", "part": 0 } },
+      { "name": "cancel a transfer", "message": { "v": 1, "type": "transfer.cancel", "id": "t1" } },
+      { "name": "get the PC clipboard", "message": { "v": 1, "type": "clipboard.get", "id": "r1" } }
     ],
     "invalid": [
       { "name": "malformed JSON", "raw": "{\"v\":1,\"type\":", "error": "malformed" },
@@ -93,7 +116,24 @@
       { "name": "device name with a terminal escape sequence", "raw": "{\"v\":1,\"type\":\"pair.request\",\"token\":\"q3Jx9Vb2LmT0yKf8Hc1sZw\",\"deviceName\":\"iPhone\\u001b[2J\"}", "error": "invalid_field" },
       { "name": "device name with a bidi override", "raw": "{\"v\":1,\"type\":\"pair.request\",\"token\":\"q3Jx9Vb2LmT0yKf8Hc1sZw\",\"deviceName\":\"iPhone\\u202egnp.exe\"}", "error": "invalid_field" },
       { "name": "auth request without secret", "raw": "{\"v\":1,\"type\":\"auth.request\",\"deviceId\":\"Xk2pQ7vN0aLm4RtY8sWc1g\"}", "error": "invalid_field" },
-      { "name": "ping without timestamp", "raw": "{\"v\":1,\"type\":\"ping\"}", "error": "invalid_field" }
+      { "name": "ping without timestamp", "raw": "{\"v\":1,\"type\":\"ping\"}", "error": "invalid_field" },
+      { "name": "string with a lone surrogate escape", "raw": "{\"v\":1,\"type\":\"auth.request\",\"deviceId\":\"Xk2pQ7vN0aLm4RtY8sWc1g\",\"secret\":\"\\ud800bcdefghijklmnopqrstuvwxyzABCDEFGHIJ\"}", "error": "invalid_field" },
+      { "name": "type with a lone surrogate escape", "raw": "{\"v\":1,\"type\":\"\\udc00\"}", "error": "invalid_field" },
+      { "name": "transfer text with a lone surrogate", "raw": "{\"v\":1,\"type\":\"transfer.text\",\"id\":\"t1\",\"deliver\":\"clipboard\",\"part\":0,\"parts\":1,\"text\":\"a\\ud83db\"}", "error": "invalid_field" },
+      { "name": "transfer text with NUL", "raw": "{\"v\":1,\"type\":\"transfer.text\",\"id\":\"t1\",\"deliver\":\"clipboard\",\"part\":0,\"parts\":1,\"text\":\"a\\u0000b\"}", "error": "invalid_field" },
+      { "name": "transfer text that is not a string", "raw": "{\"v\":1,\"type\":\"transfer.text\",\"id\":\"t1\",\"deliver\":\"clipboard\",\"part\":0,\"parts\":1,\"text\":42}", "error": "invalid_field" },
+      { "name": "transfer text without deliver", "raw": "{\"v\":1,\"type\":\"transfer.text\",\"id\":\"t1\",\"part\":0,\"parts\":1,\"text\":\"x\"}", "error": "invalid_field" },
+      { "name": "transfer text with an unknown delivery", "raw": "{\"v\":1,\"type\":\"transfer.text\",\"id\":\"t1\",\"deliver\":\"execute\",\"part\":0,\"parts\":1,\"text\":\"x\"}", "error": "invalid_field" },
+      { "name": "transfer part beyond the part count", "raw": "{\"v\":1,\"type\":\"transfer.text\",\"id\":\"t1\",\"deliver\":\"clipboard\",\"part\":1,\"parts\":1,\"text\":\"x\"}", "error": "invalid_field" },
+      { "name": "transfer with zero parts", "raw": "{\"v\":1,\"type\":\"transfer.text\",\"id\":\"t1\",\"deliver\":\"clipboard\",\"part\":0,\"parts\":0,\"text\":\"x\"}", "error": "invalid_field" },
+      { "name": "transfer with too many parts", "raw": "{\"v\":1,\"type\":\"transfer.text\",\"id\":\"t1\",\"deliver\":\"clipboard\",\"part\":0,\"parts\":129,\"text\":\"x\"}", "error": "invalid_field" },
+      { "name": "transfer with a fractional part number", "raw": "{\"v\":1,\"type\":\"transfer.text\",\"id\":\"t1\",\"deliver\":\"clipboard\",\"part\":0.5,\"parts\":2,\"text\":\"x\"}", "error": "invalid_field" },
+      { "name": "transfer with a negative part number", "raw": "{\"v\":1,\"type\":\"transfer.text\",\"id\":\"t1\",\"deliver\":\"clipboard\",\"part\":-1,\"parts\":2,\"text\":\"x\"}", "error": "invalid_field" },
+      { "name": "transfer id with forbidden characters", "raw": "{\"v\":1,\"type\":\"transfer.text\",\"id\":\"t/1\",\"deliver\":\"clipboard\",\"part\":0,\"parts\":1,\"text\":\"x\"}", "error": "invalid_field" },
+      { "name": "transfer id longer than 32 characters", "raw": "{\"v\":1,\"type\":\"clipboard.get\",\"id\":\"abcdefghijklmnopqrstuvwxyz0123456\"}", "error": "invalid_field" },
+      { "name": "empty transfer id", "raw": "{\"v\":1,\"type\":\"transfer.cancel\",\"id\":\"\"}", "error": "invalid_field" },
+      { "name": "acknowledgement without a part", "raw": "{\"v\":1,\"type\":\"transfer.ack\",\"id\":\"r1\"}", "error": "invalid_field" },
+      { "name": "clipboard request without an id", "raw": "{\"v\":1,\"type\":\"clipboard.get\"}", "error": "invalid_field" }
     ]
   },
   "hostToClient": {
@@ -101,8 +141,15 @@
       { "name": "pairing pending", "message": { "v": 1, "type": "pair.pending", "code": "482913", "expiresInMs": 60000 } },
       { "name": "pairing approved", "message": { "v": 1, "type": "pair.approved", "deviceId": "Xk2pQ7vN0aLm4RtY8sWc1g", "secret": "Jb7Kq2Lx9Vn4Pz8Wm1Rt5Ys3Hd6Fg0Ac2Ue9Io7Mk4Q" } },
       { "name": "session ready", "message": { "v": 1, "type": "session.ready", "sessionId": "s1", "hostName": "DESKTOP-1", "heartbeatIntervalMs": 2000, "idleTimeoutMs": 7000, "secure": false, "features": [] } },
-      { "name": "session ready over TLS", "message": { "v": 1, "type": "session.ready", "sessionId": "s2", "hostName": "DESKTOP-1", "heartbeatIntervalMs": 2000, "idleTimeoutMs": 7000, "secure": true, "features": [] } },
-      { "name": "pong with host timing", "message": { "v": 1, "type": "pong", "t": 84512.25, "receivedAt": 120034.12, "sentAt": 120034.15, "maxGapMs": 16.7, "maxStallMs": 0, "maxInputMs": 0.04 } }
+      { "name": "session ready over TLS", "message": { "v": 1, "type": "session.ready", "sessionId": "s2", "hostName": "DESKTOP-1", "heartbeatIntervalMs": 2000, "idleTimeoutMs": 7000, "secure": true, "features": ["clipboard"] } },
+      { "name": "pong with host timing", "message": { "v": 1, "type": "pong", "t": 84512.25, "receivedAt": 120034.12, "sentAt": 120034.15, "maxGapMs": 16.7, "maxStallMs": 0, "maxInputMs": 0.04 } },
+      { "name": "PC clipboard text, one part", "message": { "v": 1, "type": "transfer.text", "id": "r1", "source": "clipboard", "part": 0, "parts": 1, "text": "שלום עולם\nhttps://example.com/ 👋" } },
+      { "name": "PC clipboard text, last of two parts", "message": { "v": 1, "type": "transfer.text", "id": "r2", "source": "clipboard", "part": 1, "parts": 2, "text": "tail \"quoted\" \\ end" } },
+      { "name": "acknowledgement of a part from the phone", "message": { "v": 1, "type": "transfer.ack", "id": "t1", "part": 0 } },
+      { "name": "transfer delivered", "message": { "v": 1, "type": "transfer.result", "id": "t1", "ok": true } },
+      { "name": "transfer refused as private", "message": { "v": 1, "type": "transfer.result", "id": "r1", "ok": false, "error": "private" } },
+      { "name": "transfer too large, with its size", "message": { "v": 1, "type": "transfer.result", "id": "r1", "ok": false, "error": "too_large", "bytes": 1048576 } },
+      { "name": "paste delivered with a warning", "message": { "v": 1, "type": "transfer.result", "id": "t2", "ok": true, "warning": "elevated_target" } }
     ],
     "invalid": [
       { "name": "malformed JSON", "raw": "{", "error": "malformed" },
@@ -116,7 +163,14 @@
       { "name": "session ready without features", "raw": "{\"v\":1,\"type\":\"session.ready\",\"sessionId\":\"s1\",\"hostName\":\"PC\",\"heartbeatIntervalMs\":2000,\"idleTimeoutMs\":7000,\"secure\":true}", "error": "invalid_field" },
       { "name": "session ready with features that are not strings", "raw": "{\"v\":1,\"type\":\"session.ready\",\"sessionId\":\"s1\",\"hostName\":\"PC\",\"heartbeatIntervalMs\":2000,\"idleTimeoutMs\":7000,\"secure\":true,\"features\":[1]}", "error": "invalid_field" },
       { "name": "pong with string timestamp", "raw": "{\"v\":1,\"type\":\"pong\",\"t\":\"1\",\"receivedAt\":1,\"sentAt\":1,\"maxGapMs\":0,\"maxStallMs\":0,\"maxInputMs\":0}", "error": "invalid_field" },
-      { "name": "pong without host timing", "raw": "{\"v\":1,\"type\":\"pong\",\"t\":1}", "error": "invalid_field" }
+      { "name": "pong without host timing", "raw": "{\"v\":1,\"type\":\"pong\",\"t\":1}", "error": "invalid_field" },
+      { "name": "transfer text from an unknown source", "raw": "{\"v\":1,\"type\":\"transfer.text\",\"id\":\"r1\",\"source\":\"files\",\"part\":0,\"parts\":1,\"text\":\"x\"}", "error": "invalid_field" },
+      { "name": "transfer text part beyond the part count", "raw": "{\"v\":1,\"type\":\"transfer.text\",\"id\":\"r1\",\"source\":\"clipboard\",\"part\":2,\"parts\":2,\"text\":\"x\"}", "error": "invalid_field" },
+      { "name": "transfer text with a bad id", "raw": "{\"v\":1,\"type\":\"transfer.text\",\"id\":\"r 1\",\"source\":\"clipboard\",\"part\":0,\"parts\":1,\"text\":\"x\"}", "error": "invalid_field" },
+      { "name": "transfer text without text", "raw": "{\"v\":1,\"type\":\"transfer.text\",\"id\":\"r1\",\"source\":\"clipboard\",\"part\":0,\"parts\":1}", "error": "invalid_field" },
+      { "name": "transfer result without ok", "raw": "{\"v\":1,\"type\":\"transfer.result\",\"id\":\"t1\"}", "error": "invalid_field" },
+      { "name": "transfer result with a non-string error", "raw": "{\"v\":1,\"type\":\"transfer.result\",\"id\":\"t1\",\"ok\":false,\"error\":7}", "error": "invalid_field" },
+      { "name": "acknowledgement with a fractional part", "raw": "{\"v\":1,\"type\":\"transfer.ack\",\"id\":\"t1\",\"part\":0.5}", "error": "invalid_field" }
     ]
   }
 }
