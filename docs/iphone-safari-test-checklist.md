@@ -119,6 +119,17 @@ interruption, then check on the PC that **no mouse button is still held** (click
 - [ ] With the host stopped, the phone can't do anything.
 - [ ] Windows Firewall rule allows Private only (`wf.msc` › Inbound rules).
 
+## 8b. HTTPS/WSS (S1)
+
+Run the host with the certificate ([s1-https.md](s1-https.md)). The console shows the certificate's
+validity and "DNS … points to this PC".
+
+- [ ] The QR code opens `https://<name>:47615/…` with no certificate warning.
+- [ ] Pairing works; the status bar shows the green **HTTPS** badge.
+- [ ] The touchpad quick pass (§2, §2b, §2c, §2d) feels the same as over HTTP; latency comparable.
+- [ ] Reloading reconnects without pairing again.
+- [ ] With iCloud Private Relay on, and again off: the page loads and connects.
+
 ## 9. Known limits (expected, not failures)
 
 Unencrypted HTTP; pairing lost when the host restarts; a new IP means a new origin (pair again);

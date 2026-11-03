@@ -1,7 +1,8 @@
 # S1: HTTPS/WSS with a free hostname (personal use)
 
-Status: feasibility experiment on branch `s1-https-wss`, 2026-11-03. Zero cost, for the owner's PC
-and iPhone only (see [m1-plan.md](m1-plan.md) §3 for the design and the provider comparison).
+Status: **done** (2026-11-03), on branch `s1-https-wss`, and **verified on the owner's iPhone**.
+Zero cost, for the owner's PC and iPhone only (see [m1-plan.md](m1-plan.md) §3 for the design and
+the provider comparison).
 Facts marked † change over time.
 
 ## What it is
@@ -108,7 +109,11 @@ nothing renews unattended.
   - **smoke:** 15 checks;
   - **browser check:** 18 checks over HTTP, and **19 over HTTPS/WSS with the real certificate**
     (headless Chrome with the hostname mapped to loopback).
-- **Not yet verified:** iPhone Safari, with iCloud Private Relay on and off.
+- **Real iPhone (owner, 2026-11-03):**
+  - Safari opened the page over HTTPS with no certificate warning, and the socket connected over WSS.
+  - QR pairing worked.
+  - The touchpad and gestures felt normal, with no regressions noticed.
+  - iCloud Private Relay on and off was not reported separately.
 
 ## Limitations and remaining work
 
