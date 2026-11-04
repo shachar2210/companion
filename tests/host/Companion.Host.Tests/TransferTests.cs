@@ -404,25 +404,43 @@ public sealed class TransferTests : IDisposable
         var (phone, _, _) = await host.PairAsync();
         await using var _ = phone;
         var parts = TransferText.Split(LargeText(ProtocolConstants.MaxTransferTextBytes));
+        string? endReason = null;
+        host.Server.Sessions.Ended += c => endReason = c.EndReason;
 
         // A client that ignores flow control: every part at once, with pointer input in between.
-        for (var part = 0; part < parts.Count; part++)
+        try
         {
-            await phone.SendPartAsync("load", "clipboard", part, parts.Count, parts[part]);
-            await phone.MoveAsync(1, 0);
-            if (part == parts.Count / 2)
+            for (var part = 0; part < parts.Count; part++)
             {
-                await phone.ButtonAsync("left", "down");
-                await phone.ButtonAsync("left", "up");
+                await phone.SendPartAsync("load", "clipboard", part, parts.Count, parts[part]);
+                await phone.MoveAsync(1, 0);
+                if (part == parts.Count / 2)
+                {
+                    await phone.ButtonAsync("left", "down");
+                    await phone.ButtonAsync("left", "up");
+                }
             }
         }
+        catch (Exception e) when (e is WebSocketException or IOException)
+        {
+            // Say why the host ended the session, rather than only that the socket broke.
+            for (var i = 0; i < 40 && endReason is null; i++)
+            {
+                await Task.Delay(50, TestContext.Current.CancellationToken);
+            }
 
+            Assert.Fail($"the host ended the session mid-transfer ({endReason ?? "no reason reported"}): {e.Message}");
+        }
+
+        // Still connected (no budget was exceeded). The receive loop handles messages in order, so once
+        // the pong is back every move sent before it has been applied; the clipboard write, on a worker,
+        // may finish before the last move does.
+        await phone.PingAsync(42);
+        await phone.ReceiveSkippingTransfersAsync("pong");
         await Eventually.TrueAsync(() => _clipboard.Writes == 1, "the transfer was delivered");
         var events = host.Input.Events;
         Assert.Equal(parts.Count, events.Count(e => e == "move 1,0"));
         Assert.Equal(["left down", "left up"], events.Where(e => e.StartsWith("left", StringComparison.Ordinal)));
-        await phone.PingAsync(42);
-        await phone.ReceiveSkippingTransfersAsync("pong"); // Still connected: no budget was exceeded.
     }
 
     [Fact]
