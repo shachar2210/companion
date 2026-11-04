@@ -83,7 +83,9 @@ const evaluate = async (expression, { gesture = false } = {}) => {
   if (exceptionDetails) throw new Error(`page error: ${exceptionDetails.exception?.description ?? exceptionDetails.text}`)
   return result.value
 }
-const until = (expression, what) => poll(() => evaluate(expression), what)
+const until = (expression, what, timeoutMs) => poll(() => evaluate(expression), what, timeoutMs)
+const overlayHeading = "document.querySelector('.overlay h1')?.textContent"
+let hostQuit = false
 // Parenthesized: `${statusText}.startsWith(…)` must apply to the whole expression, not to the '' fallback.
 const statusText = "(document.querySelector('.status-text')?.textContent ?? '')"
 const center = (selector) =>
@@ -939,13 +941,40 @@ try {
   }
   await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier: fakeViewport })
 
+  step('Home Screen app: opening while the PC is off (service worker, HTTPS only)')
+  await cdp('Page.navigate', { url: `${host.baseUrl}/` })
+  await until(`${statusText}.startsWith('Connected')`, 'the page connected')
+  if (tls) {
+    await until('navigator.serviceWorker.ready.then((r) => r.active?.state === "activated")', 'the service worker to activate')
+    await cdp('Page.reload', {})
+    await until(`navigator.serviceWorker.controller !== null && ${statusText}.startsWith('Connected')`, 'the page controlled by the service worker')
+    const cached = await evaluate(`caches.open('companion-shell-v1').then(async (c) => (await c.keys()).map((r) => new URL(r.url).pathname))`)
+    if (!cached.includes('/') || !cached.some((p) => p.startsWith('/assets/')) || cached.some((p) => !/^\/(assets\/.+|manifest\.webmanifest|icon\.svg|icon-\d+\.png|apple-touch-icon\.png)?$/.test(p))) {
+      throw new Error(`the service worker cached unexpected entries: ${cached.join(', ')}`)
+    }
+    if (await evaluate("document.querySelector('meta[name=\"companion-served\"]') !== null")) throw new Error('a page served by the PC must not be marked offline')
+    pass(`the service worker keeps only the app shell (${cached.length} entries: the page, its assets, the icons and the manifest)`)
+
+    host.press('q') // The PC goes away.
+    hostQuit = true
+    await Promise.race([host.exited, sleep(5000)])
+    await cdp('Page.reload', {})
+    await until("document.querySelector('meta[name=\"companion-served\"][content=\"offline\"]') !== null", 'the cached app, marked offline')
+    await until(`${overlayHeading} === 'PC unavailable'`, 'the app to say the PC is unavailable', 30000)
+    await screenshot('19-pc-unavailable.png')
+    pass('with the PC off, the installed app still opens from its cache and says the PC is unavailable (it keeps retrying)')
+  } else {
+    if (await evaluate("navigator.serviceWorker?.controller ?? null") !== null) throw new Error('the development transport must not get a service worker')
+    pass('over HTTP no service worker is registered (development transport)')
+  }
+
   console.log(`\nBrowser check passed (Chromium ${browserPath.includes('msedge') ? 'Edge' : 'Chrome'}). Screenshots: ${outDir}`)
 } catch (error) {
   console.error(`\n✗ ${error.message}`)
   process.exitCode = 1
 } finally {
   browser.close()
-  host.press('q')
+  if (!hostQuit) host.press('q')
   await Promise.race([host.exited, sleep(5000)])
   host.kill()
 }

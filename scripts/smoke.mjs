@@ -83,6 +83,18 @@ try {
   const asset = await httpGet(port, script)
   if (asset.status !== 200 || !String(asset.headers['cache-control']).includes('immutable')) fail('hashed asset not cacheable')
   pass('hashed assets served immutable')
+  if (!index.body.includes('rel="manifest" href="/manifest.webmanifest"') || !index.body.includes('rel="apple-touch-icon"')) fail('the page must link the manifest and the Home Screen icon')
+  const manifest = await httpGet(port, '/manifest.webmanifest')
+  if (manifest.status !== 200 || !String(manifest.headers['content-type']).startsWith('application/manifest+json')) fail(`manifest served as ${manifest.status} ${manifest.headers['content-type']}`)
+  const app = JSON.parse(manifest.body)
+  if (app.display !== 'standalone' || app.start_url !== '/' || app.scope !== '/') fail('the manifest must open standalone at / within /')
+  for (const icon of app.icons.filter((i) => i.type === 'image/png')) {
+    const png = await httpGet(port, icon.src)
+    if (png.status !== 200 || png.headers['content-type'] !== 'image/png') fail(`icon ${icon.src} served as ${png.status} ${png.headers['content-type']}`)
+  }
+  const worker = await httpGet(port, '/sw.js')
+  if (worker.status !== 200 || !/javascript/.test(String(worker.headers['content-type'])) || worker.headers['cache-control'] !== 'no-store') fail('the service worker must be served as uncached JavaScript')
+  pass('Home Screen app: manifest (standalone, scope /), PNG icons, and an uncached service worker')
   const rebinding = await httpGet(port, '/', `attacker.example:${port}`)
   if (rebinding.status !== 400) fail(`foreign Host header returned ${rebinding.status}`)
   pass('foreign Host header rejected (DNS-rebinding guard)')

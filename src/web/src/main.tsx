@@ -39,6 +39,28 @@ window.addEventListener('online', () => connection.retryNow())
 
 connection.start(pairingToken)
 
+// The installed app opens even while the PC is off (public/sw.js keeps the page and its assets). Only
+// over HTTPS: the development transport never gets a service worker.
+if ('serviceWorker' in navigator && window.location.protocol === 'https:') {
+  navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => undefined)
+}
+
+// A page the service worker served from its cache (the PC didn't answer in time) checks, once the PC
+// answers, whether the PC now serves a newer app, and reloads into it, so no stale version keeps running.
+if (document.querySelector('meta[name="companion-served"][content="offline"]')) {
+  const running = document.querySelector('script[type="module"][src]')?.getAttribute('src')
+  const unsubscribe = connection.subscribe(() => {
+    if (connection.getSnapshot().status.kind !== 'ready') return
+    unsubscribe()
+    fetch('/', { cache: 'no-store' })
+      .then((response) => (response.ok ? response.text() : null))
+      .then((html) => {
+        if (html && running && !html.includes(`src="${running}"`)) window.location.reload()
+      })
+      .catch(() => undefined)
+  })
+}
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App connection={connection} diagnostics={diagnostics} lab={lab} />
