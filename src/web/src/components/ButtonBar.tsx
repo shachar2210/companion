@@ -7,6 +7,8 @@ interface ButtonBarProps {
   enabled: boolean
   dragLocked: boolean
   onDragLockChange: (locked: boolean) => void
+  /** Large: the full-width row (M0); compact: a group in the dock (M1.3, the default). */
+  variant?: 'large' | 'compact'
 }
 
 /**
@@ -14,9 +16,9 @@ interface ButtonBarProps {
  * another finger on the touchpad). Drag lock holds Left down until toggled off or the pad is tapped,
  * for one-handed dragging.
  */
-export function ButtonBar({ connection, enabled, dragLocked, onDragLockChange }: ButtonBarProps) {
+export function ButtonBar({ connection, enabled, dragLocked, onDragLockChange, variant = 'large' }: ButtonBarProps) {
   return (
-    <div className="button-bar">
+    <div className="button-bar" data-variant={variant} role="group" aria-label="Mouse buttons">
       <HoldButton
         label="Left"
         button="left"
@@ -33,12 +35,24 @@ export function ButtonBar({ connection, enabled, dragLocked, onDragLockChange }:
         type="button"
         className="drag-toggle"
         aria-pressed={dragLocked}
+        aria-label={variant === 'compact' ? 'Drag lock' : undefined}
         disabled={!enabled}
         onClick={() => onDragLockChange(!dragLocked)}
       >
-        Drag
-        <br />
-        lock
+        {variant === 'compact' ? (
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M12 2a5 5 0 0 1 5 5v3h.5A2.5 2.5 0 0 1 20 12.5v7a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 19.5v-7A2.5 2.5 0 0 1 6.5 10H7V7a5 5 0 0 1 5-5zm0 2a3 3 0 0 0-3 3v3h6V7a3 3 0 0 0-3-3zm0 9.5a1.75 1.75 0 0 0-1 3.18V18a1 1 0 0 0 2 0v-1.32a1.75 1.75 0 0 0-1-3.18z"
+            />
+          </svg>
+        ) : (
+          <>
+            Drag
+            <br />
+            lock
+          </>
+        )}
       </button>
       <HoldButton label="Right" button="right" connection={connection} enabled={enabled} />
     </div>

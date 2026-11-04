@@ -1,24 +1,15 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import type { HostConnection } from '../connection'
 import type { KeyboardController } from '../keyboardController'
-import {
-  HOLD_MS,
-  MORE_PAGES,
-  REPEAT_DELAY_MS,
-  REPEAT_INTERVAL_MS,
-  STRIP,
-  availability,
-  noticeText,
-  placeholder,
-  type MoreItem,
-  type StripItem,
-} from '../keyboardUi'
-import type { KeyName } from '../keys'
+import { HOLD_MS, STRIP, availability, placeholder, type StripItem } from '../keyboardUi'
 import type { LatchState } from '../modifiers'
 import { tone } from '../statusTone'
 import { useTypingLayout } from '../useTypingLayout'
 import type { LayoutOptions } from '../viewport'
+import { ActionLibrary, KeyboardNotice } from './ActionLibrary'
+import { usePress } from '../usePress'
+import { KeyButton, Press } from './Press'
 
 /**
  * Pinned above the keyboard only while it is really open: iOS can hide it without a blur, and the
@@ -47,7 +38,7 @@ export function KeyboardPanel({ connection, keyboard, padArea, fieldRef, onDone 
   const snapshot = useSyncExternalStore(connection.subscribe, connection.getSnapshot)
   const state = useSyncExternalStore(keyboard.subscribe, keyboard.getSnapshot)
   const store = useTypingLayout(undefined, TYPING_OPTIONS)
-  const [more, setMore] = useState<string | null>(null)
+  const [more, setMore] = useState(false)
   const status = snapshot.status
   const ready = status.kind === 'ready'
   const usable = availability(ready, ready && status.secure, ready && status.features.includes('keyboard'))
@@ -96,8 +87,6 @@ export function KeyboardPanel({ connection, keyboard, padArea, fieldRef, onDone 
     }
   }, [keyboard, fieldRef])
 
-  const page = MORE_PAGES.find((p) => p.id === more) ?? null
-
   return (
     <section className="keyboard-panel" aria-label="Keyboard" data-disabled={disabled || undefined}>
       <div className="compose-row">
@@ -127,7 +116,7 @@ export function KeyboardPanel({ connection, keyboard, padArea, fieldRef, onDone 
             </span>
           )}
         </div>
-        <Press className="compose-button compose-more" label="More keys and shortcuts" pressed={more !== null} onDown={() => setMore(more ? null : MORE_PAGES[0]!.id)}>
+        <Press className="compose-button compose-more" label="More keys and shortcuts" pressed={more} onDown={() => setMore(!more)}>
           <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
             <circle cx="5" cy="12" r="2" fill="currentColor" />
             <circle cx="12" cy="12" r="2" fill="currentColor" />
@@ -146,133 +135,17 @@ export function KeyboardPanel({ connection, keyboard, padArea, fieldRef, onDone 
       </div>
 
       {padArea &&
-        page &&
+        more &&
         createPortal(
           <div className="keyboard-more" role="dialog" aria-label="More keys and shortcuts">
-            <div className="keyboard-more-tabs" role="tablist">
-              {MORE_PAGES.map((p) => (
-                <Press key={p.id} className="keyboard-more-tab" label={p.label} role="tab" selected={p.id === page.id} onDown={() => setMore(p.id)}>
-                  {p.label}
-                </Press>
-              ))}
-              <Press className="keyboard-more-close" label="Close" onDown={() => setMore(null)}>
-                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                  <path d="M6 6l12 12M18 6L6 18" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
-                </svg>
-              </Press>
-            </div>
-            <div className="keyboard-more-grid" style={{ gridTemplateColumns: `repeat(${page.columns}, minmax(0, 1fr))` }} role="tabpanel">
-              {page.items.map((item) => (
-                <MoreButton key={item.kind === 'key' ? item.key : item.entry.id} item={item} keyboard={keyboard} disabled={disabled} />
-              ))}
-            </div>
+            <ActionLibrary keyboard={keyboard} disabled={disabled} onClose={() => setMore(false)} />
           </div>,
           padArea,
         )}
 
-      {padArea &&
-        state.notice &&
-        createPortal(
-          <p key={state.notice.id} className="keyboard-notice" role="status">
-            {noticeText(state.notice.notice)}
-          </p>,
-          padArea,
-        )}
+      <KeyboardNotice keyboard={keyboard} padArea={padArea} />
     </section>
   )
-}
-
-interface PressProps {
-  className: string
-  label: string
-  children: ReactNode
-  onDown: () => void
-  pressed?: boolean
-  selected?: boolean
-  role?: string
-  disabled?: boolean
-}
-
-/** A button that acts on touch-down and cancels it, so the text field keeps the focus and the keyboard stays open. */
-function Press({ className, label, children, onDown, pressed, selected, role, disabled }: PressProps) {
-  return (
-    <button
-      type="button"
-      className={className}
-      tabIndex={-1}
-      aria-label={label}
-      aria-pressed={pressed}
-      aria-selected={selected}
-      role={role}
-      disabled={disabled}
-      onPointerDown={(e) => {
-        e.preventDefault()
-        onDown()
-      }}
-      onMouseDown={(e) => e.preventDefault()}
-    >
-      {children}
-    </button>
-  )
-}
-
-/**
- * Presses that last: a key repeats while held (arrows, Tab, Delete, the page keys); a modifier is
- * one-shot on a tap and held down on the PC on a long press.
- */
-function usePress(start: () => void, end: (cancelled: boolean) => void) {
-  const active = useRef<number | null>(null)
-  const down = (e: ReactPointerEvent<HTMLButtonElement>) => {
-    e.preventDefault()
-    if (active.current !== null) return
-    active.current = e.pointerId
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId)
-    } catch {
-      // Synthetic or already captured pointers can't be captured again.
-    }
-    start()
-  }
-  const finish = (e: ReactPointerEvent<HTMLButtonElement>, cancelled: boolean) => {
-    if (active.current !== e.pointerId) return
-    active.current = null
-    end(cancelled)
-  }
-  return {
-    onPointerDown: down,
-    onPointerUp: (e: ReactPointerEvent<HTMLButtonElement>) => finish(e, false),
-    onPointerCancel: (e: ReactPointerEvent<HTMLButtonElement>) => finish(e, true),
-    onLostPointerCapture: (e: ReactPointerEvent<HTMLButtonElement>) => finish(e, false),
-    onMouseDown: (e: { preventDefault: () => void }) => e.preventDefault(),
-  }
-}
-
-function useRepeatingKey(keyboard: KeyboardController, key: KeyName, repeat: boolean) {
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const [pressed, setPressed] = useState(false)
-  const stop = () => {
-    if (timer.current !== null) clearTimeout(timer.current)
-    timer.current = null
-  }
-  useEffect(() => stop, [])
-  const handlers = usePress(
-    () => {
-      setPressed(true)
-      keyboard.stripKey(key, 'down')
-      if (!repeat) return
-      const tick = () => {
-        keyboard.stripKey(key, 'repeat')
-        timer.current = setTimeout(tick, REPEAT_INTERVAL_MS)
-      }
-      timer.current = setTimeout(tick, REPEAT_DELAY_MS)
-    },
-    () => {
-      stop()
-      setPressed(false)
-      keyboard.stripKey(key, 'up')
-    },
-  )
-  return { handlers, pressed }
 }
 
 interface StripButtonProps {
@@ -288,15 +161,6 @@ function StripButton({ item, keyboard, latch, held, disabled }: StripButtonProps
     <KeyButton keyName={item.key} label={item.label} name={item.name} repeat={item.repeat} keyboard={keyboard} disabled={disabled} className="strip-key" />
   ) : (
     <ModifierButton item={item} keyboard={keyboard} latch={latch} held={held} disabled={disabled} />
-  )
-}
-
-function KeyButton(props: { keyName: KeyName; label: string; name: string; repeat: boolean; keyboard: KeyboardController; disabled: boolean; className: string }) {
-  const { handlers, pressed } = useRepeatingKey(props.keyboard, props.keyName, props.repeat)
-  return (
-    <button type="button" className={props.className} tabIndex={-1} aria-label={props.name} disabled={props.disabled} data-pressed={pressed || undefined} {...handlers}>
-      {props.label}
-    </button>
   )
 }
 
@@ -342,13 +206,3 @@ function ModifierButton({ item, keyboard, latch, held, disabled }: { item: Extra
   )
 }
 
-function MoreButton({ item, keyboard, disabled }: { item: MoreItem; keyboard: KeyboardController; disabled: boolean }) {
-  if (item.kind === 'key') {
-    return <KeyButton keyName={item.key} label={item.label} name={item.label} repeat={item.repeat} keyboard={keyboard} disabled={disabled} className="more-key" />
-  }
-  return (
-    <Press className="more-key more-action" label={item.entry.label} disabled={disabled} onDown={() => keyboard.runAction(item.entry.action)}>
-      {item.label}
-    </Press>
-  )
-}

@@ -1,7 +1,7 @@
 // What the keyboard panel shows (M1.2), kept apart from React so it can be tested: the key strip,
 // the More sheet's pages, and the words for notices and states.
 
-import { catalogGroup, type CatalogEntry } from './actions'
+import { catalogEntry, catalogGroup, type CatalogEntry } from './actions'
 import type { KeyboardNotice } from './keyboardController'
 import type { KeyName, Modifier } from './keys'
 
@@ -59,6 +59,32 @@ export const MORE_PAGES: readonly MorePage[] = [
   { id: 'media', label: 'Media', columns: 3, items: actions('media') },
 ]
 
+/**
+ * A named set of actions shown together: the quick row today; per-app rows, favorites or a user's
+ * own layout later (M1.3 keeps them data, so those become new sets, not new components).
+ */
+export interface ActionSet {
+  id: string
+  label: string
+  items: readonly MoreItem[]
+}
+
+/** The everyday shortcuts, one tap away in the Actions panel (the full library is below them). */
+const QUICK_IDS = ['copy', 'paste', 'undo', 'select-all', 'switch-app', 'show-desktop'] as const
+
+/**
+ * The quick actions for the app in front of the PC. There is one default set for now; the parameter is
+ * where app-specific sets (VS Code: Git, Terminal, Run) will plug in once the PC reports the app.
+ */
+export function quickActions(_context: { app?: string } = {}): ActionSet {
+  const items = QUICK_IDS.map((id): MoreItem => {
+    const entry = catalogEntry(id)
+    if (!entry) throw new Error(`no catalog entry ${id}`)
+    return { kind: 'action', entry, label: SHORT[id] ?? entry.label }
+  })
+  return { id: 'quick', label: 'Quick', items }
+}
+
 /** Long press on a modifier: hold it down on the PC. */
 export const HOLD_MS = 500
 
@@ -88,6 +114,18 @@ export function noticeText(notice: KeyboardNotice): string {
 }
 
 export type KeyboardAvailability = 'ready' | 'needs-https' | 'disconnected'
+
+/** Why the Actions panel can't run anything right now, or null when it can. */
+export function actionsUnavailable(state: KeyboardAvailability): string | null {
+  switch (state) {
+    case 'ready':
+      return null
+    case 'needs-https':
+      return 'Shortcuts and keys need the secure (HTTPS) connection.'
+    case 'disconnected':
+      return 'Not connected to your PC.'
+  }
+}
 
 export function availability(ready: boolean, secure: boolean, offered: boolean): KeyboardAvailability {
   if (!ready) return 'disconnected'

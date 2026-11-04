@@ -82,8 +82,10 @@ button {
   display: grid;
   /* minmax(0, …) lets the status bar shrink (and ellipsize the host name) instead of overflowing. */
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  gap: 12px;
+  /* Status bar, touchpad, then whatever follows (an open panel or the large buttons, and the dock). */
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-auto-rows: auto;
+  gap: 10px;
   height: 100vh;
   height: 100dvh;
   /* Side gutters also keep touches away from Safari's edge-swipe navigation. */
@@ -484,6 +486,156 @@ button {
   opacity: 0.45;
 }
 
+/*
+ * The dock (M1.3): one row under the touchpad. The modes on the left, the mouse buttons as a compact
+ * group on the right. It stays in place while a panel is open; the open mode is tinted.
+ */
+.dock {
+  display: flex;
+  gap: 8px;
+  height: 58px;
+}
+
+.dock-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+  flex: 1.15 1 0;
+  min-width: 0;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--surface);
+}
+
+.dock-button {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 3px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--muted);
+  transition:
+    background-color 120ms,
+    color 120ms;
+}
+
+.dock-button[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+
+.dock-label {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.button-bar[data-variant='compact'] {
+  grid-template-columns: minmax(0, 1fr) 46px minmax(0, 1fr);
+  gap: 0;
+  flex: 1 1 0;
+  min-width: 0;
+  height: auto;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--surface);
+}
+
+.button-bar[data-variant='compact'] .mouse-button,
+.button-bar[data-variant='compact'] .drag-toggle {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.button-bar[data-variant='compact'] .mouse-button {
+  font-size: 15px;
+}
+
+.button-bar[data-variant='compact'] .mouse-button[data-pressed='true'] {
+  background: var(--surface-pressed);
+}
+
+.button-bar[data-variant='compact'] .drag-toggle {
+  display: grid;
+  place-items: center;
+  border-inline: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.button-bar[data-variant='compact'] .drag-toggle[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+/* Panels between the touchpad and the dock come in quietly. */
+.keyboard-panel,
+.transfer-sheet,
+.actions-panel,
+.app > .button-bar {
+  animation: panel-in 160ms ease-out;
+}
+
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .keyboard-panel,
+  .transfer-sheet,
+  .actions-panel,
+  .app > .button-bar,
+  .overlay {
+    animation: none;
+  }
+}
+
+/*
+ * Actions (M1.3): the quick actions as the first page, then the library, as keys on the page like
+ * keyboard mode's (no card).
+ */
+.actions-panel {
+  display: grid;
+  gap: 8px;
+}
+
+.actions-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.actions-panel .keyboard-more-grid {
+  grid-auto-rows: 40px;
+}
+
+.actions-panel .keyboard-more-grid[data-page='quick'] .more-key {
+  font-weight: 600;
+}
+
+.actions-panel[data-disabled] .keyboard-more-grid {
+  opacity: 0.45;
+}
+
+/* The lock that stands for HTTPS (the DEV · HTTP label shows the opposite). */
+.secure-badge {
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--ok);
+}
+
 /* Settings sheet */
 .sheet-backdrop {
   position: fixed;
@@ -660,6 +812,28 @@ button {
   margin: 12px 0 0;
   color: var(--muted);
   font-size: 13px;
+}
+
+.sheet-section {
+  margin: 22px 0 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.gesture-list {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 14px;
+}
+
+.gesture-list strong {
+  font-weight: 600;
 }
 
 .danger-button {
@@ -1147,7 +1321,8 @@ button {
 }
 
 :root[data-typing] .status-bar,
-:root[data-typing] .touchpad-hint {
+:root[data-typing] .touchpad-hint,
+:root[data-typing] .dock {
   display: none;
 }
 

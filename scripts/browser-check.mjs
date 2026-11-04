@@ -85,6 +85,8 @@ const evaluate = async (expression, { gesture = false } = {}) => {
 }
 const until = (expression, what, timeoutMs) => poll(() => evaluate(expression), what, timeoutMs)
 const overlayHeading = "document.querySelector('.overlay h1')?.textContent"
+const inKeyboardMode = "(document.querySelector('.keyboard-panel') !== null && document.querySelector('.keyboard-toggle')?.getAttribute('aria-expanded') === 'true')"
+const outOfKeyboardMode = "(document.querySelector('.keyboard-panel') === null && document.querySelector('.dock .button-bar') !== null)"
 let hostQuit = false
 // Parenthesized: `${statusText}.startsWith(…)` must apply to the whole expression, not to the '' fallback.
 const statusText = "(document.querySelector('.status-text')?.textContent ?? '')"
@@ -182,17 +184,22 @@ try {
   await screenshot('3-connected-light.png')
   await colorScheme('dark')
   await screenshot('4-connected-dark.png')
-  pass('connected; credential stored and latency shown')
+  if (await evaluate("document.querySelector('.latency') !== null || document.querySelector('.touchpad').textContent.trim() !== ''")) {
+    throw new Error('the default screen shows no latency and no instructions on the touchpad')
+  }
+  const dockButtons = await evaluate("[...document.querySelectorAll('.dock button')].map((b) => b.getAttribute('aria-label') ?? b.textContent.trim())")
+  if (dockButtons.join(',') !== 'Keyboard,Transfer text,Actions,Left,Drag lock,Right') throw new Error(`unexpected dock: ${dockButtons.join(', ')}`)
+  pass('connected; a calm default screen (no latency, no instructions on the pad); the dock: Keyboard, Transfer, Actions, Left, Drag lock, Right')
 
   const transport = await evaluate(
-    "({ protocol: location.protocol, secure: isSecureContext, badge: document.querySelector('.dev-badge')?.textContent })",
+    "({ protocol: location.protocol, secure: isSecureContext, badge: document.querySelector('.dev-badge')?.textContent, lock: document.querySelector('.secure-badge')?.getAttribute('aria-label') })",
   )
   if (tls) {
     // A page on https: can only reach the host over wss: (ws: would be blocked as mixed content).
-    if (transport.protocol !== 'https:' || !transport.secure || transport.badge !== 'HTTPS') {
-      throw new Error(`expected a secure HTTPS page with the HTTPS badge, got ${JSON.stringify(transport)}`)
+    if (transport.protocol !== 'https:' || !transport.secure || transport.badge !== undefined || transport.lock !== 'Encrypted (HTTPS)') {
+      throw new Error(`expected a secure HTTPS page with the lock and no DEV label, got ${JSON.stringify(transport)}`)
     }
-    pass(`served over HTTPS as ${host.hostName} with a certificate Chrome trusts; socket over wss; badge shows HTTPS`)
+    pass(`served over HTTPS as ${host.hostName} with a certificate Chrome trusts; socket over wss; a lock, no DEV label`)
     // Paired over HTTPS: the device is saved, encrypted, in the check's throwaway state directory.
     await poll(() => existsSync(join(host.stateDir, 'trusted-devices.dpapi')), 'the encrypted trusted-device file')
     pass('the device paired over HTTPS is kept in the encrypted trust store (temporary state directory)')
@@ -482,7 +489,11 @@ try {
   await evaluate("document.querySelector('[aria-label=\"Settings\"]').click()")
   await sleep(300)
   await screenshot('6-settings.png')
-  pass('reconnected without pairing again')
+  const sections = await evaluate("[...document.querySelectorAll('.sheet-section')].map((h) => h.textContent)")
+  if (!['Touchpad', 'Gestures', 'This PC', 'Developer'].every((s) => sections.includes(s)) || !(await evaluate("document.querySelectorAll('.gesture-list li').length >= 4"))) {
+    throw new Error(`Settings should hold the gestures and the developer details, got sections ${sections.join(', ')}`)
+  }
+  pass('reconnected without pairing again; Settings holds the gesture help, this PC and the developer details')
 
   step('Diagnostics')
   await evaluate("[...document.querySelectorAll('.toggle')].find((t) => t.textContent.startsWith('Diagnostics')).querySelector('input').click()")
@@ -595,6 +606,40 @@ try {
     pass('no transferred text appeared in the host output')
   }
 
+  step('Actions from touchpad mode (M1.3)')
+  {
+    const tapAt = async (expression) => {
+      const point = await evaluate(`(() => { const r = (${expression}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+      await touch('touchStart', [[point.x, point.y]])
+      await touch('touchEnd', [])
+    }
+    await cdp('Page.navigate', { url: `${host.baseUrl}/` })
+    await until(`${statusText}.startsWith('Connected')`, 'the page connected')
+    await tapAt("document.querySelector('.actions-toggle')")
+    await until("document.querySelector('.actions-panel') !== null && document.querySelector('.actions-toggle').getAttribute('aria-expanded') === 'true'", 'the Actions panel above the dock')
+    const tabs = await evaluate("[...document.querySelectorAll('.actions-panel .keyboard-more-tab')].map((b) => b.textContent.trim())")
+    const quick = await evaluate("[...document.querySelectorAll('.actions-panel .keyboard-more-grid[data-page=\"quick\"] button')].map((b) => b.textContent.trim())")
+    if (tabs.join(',') !== 'Quick,Shortcuts,Keys,F1–F12,Media' || quick.join(',') !== 'Copy,Paste,Undo,Select all,Switch app,Desktop') {
+      throw new Error(`unexpected Actions panel: tabs ${tabs.join(', ')}; quick ${quick.join(', ')}`)
+    }
+    await sleep(300) // The panel's entrance.
+    await screenshot('14b-actions.png')
+    if (tls) {
+      const mark = host.output().length
+      await tapAt("[...document.querySelectorAll('.actions-panel .keyboard-more-grid button')].find((b) => b.textContent.trim() === 'Copy')")
+      await host.waitFor((o) => o.slice(mark).includes('[dry-run] keyboard: 1 shortcut(s), 1 key press(es)'), 'Copy on the PC')
+      if (await evaluate("document.activeElement?.tagName === 'TEXTAREA' || document.activeElement?.tagName === 'INPUT'")) throw new Error('Actions must not open the keyboard')
+      pass('the dock opens Actions without the keyboard: the Quick page first (Copy, Paste, Undo, Select all, Switch app, Desktop), then the library; Copy reaches the PC')
+    } else {
+      if (!(await evaluate("document.querySelector('.actions-note')?.textContent.includes('HTTPS') && [...document.querySelectorAll('.actions-panel .more-key')].every((b) => b.disabled)"))) {
+        throw new Error('over HTTP the Actions panel must say it needs HTTPS and disable every action')
+      }
+      pass('over HTTP the Actions panel explains that it needs HTTPS, and every action is disabled')
+    }
+    await tapAt("document.querySelector('.actions-toggle')")
+    await until("document.querySelector('.actions-panel') === null", 'a second tap to close Actions')
+  }
+
   step('Keyboard mode')
   // Chrome has no iPhone keyboard, so on the pages that ask for it (?fakeviewport, ?lab=layout) a
   // stand-in for visualViewport plays back the geometry the owner's iPhone reported in S2 and S2b:
@@ -633,12 +678,12 @@ try {
   const count = (text) => kbOutput().split(text).length - 1
 
   await kbTap("document.querySelector('.keyboard-toggle')")
-  await until("document.querySelector('.keyboard-panel') !== null && document.querySelector('.button-bar') === null", 'keyboard mode in place of the mouse buttons')
+  await until(inKeyboardMode, 'keyboard mode above the dock')
   if (!tls) {
     if (!(await evaluate(`${composeLine}.readOnly && document.querySelector('.compose-placeholder')?.textContent.includes('HTTPS')`))) throw new Error('over HTTP the text field must be read-only and say typing needs HTTPS')
     if (!(await evaluate(`${stripKey('Esc')}.disabled`))) throw new Error('over HTTP the strip keys must be disabled')
     await kbTap("document.querySelector('.compose-done')")
-    await until("document.querySelector('.keyboard-panel') === null && document.querySelector('.button-bar') !== null", 'back to the full touchpad and its buttons')
+    await until(outOfKeyboardMode, 'back to the full touchpad, with the dock')
     if (kbOutput().includes('[dry-run] keyboard')) throw new Error('keyboard input reached the host over HTTP')
     pass('over HTTP, keyboard mode opens but types nothing: the field is read-only and says typing needs HTTPS; Done returns to the touchpad')
   } else {
@@ -712,7 +757,7 @@ try {
     // If a tap still closes the keyboard on the iPhone: keyboard mode stays, and one tap on the field reopens it.
     await evaluate(`${composeLine}.blur()`)
     await evaluate('window.__viewport({ height: undefined, offsetTop: 0 })')
-    await until("document.documentElement.dataset.typing === undefined && document.querySelector('.keyboard-panel') !== null && document.querySelector('.button-bar') === null", 'keyboard mode to stay, unpinned, when the keyboard closes')
+    await until(`document.documentElement.dataset.typing === undefined && ${inKeyboardMode} && getComputedStyle(document.querySelector('.dock')).display !== 'none'`, 'keyboard mode to stay, unpinned and with the dock, when the keyboard closes')
     if (!(await evaluate(`${emptyLine} && !${composeLine}.readOnly && document.querySelector('.compose-placeholder')?.textContent === 'Type for the PC'`))) {
       throw new Error('the line must start over when the keyboard closes, ready to type again, with its hint')
     }
@@ -743,7 +788,7 @@ try {
     pass('if iOS hides the keyboard without a blur, the full layout and the status bar come back; a hidden page gives up the focus, and one tap types again')
 
     await kbTap("document.querySelector('.compose-done')")
-    await until("document.querySelector('.keyboard-panel') === null && document.querySelector('.button-bar') !== null && document.documentElement.dataset.typing === undefined", 'back to the full touchpad and its buttons')
+    await until(`${outOfKeyboardMode} && document.documentElement.dataset.typing === undefined`, 'back to the full touchpad, with the dock')
     if (await evaluate("document.querySelector('.keyboard-notice') !== null")) throw new Error('nothing should have been refused')
     if (/Hello|שלום|teh/.test(host.output())) throw new Error('typed text appeared in the host output')
     await screenshot('18-keyboard-done.png')

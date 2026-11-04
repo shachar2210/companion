@@ -29,6 +29,7 @@ export function SettingsSheet({ settings, snapshot, diagnostics, diagnosticsSnap
           </button>
         </header>
 
+        <h3 className="sheet-section">Touchpad</h3>
         <Slider label="Pointer speed" value={settings.pointerSpeed} range={SETTING_RANGES.pointerSpeed} onChange={(v) => set('pointerSpeed', v)} />
         <Slider label="Acceleration" value={settings.acceleration} range={SETTING_RANGES.acceleration} onChange={(v) => set('acceleration', v)} />
         <Slider label="Scroll speed" value={settings.scrollSpeed} range={SETTING_RANGES.scrollSpeed} onChange={(v) => set('scrollSpeed', v)} />
@@ -65,9 +66,69 @@ export function SettingsSheet({ settings, snapshot, diagnostics, diagnosticsSnap
             <Slider label="Zone scroll speed" value={settings.scrollZoneSpeed} range={SETTING_RANGES.scrollZoneSpeed} onChange={(v) => set('scrollZoneSpeed', v)} />
           </>
         )}
+        <Segmented
+          label="Mouse buttons"
+          value={settings.mouseButtons}
+          options={[
+            ['compact', 'Compact'],
+            ['large', 'Large'],
+            ['hidden', 'Hidden'],
+          ]}
+          note={MOUSE_BUTTON_NOTES[settings.mouseButtons]}
+          onChange={(v) => set('mouseButtons', v)}
+        />
+
+        <h3 className="sheet-section">Gestures</h3>
+        <ul className="gesture-list">
+          <li>
+            <strong>Move</strong> one finger · <strong>Tap</strong> to click · <strong>Double tap</strong> to double-click
+          </li>
+          {settings.tapDrag !== 'off' && (
+            <li>
+              <strong>Tap, then touch and move</strong> to drag
+            </li>
+          )}
+          <li>
+            <strong>Two-finger tap</strong> to right-click · <strong>Two fingers</strong> to scroll
+          </li>
+          <li>
+            <strong>Pinch</strong> to zoom{settings.scrollZone !== 'off' && ' · Slide the edge strip to scroll'}
+          </li>
+          <li>
+            <strong>Drag lock</strong> holds the left button until you tap the pad
+          </li>
+        </ul>
+
+        {snapshot.paired && (
+          <>
+            <h3 className="sheet-section">This PC</h3>
+            <p className="sheet-note">
+              {snapshot.knownHost ? `Paired with ${snapshot.knownHost}.` : 'Paired with this PC.'} This app remembers the pairing; the PC can remove it in
+              its Companion window (X).
+            </p>
+            {confirmForget ? (
+              <button
+                type="button"
+                className="danger-button"
+                onClick={() => {
+                  connection.forgetPairing()
+                  onClose()
+                }}
+              >
+                Tap again to forget this PC
+              </button>
+            ) : (
+              <button type="button" className="danger-button subtle" onClick={() => setConfirmForget(true)}>
+                Forget this PC
+              </button>
+            )}
+          </>
+        )}
+
+        <h3 className="sheet-section">Developer</h3>
         <label className="toggle">
           <span>Show latency</span>
-          <input type="checkbox" checked={settings.showLatency} onChange={(e) => set('showLatency', e.target.checked)} />
+          <input type="checkbox" checked={settings.latencyInStatusBar} onChange={(e) => set('latencyInStatusBar', e.target.checked)} />
         </label>
         <label className="toggle">
           <span>
@@ -76,11 +137,6 @@ export function SettingsSheet({ settings, snapshot, diagnostics, diagnosticsSnap
           </span>
           <input type="checkbox" checked={settings.diagnostics} onChange={(e) => set('diagnostics', e.target.checked)} />
         </label>
-
-        <button type="button" className="text-button" onClick={() => onChange(DEFAULT_SETTINGS)}>
-          Reset to defaults
-        </button>
-
         <p className="sheet-note">
           {latency
             ? `Latency ${latency.medianMs.toFixed(0)} / ${latency.p95Ms.toFixed(0)} ms: the median and 95th percentile ` +
@@ -88,30 +144,21 @@ export function SettingsSheet({ settings, snapshot, diagnostics, diagnosticsSnap
               'frame batching, Windows and the display add to what you feel.'
             : 'Round-trip time appears after the first ping (every 2 s while connected).'}
         </p>
-
         {settings.diagnostics && <DiagnosticsPanel snapshot={diagnosticsSnapshot} diagnostics={diagnostics} />}
         <p className="sheet-note">{transport(location.protocol).description}</p>
 
-        {snapshot.paired &&
-          (confirmForget ? (
-            <button
-              type="button"
-              className="danger-button"
-              onClick={() => {
-                connection.forgetPairing()
-                onClose()
-              }}
-            >
-              Tap again to forget this PC
-            </button>
-          ) : (
-            <button type="button" className="danger-button subtle" onClick={() => setConfirmForget(true)}>
-              Forget this PC
-            </button>
-          ))}
+        <button type="button" className="text-button" onClick={() => onChange(DEFAULT_SETTINGS)}>
+          Reset to defaults
+        </button>
       </section>
     </div>
   )
+}
+
+const MOUSE_BUTTON_NOTES: Record<Settings['mouseButtons'], string> = {
+  compact: 'Left, Drag lock and Right in the bottom row, next to Keyboard, Transfer and Actions.',
+  large: 'A full-width row of large buttons above the bottom row; panels take its place while open.',
+  hidden: 'No mouse buttons: tap to click, two-finger tap to right-click, tap and drag to drag.',
 }
 
 const TAP_DRAG_NOTES: Record<Settings['tapDrag'], string> = {

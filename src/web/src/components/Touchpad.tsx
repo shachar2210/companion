@@ -189,19 +189,7 @@ export function Touchpad({ connection, diagnostics, settings, actions }: Touchpa
           <span className="scroll-zone-grip" />
         </div>
       )}
-      <p className="touchpad-hint" aria-hidden="true">
-        Move with one finger · Tap to click
-        {settings.tapDrag !== 'off' && (
-          <>
-            <br />
-            Tap, then touch and move to drag
-          </>
-        )}
-        <br />
-        Two-finger tap to right-click · Two fingers to scroll
-        <br />
-        Pinch to zoom{zone !== 'off' && ' · Slide the edge strip to scroll'}
-      </p>
+      {/* No instructions on the pad itself (M1.3): the gestures are listed in Settings › Gestures. */}
     </div>
   )
 }

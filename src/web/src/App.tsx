@@ -1,7 +1,9 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
+import { ActionsPanel } from './components/ActionsPanel'
 import { ButtonBar } from './components/ButtonBar'
 import { ConnectionPanel } from './components/ConnectionPanel'
+import { Dock, type PanelKind } from './components/Dock'
 import { KeyboardPanel } from './components/KeyboardPanel'
 import { SettingsSheet } from './components/SettingsSheet'
 import { StatusBar } from './components/StatusBar'
@@ -24,25 +26,26 @@ const KEYBOARD_TIMERS: KeyboardTimers = {
 }
 
 /**
- * Default layout: status bar, a large touchpad and explicit buttons. The touchpad never moves or
- * resizes when the connection state changes; status is shown in an overlay on top of it. The
- * Transfer panel or keyboard mode takes the buttons' place while open, so the pad stays usable above
- * it; with ?lab, the keyboard lab does, and with ?lab=layout the layout test. While the keyboard's
- * text field has the focus, the whole app is pinned above the iPhone keyboard (useTypingLayout).
+ * Touchpad first (M1.3): a calm status bar, the large touchpad, and the dock (Keyboard, Transfer,
+ * Actions, and the mouse buttons as a compact group). The touchpad never moves or resizes when the
+ * connection state changes; status is shown in an overlay on top of it. One panel at a time takes the
+ * space between the touchpad and the dock, so the pad stays usable above it and every mode stays one
+ * tap away. With ?lab, the keyboard lab takes that space instead, and with ?lab=layout the layout
+ * test. While the keyboard is open the whole app is pinned above it (useTypingLayout).
  */
 export function App({ connection, diagnostics, lab }: { connection: HostConnection; diagnostics: Diagnostics; lab?: 'keyboard' | 'layout' }) {
   const snapshot = useSyncExternalStore(connection.subscribe, connection.getSnapshot)
   const diagnosticsSnapshot = useSyncExternalStore(diagnostics.subscribe, diagnostics.getSnapshot)
   const [settings, setSettings] = useState<Settings>(loadSettings)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [transferOpen, setTransferOpen] = useState(false)
+  const [panel, setPanel] = useState<PanelKind | null>(null)
   const [transferTab, setTransferTab] = useState<TransferTab>('from-pc')
   // Text for the PC survives closing the panel, but lives only in memory: never stored.
   const [draft, setDraft] = useState('')
   const [dragLocked, setDragLocked] = useState(false)
   const dragLockedRef = useRef(dragLocked)
   const ready = snapshot.status.kind === 'ready'
-  const [keyboardOpen, setKeyboardOpen] = useState(false)
+  const keyboardOpen = panel === 'keyboard'
   const keyboardOpenRef = useRef(keyboardOpen)
   const composeField = useRef<HTMLTextAreaElement | null>(null)
   const [padArea, setPadArea] = useState<HTMLElement | null>(null)
@@ -116,29 +119,36 @@ export function App({ connection, diagnostics, lab }: { connection: HostConnecti
     return () => window.removeEventListener('blur', onBlur)
   }, [connection, keyboard])
 
-  const closeKeyboard = () => {
+  // Leaving keyboard mode releases what it held and latched, and hides the iPhone keyboard.
+  const leaveKeyboard = () => {
     keyboard.close()
     composeField.current?.blur()
-    setKeyboardOpen(false)
   }
 
-  // Keyboard mode replaces the mouse buttons, so it ends a drag lock first, like Transfer. The panel
-  // renders synchronously, so the text field can take the focus within this tap: iOS opens its
-  // keyboard only for a focus that comes from the user's own tap.
-  const openKeyboard = () => {
+  const closePanel = () => {
+    if (panel === 'keyboard') leaveKeyboard()
+    setPanel(null)
+  }
+
+  /**
+   * Opens a panel, or closes it when it is the one open. A panel may take the large mouse buttons'
+   * place, so it ends a drag lock first rather than leave Left held. Keyboard mode renders
+   * synchronously, so the text field takes the focus within this tap: iOS opens its keyboard only for
+   * a focus that comes from the user's own tap.
+   */
+  const togglePanel = (next: PanelKind) => {
+    if (panel === next) {
+      closePanel()
+      return
+    }
     if (dragLockedRef.current) changeDragLock(false)
-    flushSync(() => {
-      setTransferOpen(false)
-      setKeyboardOpen(true)
-    })
+    if (panel === 'keyboard') leaveKeyboard()
+    if (next !== 'keyboard') {
+      setPanel(next)
+      return
+    }
+    flushSync(() => setPanel('keyboard'))
     composeField.current?.focus()
-  }
-
-  // The panel replaces the mouse buttons, so it ends a drag lock first rather than leave Left held.
-  const toggleTransfer = () => {
-    if (!transferOpen && dragLockedRef.current) changeDragLock(false)
-    if (!transferOpen && keyboardOpen) closeKeyboard()
-    setTransferOpen(!transferOpen)
   }
 
   const changeSettings = (next: Settings) => {
@@ -147,15 +157,11 @@ export function App({ connection, diagnostics, lab }: { connection: HostConnecti
   }
 
   return (
-    <div className="app">
+    <div className="app" data-panel={panel ?? undefined}>
       <StatusBar
         snapshot={snapshot}
-        showLatency={settings.showLatency}
+        showLatency={settings.latencyInStatusBar}
         diagnosticEvents={settings.diagnostics ? diagnosticsSnapshot.total : null}
-        transferOpen={transferOpen}
-        onToggleTransfer={lab ? undefined : toggleTransfer}
-        keyboardOpen={keyboardOpen}
-        onToggleKeyboard={lab ? undefined : () => (keyboardOpen ? closeKeyboard() : openKeyboard())}
         onOpenSettings={() => setSettingsOpen(true)}
       />
       <main className="pad-area" ref={setPadArea}>
@@ -164,19 +170,32 @@ export function App({ connection, diagnostics, lab }: { connection: HostConnecti
       </main>
       {lab ? (
         <Suspense fallback={null}>{lab === 'layout' ? <LayoutLab connection={connection} /> : <LabPanel connection={connection} />}</Suspense>
-      ) : keyboardOpen ? (
-        <KeyboardPanel connection={connection} keyboard={keyboard} padArea={padArea} fieldRef={composeField} onDone={closeKeyboard} />
-      ) : transferOpen ? (
+      ) : panel === 'keyboard' ? (
+        <KeyboardPanel connection={connection} keyboard={keyboard} padArea={padArea} fieldRef={composeField} onDone={closePanel} />
+      ) : panel === 'transfer' ? (
         <TransferSheet
           connection={connection}
           tab={transferTab}
           onTabChange={setTransferTab}
           draft={draft}
           onDraftChange={setDraft}
-          onClose={() => setTransferOpen(false)}
+          onClose={closePanel}
         />
-      ) : (
+      ) : panel === 'actions' ? (
+        <ActionsPanel connection={connection} keyboard={keyboard} padArea={padArea} />
+      ) : settings.mouseButtons === 'large' ? (
         <ButtonBar connection={connection} enabled={ready} dragLocked={dragLocked} onDragLockChange={changeDragLock} />
+      ) : null}
+      {!lab && (
+        <Dock
+          panel={panel}
+          onToggle={togglePanel}
+          connection={connection}
+          ready={ready}
+          mouseButtons={settings.mouseButtons}
+          dragLocked={dragLocked}
+          onDragLockChange={changeDragLock}
+        />
       )}
       {settingsOpen && (
         <SettingsSheet

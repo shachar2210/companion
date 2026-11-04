@@ -9,6 +9,9 @@ export type TapDragMode = 'instant' | 'exact' | 'off'
 
 export type ScrollZoneSide = 'off' | 'left' | 'right'
 
+/** Where the mouse buttons are: a compact group in the dock (M1.3), the full-width row (M0), or none. */
+export type MouseButtonsSetting = 'compact' | 'large' | 'hidden'
+
 export interface Settings {
   /** Pointer units per CSS pixel of finger travel at low speed. */
   pointerSpeed: number
@@ -25,7 +28,12 @@ export interface Settings {
   scrollZoneWidth: number
   /** Wheel units per CSS pixel of finger travel in the strip. */
   scrollZoneSpeed: number
-  showLatency: boolean
+  mouseButtons: MouseButtonsSetting
+  /**
+   * The round trip in the status bar (M1.3: off by default, a developer detail; it was `showLatency`,
+   * on by default, which is deliberately not carried over).
+   */
+  latencyInStatusBar: boolean
   /** Freeze diagnostics (pings 4x per second while on). */
   diagnostics: boolean
 }
@@ -39,7 +47,8 @@ export const DEFAULT_SETTINGS: Settings = {
   scrollZone: 'off',
   scrollZoneWidth: 40,
   scrollZoneSpeed: 2.5,
-  showLatency: true,
+  mouseButtons: 'compact',
+  latencyInStatusBar: false,
   diagnostics: false,
 }
 
@@ -53,6 +62,7 @@ export const SETTING_RANGES = {
 
 const TAP_DRAG_MODES: readonly TapDragMode[] = ['instant', 'exact', 'off']
 const SCROLL_ZONE_SIDES: readonly ScrollZoneSide[] = ['off', 'left', 'right']
+const MOUSE_BUTTONS: readonly MouseButtonsSetting[] = ['compact', 'large', 'hidden']
 
 const KEY = 'companion.settings.v1'
 
@@ -85,7 +95,8 @@ export function sanitize(value: unknown): Settings {
     scrollZone: oneOf(v.scrollZone, SCROLL_ZONE_SIDES) ?? DEFAULT_SETTINGS.scrollZone,
     scrollZoneWidth: inRange(v.scrollZoneWidth, SETTING_RANGES.scrollZoneWidth, DEFAULT_SETTINGS.scrollZoneWidth),
     scrollZoneSpeed: inRange(v.scrollZoneSpeed, SETTING_RANGES.scrollZoneSpeed, DEFAULT_SETTINGS.scrollZoneSpeed),
-    showLatency: typeof v.showLatency === 'boolean' ? v.showLatency : DEFAULT_SETTINGS.showLatency,
+    mouseButtons: oneOf(v.mouseButtons, MOUSE_BUTTONS) ?? DEFAULT_SETTINGS.mouseButtons,
+    latencyInStatusBar: typeof v.latencyInStatusBar === 'boolean' ? v.latencyInStatusBar : DEFAULT_SETTINGS.latencyInStatusBar,
     diagnostics: typeof v.diagnostics === 'boolean' ? v.diagnostics : DEFAULT_SETTINGS.diagnostics,
   }
 }

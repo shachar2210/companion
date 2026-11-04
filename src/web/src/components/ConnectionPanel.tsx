@@ -2,6 +2,7 @@ import { Suspense, lazy, useRef, useState, type FormEvent, type ReactNode } from
 import { createPortal, flushSync } from 'react-dom'
 import type { ConnectionSnapshot, HostConnection, StopReason } from '../connection'
 import { formatPairingCode, parsePairingCode } from '../pairing'
+import { BLIP_ATTEMPTS } from '../statusTone'
 
 // The camera view and its QR decoder load only when the user taps Scan QR code.
 const QrScanner = lazy(() => import('./QrScanner'))
@@ -10,9 +11,6 @@ interface ConnectionPanelProps {
   snapshot: ConnectionSnapshot
   connection: HostConnection
 }
-
-/** The first few reconnect attempts read as a blip ("Reconnecting"); after that the PC is unavailable. */
-const BLIP_ATTEMPTS = 2
 
 /**
  * Covers the touchpad (without moving it) whenever there is no usable session, and says why. Every
