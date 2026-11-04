@@ -1,4 +1,4 @@
-# Manual test checklist: iPhone Safari (M0, M0.5, S1, M1.0a, M1.1, S2, M1.2)
+# Manual test checklist: iPhone Safari (M0, M0.5, S1, M1.0a, M1.1, S2, M1.2, M1.3)
 
 Run on a real iPhone and a real Windows PC on the same trusted Wi-Fi. Record the iOS and Safari
 versions, PC model, Windows version and the network (router, 2.4/5 GHz). Mark each item pass, fail
@@ -330,6 +330,62 @@ PC, filled and underlined)
 - [ ] The PC console never shows what you typed.
 - [ ] Over the development transport (`npm.cmd run dev`, HTTP), keyboard mode opens but says **Typing
       needs HTTPS**: the keys are disabled, and nothing reaches the PC.
+
+## 8h. Home Screen app and the new interface (M1.3)
+
+Run the host with the certificate (HTTPS), as in §8b, **without** `--dry-run`. Notepad open with a new,
+empty document is enough for the input items.
+
+**Install and pair inside the app**
+- [ ] In Safari, open `https://<name>.dynv6.net:47615/`, then Share › **Add to Home Screen**. The icon
+      is a blue square with the touchpad glyph; the name is "Companion".
+- [ ] Open the Home Screen app: no Safari bars; **Connect to your PC** with **Scan QR code** and
+      **Enter code**.
+- [ ] **Scan QR code** asks for the camera, shows it full screen, and reads the QR code in the
+      Companion window. *Note:* how long it took, and whether glare or distance mattered.
+- [ ] The PC console says `Pairing request from "iPhone · Home Screen" … (scanned the QR code)`;
+      the phone and the PC show the same 6-digit code; **Y** connects.
+- [ ] Cancel in the camera view returns to the Connect screen. The camera indicator (green dot)
+      disappears right away.
+- [ ] Optional: deny camera access. The app says so and offers **Enter code instead**.
+
+**The typed code**
+- [ ] On the PC press **P**, then in the app (Settings › Forget this PC first, to start over) tap
+      **Enter code** and type the 8 digits from the console: the numeric keyboard opens; the digits
+      group like the PC shows them; **Pair**, then **Y** on the PC.
+- [ ] A wrong code: "That code didn't work" with code entry open again; the PC shows no prompt.
+- [ ] Five wrong codes: the console says the code no longer works; a new one appears with **P**.
+
+**Staying paired**
+- [ ] Close the Home Screen app (swipe it away) and open it again: it reconnects without pairing.
+- [ ] Restart the iPhone, open the app: still paired, reconnects.
+- [ ] Restart the host on the PC: the app shows **Reconnecting…**, then reconnects by itself.
+- [ ] Stop the host (**Q**) and open the app: it opens anyway and says **PC unavailable**. Start the
+      host again: it reconnects within a few seconds, without tapping anything.
+- [ ] On the PC, revoke this device (**X**): the app says **Access revoked** and offers to pair again
+      in place, with no need to reinstall the icon.
+
+**No duplicate records**
+- [ ] In Safari (not the Home Screen app), scan the console's QR code with the iPhone **Camera** app
+      while Safari is already paired: Safari signs in; the PC shows **no** pairing prompt.
+- [ ] Press **D** on the PC: "iPhone · Home Screen" and "iPhone · Safari" are separate entries, each with
+      when it was paired and last used; no new entry appeared from the scan above.
+
+**The new interface**
+- [ ] The main screen is calm: the status line (dot, Connected · PC name, a small lock), Settings, the
+      large touchpad with no text on it, and one row at the bottom: Keyboard, Transfer, Actions, and
+      Left / lock / Right.
+- [ ] The touchpad feels exactly as before: pointer, taps, two-finger scroll, pinch, tap-and-drag.
+- [ ] Left, Right and the lock (drag lock) in the bottom row work like the old large buttons. Settings ›
+      Mouse buttons › Large brings the big row back; Hidden removes the buttons.
+- [ ] **Actions** opens above the bottom row without the keyboard: Quick (Copy, Paste, Undo, Select
+      all, Switch app, Desktop) and the other pages work; a second tap on Actions closes it.
+- [ ] **Transfer** works as before, and the mouse buttons stay usable while it is open.
+- [ ] **Keyboard**: everything in §8g still works. When the keyboard is closed, the bottom row is
+      there; while typing, it gives way. *Note:* does the layout ever get stuck without the keyboard?
+- [ ] Settings: Touchpad, Mouse buttons, Gestures (the instructions that used to be on the
+      touchpad), This PC (paired with, Forget this PC), Developer (latency, diagnostics).
+- [ ] Rotate to landscape and back on the main screen: nothing overflows or hides the bottom row.
 
 ## 9. Known limits (expected, not failures)
 

@@ -42,7 +42,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url)
   if (url.origin !== self.location.origin) return
   if (request.mode === 'navigate') {
-    event.respondWith(page(request))
+    event.respondWith(page(request, event))
   } else if (url.pathname.startsWith('/assets/')) {
     event.respondWith(asset(request))
   } else if (SHELL.includes(url.pathname) && url.search === '') {
@@ -51,14 +51,22 @@ self.addEventListener('fetch', (event) => {
   // Anything else (there is nothing else today) goes to the network untouched.
 })
 
-/** The page: from the PC when it answers in time (and then cached), otherwise the cached copy, marked. */
-async function page(request) {
+/**
+ * The page: from the PC when it answers in time, otherwise the cached copy, marked. A fresh page is
+ * returned at once; caching it and its assets runs afterwards, so it never delays the first paint.
+ */
+async function page(request, event) {
   const cache = await caches.open(CACHE)
   try {
     const response = await withTimeout(fetch(request), NAVIGATION_TIMEOUT_MS)
     if (response.ok && new URL(request.url).pathname === '/') {
-      await cache.put('/', response.clone())
-      await cacheAssetsOf(cache, response.clone(), { prune: true })
+      const copy = response.clone()
+      event.waitUntil(
+        (async () => {
+          await cache.put('/', copy.clone())
+          await cacheAssetsOf(cache, copy, { prune: true })
+        })(),
+      )
     }
     return response
   } catch {

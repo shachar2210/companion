@@ -123,8 +123,13 @@ revoke one. The development transport keeps trust in memory only.
 | `npm run smoke` | Black-box run of the built host: console pairing, input incl. zoom and a gesture drag, release on disconnect, re-auth, `session.ready` flags, text transfer refused over HTTP (4009) with nothing reaching the clipboard, revoke one device (X, 1), no secret in the host output, quit. |
 | `npm run check:browser` | Real Chromium with touch emulation: pairing UI; tap (Instant and Exact timing), double tap, tap-drag in both modes, right click, scroll, pinch and the scroll zone reach the host; the page never scrolls, zooms or overflows sideways; release on page exit; diagnostics panel; screenshots. Not Safari. With `-- --tls-cert <file> --tls-key <file>`, the same over HTTPS/WSS with that certificate (Chrome maps its hostname to 127.0.0.1 and must trust it), plus a check that the device was saved in the encrypted store and the Transfer panel end to end: Copy to PC, Paste in PC app, Type it, Get PC clipboard, Copy, Open for a URL, a 233 KB transfer while the touchpad moves, no text in the host output. Over HTTP it checks that the panel explains transfer needs HTTPS. Keyboard mode: over HTTPS, the Keyboard button, the compact touchpad at the S2b sizes, Hebrew and emoji typing, one Backspace per emoji, strip keys, Ctrl+letter as a shortcut, the More sheet, Return, a touchpad click (which starts the line over and cancels the tap's mouse emulation), the keyboard closing and one-tap reopen, and Done; over HTTP, that it types nothing. The page's `navigator.clipboard` is an in-memory stand-in: Chrome on Windows would otherwise use the real system clipboard. |
 
-Totals on 2026-11-04 (branch `m1.2-keyboard`): .NET 669 (2 opt-in skipped), web 341, smoke 19 checks,
-browser check 27 (HTTP) and 40 (HTTPS).
+Totals on 2026-11-04 (branch `m1.3-pwa-ux`): .NET 700 (2 opt-in skipped), web 372, smoke 20 checks,
+browser check 33 (HTTP) and 48 (HTTPS). The browser check now also pairs inside the app (typed code,
+and the console's QR code through a stand-in camera) and, over HTTPS, opens the app from the service
+worker's cache with the host stopped.
+
+The Home Screen icons are generated: `node scripts/icons.mjs` renders `src/web/public/*.png` from one
+SVG with headless Chrome or Edge.
 
 **When your own host is running,** its build output is locked. Set `COMPANION_CHECK_ARTIFACTS` to a
 folder outside the repository:

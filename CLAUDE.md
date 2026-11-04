@@ -1,7 +1,7 @@
 # Companion: notes for Claude Code
 
 Phone-to-PC companion: a Windows host (C#/.NET 10) plus a phone web client (React/TS/Vite) talking over
-one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: `docs/m0-report.md`, `docs/m0.5-report.md`, then `docs/m1.0a-report.md`, `docs/m1.1-report.md` and `docs/m1.2-keyboard.md` (plan: `docs/m1-plan.md`).
+one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: `docs/m0-report.md`, `docs/m0.5-report.md`, then `docs/m1.0a-report.md`, `docs/m1.1-report.md`, `docs/m1.2-keyboard.md` and `docs/m1.3-report.md` (plan: `docs/m1-plan.md`).
 
 ## Commands (run from the repo root)
 
@@ -94,6 +94,26 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   (`src/web/src/viewport.ts`) follows `visualViewport`, never changes under a finger on the touchpad,
   and switches by CSS only, so the text field keeps its focus. Raw recordings never enter the repository;
   only curated, sanitized fixtures derived from them do (owner-approved, no timestamps or device data).
+- Pairing (M1.3, `docs/protocol.md#pairing-inside-the-app-m13`):
+  - **Tickets:** one at a time, single use, 5 minutes. Each has a QR token and an 8-digit typed code,
+    and redeeming either uses up both. 5 wrong codes withdraw it. Approval on the PC (Y, after the
+    confirmation code) is always required.
+  - **Replacement:** `replaces` is verified without recording a use, and swaps the record only on
+    approval. A proof that doesn't verify is ignored; a new device id is always issued.
+  - **The phone:** a QR link signs in first when a credential exists, and a refusal clears only that
+    device's credential.
+  - **The in-app scanner** accepts only this origin's `/#pair=` link. It runs the camera only while
+    open and keeps no frames.
+- Home Screen app (M1.3): `public/sw.js` is registered over HTTPS only.
+  - It caches only the app shell: the page, `/assets/`, the icons and the manifest.
+  - It must never see or keep secrets, credentials, clipboard text or typing; those stay on the
+    WebSocket.
+  - The page is network-first. The offline copy is marked, and it reloads into a newer version once
+    the PC answers.
+- Interface (M1.3): touchpad first, with no instructions on the pad. The dock (Keyboard, Transfer,
+  Actions, compact mouse buttons) and one panel at a time sit under it. Latency and diagnostics live
+  in Settings › Developer. Quick actions are an `ActionSet` (data), the place for app-specific sets
+  later. Keep the DEV · HTTP label.
 - Text transfer (M1.1): only on an explicit tap (no clipboard listener, no polling); every transfer
   message needs the `clipboard` feature; nothing is delivered until a transfer is complete; every
   session end path aborts the `TransferSession` before the lease is disposed. Clipboard work and

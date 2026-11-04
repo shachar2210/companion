@@ -101,6 +101,25 @@ The phone's keyboard mode types on the PC over HTTPS. The `keyboard` feature is 
   cluster). Some Windows apps may delete only part of an emoji, a flag or an accented letter per
   Backspace. S3 measures this, and it runs only with your permission.
 
+## M1.3 (on the branch, awaiting your device test): pairing inside the app, Home Screen app
+
+| Threat | Mitigation | Tested by |
+|---|---|---|
+| Guessing the typed pairing code | 8 digits (10⁸), compared in fixed time; 5 wrong codes per ticket withdraw it until the PC shows a new one; approval on the PC still required | `PairingServiceTests`, `PairingFlowTests.A_wrong_code_is_refused…`, browser check |
+| A QR code for another origin or another purpose | The in-app scanner accepts only this origin's root with a `#pair=` token; nothing is navigated to | `pairing.test.ts` |
+| Taking over or deleting another device's record via `replaces` | Needs that device's secret; verified without recording a use; applied only on approval, with a new device id; an invalid proof is ignored | `DeviceRegistryTests`, `PairingFlowTests` |
+| Orphaned records from scanning again | A QR link signs in first when the app holds a credential; pairing again from the same app replaces its record | `connection.test.ts`, browser check (the device list doesn't grow) |
+| A refusal wiping a newer credential | Only the refused device's credential is forgotten | `connection.test.ts` |
+| The camera | Runs only while the scan view is open; stops on success, Cancel, page hide; frames overwrite one in-memory canvas and leave nothing behind | browser check (the camera stops) |
+| The service worker caching something sensitive | HTTPS only; caches only the page, content-hashed assets, icons and manifest; pairing secrets, credentials, clipboard text and typing stay on the WebSocket | browser check (the cache's contents) |
+| A stale app after an update | The page is network-first; an offline copy is marked and reloads into a newer version once the PC answers | browser check (offline launch) |
+
+**Not protected (known limits):**
+- **Burning tickets.** Anyone on an approved network can send 5 wrong codes and withdraw the current
+  ticket. That costs you a press of P; it can't pair anything.
+- **Separate storage, separate devices.** Safari and the Home Screen app (and cleared website data)
+  pair as separate devices by design. Their names say which; unused ones expire after 90 days.
+
 ## M0 notes
 
 ## What is protected
