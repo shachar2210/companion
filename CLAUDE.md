@@ -77,9 +77,16 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   - the `back` unit isn't final until S3 measures what Windows apps delete per Backspace (opt-in, only
     with the owner's permission);
   - S2b (owner's iPhone, 2026-11-04): moving, scrolling and pinching on the pad keep the keyboard open,
-    but a quick tap closed it. The touchpad cancels the tap's mouse emulation (`touchend`, `mousedown`)
-    for that, which is unverified on the device. Keyboard buttons act on `pointerdown` and cancel it
-    and `mousedown`, so the field keeps the focus. Don't refocus the field from code after a touch.
+    but a quick tap closed it. The touchpad now cancels the tap's mouse emulation (`touchend`,
+    `mousedown`), and the owner verified that a tap keeps the keyboard open: keep that. Keyboard
+    buttons act on `pointerdown` and cancel it and `mousedown`, so the field keeps the focus. Don't
+    refocus the field from code after a touch.
+  - Keyboard mode is pinned above the keyboard only while it is visibly open (`LayoutStore` with
+    `requireKeyboard`: the visible area is 120 px below the tallest seen at that width). iOS can hide
+    the keyboard without a blur, and `window.innerHeight` shrinks with it. A hidden page blurs the
+    field and clears the pad's finger count, so nothing can trap the user without the status bar.
+  - The Windows emoji Backspace behavior is not verified: don't describe it as verified until the
+    owner or S3 has checked it.
 
   The labs are development only (`?lab` for S2, `?lab=layout` for the S2b layout test,
   `docs/s2b-layout-test.md`; saving needs `--keyboard-lab` + HTTPS). They record only their own field,

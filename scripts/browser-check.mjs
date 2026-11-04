@@ -505,13 +505,13 @@ try {
     pass('over HTTP, keyboard mode opens but types nothing: the field is read-only and says typing needs HTTPS; Done returns to the touchpad')
   } else {
     await until(`document.activeElement === ${composeLine}`, 'the Keyboard button to give the text field the focus (on the iPhone, that opens the keyboard)')
-    await until("document.documentElement.dataset.typing === 'true'", 'the typing layout')
     if (await evaluate(`${composeLine}.hasAttribute('autocorrect') || ${composeLine}.hasAttribute('spellcheck') || ${composeLine}.getAttribute('autocapitalize') !== 'off'`)) {
       throw new Error("the text field must leave autocorrect to the iPhone's settings and turn auto-capitalization off")
     }
+    if (await evaluate("document.documentElement.dataset.typing !== undefined")) throw new Error('the layout must wait for the keyboard, not only the focus')
     // The owner's iPhone in S2b: 392 px visible after Safari scrolled 303 px.
     await evaluate('window.__viewport({ height: 392, offsetTop: 303 })')
-    await until("Math.round(document.querySelector('.touchpad').getBoundingClientRect().height) === 280", 'a 280 px touchpad above the keyboard')
+    await until("document.documentElement.dataset.typing === 'true' && Math.round(document.querySelector('.touchpad').getBoundingClientRect().height) === 280", 'a 280 px touchpad above the keyboard')
     await screenshot('15-keyboard-typing.png')
     pass('the Keyboard button opens keyboard mode with the field focused; pinned above the keyboard, the touchpad gets the 280 px left of 392')
 
@@ -583,10 +583,26 @@ try {
     await screenshot('17b-keyboard-reopen-dark.png')
     await colorScheme('light')
     await kbTap(composeLine)
-    await until(`document.activeElement === ${composeLine} && document.documentElement.dataset.typing === 'true'`, 'one tap on the field to bring the typing layout back')
+    await until(`document.activeElement === ${composeLine}`, 'one tap on the field to focus it again')
     await evaluate('window.__viewport({ height: 392, offsetTop: 303 })')
-    await until("Math.round(document.querySelector('.touchpad').getBoundingClientRect().height) === 280", 'the compact touchpad again')
+    await until("document.documentElement.dataset.typing === 'true' && Math.round(document.querySelector('.touchpad').getBoundingClientRect().height) === 280", 'the compact touchpad again')
     pass('when the keyboard closes, keyboard mode stays with the full-height touchpad and the field; one tap on the field brings the keyboard back')
+
+    // iOS can hide the keyboard without a blur (back from the background): the full layout and the
+    // status bar must come back, or nothing but Done is reachable.
+    const statusShown = "getComputedStyle(document.querySelector('.status-bar')).display !== 'none'"
+    await evaluate('window.__viewport({ height: undefined, offsetTop: 0 })')
+    await until(`document.documentElement.dataset.typing === undefined && document.activeElement === ${composeLine} && ${statusShown}`, 'the full layout and the status bar while the field keeps the focus')
+    await evaluate('window.__viewport({ height: 392, offsetTop: 303 })')
+    await until("document.documentElement.dataset.typing === 'true'", 'the typing layout once the keyboard is back')
+    // A hidden page gives up the focus, so it never comes back focused without a keyboard.
+    await evaluate("(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); document.dispatchEvent(new Event('visibilitychange')) })()")
+    await until(`document.activeElement !== ${composeLine} && document.documentElement.dataset.typing === undefined && ${statusShown}`, 'the field to give up the focus when the page is hidden')
+    await evaluate("(() => { delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange')) })()")
+    await until(`${statusText}.startsWith('Connected')`, 'the page to reconnect when visible again')
+    await kbTap(composeLine)
+    await until(`document.activeElement === ${composeLine} && document.documentElement.dataset.typing === 'true'`, 'one tap to type again')
+    pass('if iOS hides the keyboard without a blur, the full layout and the status bar come back; a hidden page gives up the focus, and one tap types again')
 
     await kbTap("document.querySelector('.compose-done')")
     await until("document.querySelector('.keyboard-panel') === null && document.querySelector('.button-bar') !== null && document.documentElement.dataset.typing === undefined", 'back to the full touchpad and its buttons')

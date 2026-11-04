@@ -143,6 +143,56 @@ describe('layout store', () => {
     expect(store.isHeld).toBe(false)
   })
 
+  it('with requireKeyboard, pins only while the keyboard is open, and lets go when iOS hides it without a blur', () => {
+    const viewport = new FakeViewport()
+    const frames = new ManualFrames()
+    const store = new LayoutStore(viewport, frames, { requireKeyboard: true })
+    store.start()
+    const typing = () => store.getSnapshot().typing
+
+    store.setTyping(true)
+    expect(typing()).toBe(false) // Focused, but the keyboard isn't up yet: the full layout stays.
+    viewport.resize({ height: 392 })
+    viewport.scroll(303)
+    frames.flush()
+    expect(typing()).toBe(true)
+    expect(store.keyboardOpen()).toBe(true)
+    viewport.resize({ height: 305 }) // The emoji keyboard.
+    frames.flush()
+    expect(typing()).toBe(true)
+
+    // Back from the background: the keyboard is gone, the field still has the focus.
+    viewport.resize({ height: 695, offsetTop: 0 })
+    frames.flush()
+    expect(typing()).toBe(false)
+    viewport.resize({ height: 392, offsetTop: 303 }) // A tap on the field brings it back.
+    frames.flush()
+    expect(typing()).toBe(true)
+    store.setTyping(false)
+    expect(typing()).toBe(false)
+  })
+
+  it('ignores a small change (a hardware keyboard’s shortcut bar) and a width first seen with the keyboard open', () => {
+    const viewport = new FakeViewport()
+    const frames = new ManualFrames()
+    const store = new LayoutStore(viewport, frames, { requireKeyboard: true })
+    store.start()
+    store.setTyping(true)
+    viewport.resize({ height: 695 - 60 })
+    frames.flush()
+    expect(store.getSnapshot().typing).toBe(false)
+
+    // Rotated with the keyboard open: no tallest height for this width yet, so the full layout.
+    viewport.resize({ width: 852, height: 69 })
+    frames.flush()
+    expect(store.getSnapshot().typing).toBe(false)
+    viewport.resize({ height: 330 }) // The keyboard closed once in landscape...
+    frames.flush()
+    viewport.resize({ height: 69 }) // ...so now it is recognized.
+    frames.flush()
+    expect(store.getSnapshot().typing).toBe(true)
+  })
+
   it('stops listening and drops a pending frame', () => {
     const { viewport, frames, store, notified } = setup()
     viewport.resize({ height: 365 })
@@ -198,5 +248,14 @@ describe('touchpad gesture watch', () => {
     doc.dispatchEvent(pointer('pointerdown', 2))
     win.dispatchEvent(new Event('blur'))
     expect(calls).toEqual([true, false])
+  })
+
+  it('clears a touch whose pointerup never comes because the page was hidden', () => {
+    const { doc, win, calls } = watch()
+    doc.dispatchEvent(pointer('pointerdown', 1))
+    doc.dispatchEvent(new Event('visibilitychange'))
+    doc.dispatchEvent(pointer('pointerdown', 2))
+    win.dispatchEvent(new Event('pagehide'))
+    expect(calls).toEqual([true, false, true, false])
   })
 })

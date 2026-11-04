@@ -240,6 +240,12 @@ Run the host with the certificate (HTTPS), as in §8b, **without** `--dry-run`: 
       shown).
   - Keyboard mode stays, with the full-height touchpad and the field under it.
   - One tap on the field reopens the keyboard.
+- [ ] **No stuck layout** (fixed 2026-11-04, after you saw it): with the keyboard open, switch to
+      another app or lock the phone, then come back.
+  - The full layout returns with the status bar.
+  - One tap on the field reopens the keyboard.
+  - Repeat a few times, also mid-touch on the touchpad. It must never stay in the keyboard layout
+    without a keyboard.
 
 **English text in Windows**
 - [ ] Type `Hello world`, Return, `second line`. Notepad shows both lines exactly, each character as you

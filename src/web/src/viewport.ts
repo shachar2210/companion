@@ -61,6 +61,23 @@ export interface LayoutState {
   area: VisibleArea
 }
 
+/**
+ * The keyboard counts as open when the visible area is at least this much shorter than the tallest
+ * seen at the same width. On the owner's iPhone the keyboard took 303-390 px; a hardware keyboard's
+ * shortcut bar is well under this.
+ */
+export const KEYBOARD_MIN_HEIGHT = 120
+
+export interface LayoutOptions {
+  /**
+   * Typing also needs the on-screen keyboard to be open, not only the focus (keyboard mode). iOS can
+   * hide the keyboard without a blur (after the app was in the background), and the layout must
+   * not stay pinned with the status bar hidden then. Safari changes window.innerHeight together
+   * with the visible area (S2b recording), so the reference is the tallest area seen at this width.
+   */
+  requireKeyboard?: boolean
+}
+
 /** What LayoutStore reads: window.visualViewport, or a stand-in. */
 export interface ViewportSource extends EventTarget {
   readonly width: number
@@ -88,24 +105,29 @@ export function visibleAreaSource(win: Window): ViewportSource {
 const sameArea = (a: VisibleArea, b: VisibleArea) => a.width === b.width && a.height === b.height && a.offsetTop === b.offsetTop
 
 /**
- * The typing layout's state, for React's useSyncExternalStore: whether the compose line has the focus,
- * and the visible area. Viewport events are read once per frame. While held (a finger on the
- * touchpad), nothing changes; the latest state applies when the touch ends.
+ * The typing layout's state, for React's useSyncExternalStore: whether the compose line has the focus
+ * (and, with `requireKeyboard`, the keyboard is open), and the visible area. Viewport events are read
+ * once per frame. While held (a finger on the touchpad), nothing changes; the latest state applies
+ * when the touch ends.
  */
 export class LayoutStore {
   private state: LayoutState
-  private pending: LayoutState
+  private focused = false
+  private area: VisibleArea
   private held = false
   private frame: number | null = null
+  private readonly tallest = new Map<number, number>()
   private readonly listeners = new Set<() => void>()
   private readonly source: ViewportSource
   private readonly scheduler: FrameScheduler
+  private readonly requireKeyboard: boolean
 
-  constructor(source: ViewportSource, scheduler: FrameScheduler) {
+  constructor(source: ViewportSource, scheduler: FrameScheduler, options: LayoutOptions = {}) {
     this.source = source
     this.scheduler = scheduler
-    this.state = { typing: false, area: this.read() }
-    this.pending = this.state
+    this.requireKeyboard = options.requireKeyboard ?? false
+    this.area = this.read()
+    this.state = { typing: false, area: this.area }
   }
 
   start(): void {
@@ -131,9 +153,10 @@ export class LayoutStore {
     return this.held
   }
 
-  setTyping(typing: boolean): void {
-    if (this.pending.typing === typing) return
-    this.pending = { ...this.pending, typing }
+  /** The compose line got (true) or lost (false) the focus. */
+  setTyping(focused: boolean): void {
+    if (this.focused === focused) return
+    this.focused = focused
     this.publish()
   }
 
@@ -144,8 +167,21 @@ export class LayoutStore {
     if (!held) this.publish()
   }
 
+  /**
+   * Whether the visible area is the keyboard's: at least KEYBOARD_MIN_HEIGHT shorter than the tallest
+   * area seen at this width. A width first seen with the keyboard open counts as closed (the full
+   * layout, which never hides anything) until the keyboard closes once.
+   */
+  keyboardOpen(area: VisibleArea = this.area): boolean {
+    const tallest = this.tallest.get(Math.round(area.width)) ?? area.height
+    return tallest - area.height >= KEYBOARD_MIN_HEIGHT
+  }
+
   private read(): VisibleArea {
-    return { width: this.source.width, height: this.source.height, offsetTop: this.source.offsetTop }
+    const area = { width: this.source.width, height: this.source.height, offsetTop: this.source.offsetTop }
+    const width = Math.round(area.width)
+    this.tallest.set(width, Math.max(this.tallest.get(width) ?? 0, area.height))
+    return area
   }
 
   private readonly onViewport = (): void => {
@@ -153,15 +189,17 @@ export class LayoutStore {
     this.frame = this.scheduler.request(() => {
       this.frame = null
       const area = this.read()
-      if (sameArea(area, this.pending.area)) return
-      this.pending = { ...this.pending, area }
+      if (sameArea(area, this.area)) return
+      this.area = area
       this.publish()
     })
   }
 
   private publish(): void {
-    if (this.held || this.pending === this.state) return
-    this.state = this.pending
+    if (this.held) return
+    const typing = this.focused && (!this.requireKeyboard || this.keyboardOpen(this.area))
+    if (typing === this.state.typing && this.area === this.state.area) return
+    this.state = { typing, area: this.area }
     for (const listener of this.listeners) listener()
   }
 }
@@ -169,7 +207,9 @@ export class LayoutStore {
 /**
  * Counts fingers on the touchpad (capture phase; nothing is cancelled) and reports when the first
  * touches it and when the last leaves it. `isPad` says whether a pointerdown landed on the pad. A
- * window blur clears the count, so a lost pointerup can't hold the layout forever.
+ * window blur, a page hide and any visibility change clear the count: iOS may never deliver the
+ * pointerup of a touch interrupted by the app going to the background, and a lost pointerup must not
+ * hold the layout forever.
  */
 export function watchPadGestures(
   doc: EventTarget,
@@ -203,10 +243,14 @@ export function watchPadGestures(
   const capture = { capture: true }
   doc.addEventListener('pointerdown', onDown, capture)
   for (const type of types) doc.addEventListener(type, onUp, capture)
+  doc.addEventListener('visibilitychange', clear)
   win?.addEventListener('blur', clear)
+  win?.addEventListener('pagehide', clear)
   return () => {
     doc.removeEventListener('pointerdown', onDown, capture)
     for (const type of types) doc.removeEventListener(type, onUp, capture)
+    doc.removeEventListener('visibilitychange', clear)
     win?.removeEventListener('blur', clear)
+    win?.removeEventListener('pagehide', clear)
   }
 }

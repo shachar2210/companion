@@ -4,8 +4,8 @@
 // attributes on the root element and CSS only, so the text field stays the same element and keeps
 // its focus, and it never changes while a finger is on the touchpad.
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
-import { LayoutStore, typingLayout, visibleAreaSource, watchPadGestures, type FrameScheduler, type TypingLayout } from './viewport'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { LayoutStore, typingLayout, visibleAreaSource, watchPadGestures, type FrameScheduler, type LayoutOptions, type TypingLayout } from './viewport'
 
 const FRAMES: FrameScheduler = {
   request: (callback) => requestAnimationFrame(callback),
@@ -25,10 +25,10 @@ export function clearTypingLayout(root: HTMLElement): void {
 /**
  * Returns the layout store: call `setTyping(true)` when the text field gets the focus and
  * `setTyping(false)` when it loses it. `onApplied` hears every layout applied (null when not typing)
- * with the touchpad's real height.
+ * with the touchpad's real height. `options` are read once.
  */
-export function useTypingLayout(onApplied?: (applied: TypingLayout | null, pad: number) => void): LayoutStore {
-  const store = useMemo(() => new LayoutStore(visibleAreaSource(window), FRAMES), [])
+export function useTypingLayout(onApplied?: (applied: TypingLayout | null, pad: number) => void, options?: LayoutOptions): LayoutStore {
+  const [store] = useState(() => new LayoutStore(visibleAreaSource(window), FRAMES, options))
   const layout = useSyncExternalStore(store.subscribe, store.getSnapshot)
   const listener = useRef(onApplied)
 

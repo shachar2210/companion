@@ -18,6 +18,13 @@ import type { KeyName } from '../keys'
 import type { LatchState } from '../modifiers'
 import { tone } from '../statusTone'
 import { useTypingLayout } from '../useTypingLayout'
+import type { LayoutOptions } from '../viewport'
+
+/**
+ * Pinned above the keyboard only while it is really open: iOS can hide it without a blur, and the
+ * full layout (with the status bar) must come back then (docs/m1.2-keyboard.md).
+ */
+const TYPING_OPTIONS: LayoutOptions = { requireKeyboard: true }
 
 interface KeyboardPanelProps {
   connection: HostConnection
@@ -39,7 +46,7 @@ interface KeyboardPanelProps {
 export function KeyboardPanel({ connection, keyboard, padArea, fieldRef, onDone }: KeyboardPanelProps) {
   const snapshot = useSyncExternalStore(connection.subscribe, connection.getSnapshot)
   const state = useSyncExternalStore(keyboard.subscribe, keyboard.getSnapshot)
-  const store = useTypingLayout()
+  const store = useTypingLayout(undefined, TYPING_OPTIONS)
   const [more, setMore] = useState<string | null>(null)
   const status = snapshot.status
   const ready = status.kind === 'ready'
@@ -64,15 +71,27 @@ export function KeyboardPanel({ connection, keyboard, padArea, fieldRef, onDone 
     const selection = () => {
       if (document.activeElement === field) keyboard.selectionChange()
     }
+    // A hidden page (app switch, lock) gives up the focus: iOS doesn't bring the keyboard back on
+    // return, and a field that keeps the focus without a keyboard is a state nobody can see.
+    const hidden = () => {
+      if (document.visibilityState === 'hidden' && document.activeElement === field) field.blur()
+    }
+    const pageHide = () => {
+      if (document.activeElement === field) field.blur()
+    }
     field.addEventListener('beforeinput', before)
     field.addEventListener('input', input)
     field.addEventListener('compositionend', compositionEnd)
     document.addEventListener('selectionchange', selection)
+    document.addEventListener('visibilitychange', hidden)
+    window.addEventListener('pagehide', pageHide)
     return () => {
       field.removeEventListener('beforeinput', before)
       field.removeEventListener('input', input)
       field.removeEventListener('compositionend', compositionEnd)
       document.removeEventListener('selectionchange', selection)
+      document.removeEventListener('visibilitychange', hidden)
+      window.removeEventListener('pagehide', pageHide)
       keyboard.attach(null)
     }
   }, [keyboard, fieldRef])
