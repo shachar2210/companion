@@ -15,7 +15,8 @@ internal sealed record HostCommandLine(
     string? TlsCertificate = null,
     string? TlsKey = null,
     string? StateDirectory = null,
-    string? KeyboardLab = null)
+    string? KeyboardLab = null,
+    bool NoDnsUpdate = false)
 {
     public const string Usage = """
         Usage: Companion.Host (--tls-cert <file> --tls-key <file> | --insecure-dev-http) [options]
@@ -35,8 +36,15 @@ internal sealed record HostCommandLine(
           --keyboard-lab <dir> Development only (S2, S2b): save lab recordings from the phone (page URL
                                with ?lab, or ?lab=layout for the layout test) as files in <dir>.
                                Needs HTTPS.
+          --no-dns-update      Don't point the HTTPS hostname's dynv6 A record at this PC's LAN address
+                               (done by default with HTTPS on an approved network, with the token saved
+                               by Save-Dynv6Token.ps1; see docs/s1-https.md).
           -h, --help           Show this help.
         """;
+
+    /// <summary>The dynv6 token saved by the S1 script Save-Dynv6Token.ps1 (DPAPI, this Windows user only).</summary>
+    public static string DnsTokenPath =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Companion", "S1", "dynv6-token.dpapi");
 
     /// <summary>True when the host serves HTTPS with the given certificate.</summary>
     public bool UsesTls => TlsCertificate is not null;
@@ -48,7 +56,7 @@ internal sealed record HostCommandLine(
 
     public static bool TryParse(IReadOnlyList<string> args, out HostCommandLine result, out string? error)
     {
-        bool insecure = false, dryRun = false, help = false, diagnostics = false;
+        bool insecure = false, dryRun = false, help = false, diagnostics = false, noDnsUpdate = false;
         IPAddress? address = null;
         var port = CompanionServerOptions.DefaultPort;
         string? webRoot = null, tlsCertificate = null, tlsKey = null, stateDirectory = null, keyboardLab = null;
@@ -67,6 +75,9 @@ internal sealed record HostCommandLine(
                     break;
                 case "--diagnostics":
                     diagnostics = true;
+                    break;
+                case "--no-dns-update":
+                    noDnsUpdate = true;
                     break;
                 case "-h" or "--help" or "/?":
                     help = true;
@@ -159,7 +170,7 @@ internal sealed record HostCommandLine(
             return false;
         }
 
-        result = new HostCommandLine(insecure, dryRun, help, address, port, webRoot, diagnostics, tlsCertificate, tlsKey, stateDirectory, keyboardLab);
+        result = new HostCommandLine(insecure, dryRun, help, address, port, webRoot, diagnostics, tlsCertificate, tlsKey, stateDirectory, keyboardLab, noDnsUpdate);
         return true;
     }
 

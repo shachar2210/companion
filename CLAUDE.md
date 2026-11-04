@@ -41,6 +41,11 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   touches the store. A full registry refuses pairing; it never evicts a device.
 - Approved networks: the LAN listener is gated by the Windows network ID (`LanAccessMonitor`), fail
   closed. Never change firewall rules, router settings or network profiles from code.
+- DNS (M1.0b, `DnsAddressKeeper`): the host sets only its `*.dynv6.net` A record to its private LAN
+  IPv4, only while LAN access is open on an approved network, with the DPAPI token from
+  `Save-Dynv6Token.ps1`. It never writes AAAA or a public address, makes no API call when the name
+  already resolves here, and never puts the token in a URL, argument, log or error. Tests use fakes:
+  never a live DNS update from a test.
 - Never commit certificates, private keys or DNS tokens. S1 material lives in
   `%LOCALAPPDATA%\Companion\S1` and WSL `~/companion-s1`.
 - Never log pointer trajectories, message contents, transferred text or secrets. Transfer results

@@ -241,8 +241,33 @@ fallback.
     - private RFC 1918 address of the approved network's adapter only;
     - A record only: never a public address, never AAAA.
     It should also show a clear console message when an update fails.
+  - **Built 2026-11-04** (after a second change, .20 → .21, on branch `m1.2-keyboard`): the host
+    updates the record at startup and retries; details in [s1-https.md](s1-https.md). A new address
+    while the host runs still needs a restart, because the listener is bound to the old one.
 - **Reconnecting:** the origin is the hostname, so the phone's stored credential survives IP
   changes. With persistent trust (M1.0a) it also survives host restarts.
+- **Duplicate trusted devices (found 2026-11-04):** the owner's single iPhone holds 3 of the 4
+  trusted-device slots.
+  - **What they are:** all named "iPhone", paired on 2026-11-03 at 10:03, 14:35 and 21:54 UTC, each
+    once. The last pairing came 2 minutes before the S2 run.
+  - **Cause, from the code:** a page opened with a pairing link (the QR code's `#pair=` URL) always
+    sends `pair.request`, even when the phone already holds a credential. The phone replaces its stored
+    credential, and the PC keeps the old record, which now has no owner. So every QR scan for a new
+    test round adds a record.
+  - **Other ways to get a new record:** a Home Screen app has its own storage, and so do cleared site
+    data and Private Browsing. The PC can't tell these apart from a QR scan.
+  - **Can't tell yet:** which record the phone uses now. Last use is saved at most every 12 hours, so
+    each record still shows its pairing time.
+  - **Nothing was revoked.** Unused records expire after 90 days without use. With one more slot left,
+    pairing is refused once a fourth record exists; the registry never evicts.
+  - **Recommended:**
+    1. Now: with the phone connected, press D in the host console to see which record is active, then
+       revoke the others with X if you want.
+    2. Later, a small fix: a phone that already holds a credential pairs again by proving it (stored
+       device ID and secret), and the PC replaces that record instead of adding one. Alternatively,
+       the page signs in with the stored credential first and ignores the pairing link when that works.
+    3. Device names saying where they came from ("Safari" or "Home Screen") and when they were paired,
+       shown in the D list.
 - **Self-check:** at startup the host resolves its own name and warns if the answer isn't its own
   address (stale record, filtering resolver, provider outage).
 - **HTTP development mode:** `--insecure-dev-http` stays, for development and as a touchpad-only
@@ -706,7 +731,7 @@ Sizes are relative (S = days, M = about a week, L = more).
 | **S2** iOS keyboard spike · **lab ready 2026-11-03, awaiting the owner's iPhone run** ([s2-keyboard-lab.md](s2-keyboard-lab.md)) | Development-only "input lab" page that records keyboard and selection events and `visualViewport` sizes locally (test phrases only) | Recorded sequences for typing, autocorrect accept/revert, predictions, swipe typing, dictation, emoji, Hebrew, Backspace (empty field, held), Return and undo gestures. Answers: does the pad keep the field focused; how is Backspace on an empty field delivered. The recordings become unit-test fixtures | S |
 | **S3** Windows injection spike | Opt-in isolated-window test for Unicode, chords and edits; manual app checks | A matrix of Notepad, Chrome (page and address bar), Word, VS Code, Windows Terminal and Explorer rename: Hebrew, emoji, newline, Backspace edits, Ctrl+V | S |
 | **M1.0a** Trust, gating, limits, approved networks · **done 2026-11-03: verified on the owner's iPhone; SEC-1 (durable revocation) fixed** | (TLS, `wss`, allowlists, CSP and the HTTPS badge came with S1.) Persistent DPAPI device store for devices paired over HTTPS, with per-device revoke and expiry; `secure`/`features` in `session.ready`; 4009; frame limits by phase and separate rate budgets (§7); approved networks (moved from M1.0b), closing LAN access when the network changes; no eviction at the device limit (owner refinement) | Reconnects after a host restart without pairing again. Non-secure sessions get no features (test). Revoking one device disconnects only it. Expiry tested with a fake clock. Limits and budgets covered by fixtures and connection tests. The LAN listener runs only on approved networks. All existing checks pass | M |
-| **M1.0b** Certificate automation (personal) | `IDnsProvider` for dynv6; renewal at startup through it, or a scheduled ACME client (decision 4); certificate swap without a restart; A-record updates on IP changes; token stored with DPAPI. (The startup DNS check and expiry warnings came with S1.) | Renewal and an IP change complete without manual steps. Provider outage, refused updates and expiry tested with fakes. No token or secret in logs | M |
+| **M1.0b** Certificate automation (personal) | `IDnsProvider` for dynv6; renewal at startup through it, or a scheduled ACME client (decision 4); certificate swap without a restart; A-record updates on IP changes; token stored with DPAPI. (The startup DNS check and expiry warnings came with S1. **A-record updates built 2026-11-04**: `IDnsProvider`, dynv6 client, DPAPI token, startup update with retries; renewal and the certificate swap remain.) | Renewal and an IP change complete without manual steps. Provider outage, refused updates and expiry tested with fakes. No token or secret in logs | M |
 | **M1.1** Text and clipboard · **done 2026-11-03: verified on the owner's iPhone** | Transfer messages, assembler, stop-and-wait flow control (instead of send lanes; see the report); `Win32Clipboard`; privacy policy; Transfer panel; Copy to PC, Paste in PC app, Type it, Get PC clipboard, Copy, Share, Open. Not built: the optional change notice (no clipboard listener at all) | Multiline Hebrew, English, emoji and URLs up to 256 KB arrive exactly, both ways. Paste works in the S3 apps. A copy carrying a privacy marker (e.g. from a password manager that sets one) is refused with a reason. The touchpad keeps moving during a 256 KB transfer (diagnostics). Disconnecting mid-transfer writes nothing. No content in logs (canaries) | M |
 | **M1.2** Keyboard and actions · **in progress: host and phone foundations built and tested; capture and UI wait for S2** ([m1.2-keyboard.md](m1.2-keyboard.md)) | Mirror buffer and diff; key strip; modifiers (one-shot and lock); `input.text`/`key`/`key_hold`; keyboard batch builders; held keys in the lease; `keys` actions and validation | On the iPhone with English and Hebrew keyboards, every S2 scenario produces the same text on the PC in the S3 apps. No stuck modifiers after any session end path (tests plus checklist). The pad works with the keyboard open. No content or key names in logs | L |
 | **M1.3** Shortcuts and UX | Dock; mouse-button visibility; shortcut strip with the catalog; Home Screen manifest and icons on the HTTPS hostname; onboarding copy; optional minimal tray app (decision 13) | Pad height gain measured. Catalog actions work in the S3 apps. Pairing inside the Home Screen app. Touchpad re-check on the iPhone shows no regression | M |

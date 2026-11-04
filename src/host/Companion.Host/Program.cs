@@ -171,6 +171,34 @@ server.Devices.StoreFailed += message =>
 server.Devices.Resumed += () =>
     ui.Success("  Trusted devices saved again: the revocation is now durable, and phones can connect again.");
 
+// Keeps the HTTPS hostname's A record on this PC's LAN address (M1.0b; docs/s1-https.md), only while
+// the network is verified as approved, with the token Save-Dynv6Token.ps1 encrypted for this user.
+using var dnsStop = new CancellationTokenSource();
+using var dnsHttp = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+DnsAddressKeeper? dnsKeeper = null;
+AdviceLine? dnsNote = null;
+if (tls is not null && lanMonitor is not null && tls.HostName.EndsWith(".dynv6.net", StringComparison.OrdinalIgnoreCase))
+{
+    if (commandLine.NoDnsUpdate)
+    {
+        dnsNote = new(false, "DNS update  off (--no-dns-update): if this PC's address changes, update the A record by hand (docs/s1-https.md)");
+    }
+    else if (commandLine.DryRun)
+    {
+        dnsNote = new(false, "DNS update  off in --dry-run");
+    }
+    else if (PowerShellSecretFile.Read(HostCommandLine.DnsTokenPath) is { Secret: { } token })
+    {
+        var provider = new Dynv6Provider(dnsHttp, tls.HostName, token);
+        dnsKeeper = new DnsAddressKeeper(tls.HostName, endpoint.Address, provider, ResolveIPv4Async, () => lanMonitor.IsOpen, Task.Delay);
+    }
+    else
+    {
+        var problem = PowerShellSecretFile.Read(HostCommandLine.DnsTokenPath).Problem;
+        dnsNote = new(true, $"DNS update  off: the dynv6 token can't be used ({problem}). Save it with Save-Dynv6Token.ps1 (docs/s1-https.md)");
+    }
+}
+
 if (lanMonitor is not null)
 {
     lanMonitor.Changed += state =>
@@ -178,7 +206,13 @@ if (lanMonitor is not null)
         if (state == LanAccessState.Open)
         {
             ui.Success("  Network verified again: phones on the LAN can connect.");
+            dnsKeeper?.Trigger();
             return;
+        }
+
+        if (state == LanAccessState.AddressGone && dnsKeeper is not null)
+        {
+            ui.Warn("  This PC's LAN address changed: restart the host to listen on the new one; it then updates DNS by itself.");
         }
 
         var closed = server.CloseLanSessions("the PC's network changed");
@@ -228,23 +262,23 @@ if (!endpoint.IsLoopback && endpoint.InterfaceId is not null)
     }
 }
 
-if (tls is not null)
+DnsSyncReport? dnsFirst = null;
+if (tls is not null && dnsKeeper is not null)
 {
-    IReadOnlyList<IPAddress>? resolved = null;
-    if (!endpoint.IsLoopback)
-    {
-        try
-        {
-            using var lookupTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-            resolved = await Dns.GetHostAddressesAsync(tls.HostName, AddressFamily.InterNetwork, lookupTimeout.Token);
-        }
-        catch (Exception ex) when (ex is SocketException or OperationCanceledException)
-        {
-            // Reported as "could not look up" below.
-        }
-    }
-
+    // The keeper checks the name itself (and fixes it if needed), so its outcome replaces the plain check.
+    dnsFirst = await dnsKeeper.SyncAsync(dnsStop.Token);
+    networkNotes = [.. networkNotes, .. TlsAdvice.Describe(tls.HostName, tls.NotAfter, null, DateTimeOffset.UtcNow, null),
+        new(dnsFirst.Status is DnsSyncStatus.Failed or DnsSyncStatus.Skipped, $"DNS         {dnsFirst.Message}")];
+}
+else if (tls is not null)
+{
+    var resolved = endpoint.IsLoopback ? null : await ResolveIPv4Async(tls.HostName, CancellationToken.None);
     networkNotes = [.. networkNotes, .. TlsAdvice.Describe(tls.HostName, tls.NotAfter, endpoint.IsLoopback ? null : endpoint.Address, DateTimeOffset.UtcNow, resolved)];
+}
+
+if (dnsNote is not null)
+{
+    networkNotes = [.. networkNotes, dnsNote];
 }
 
 networkNotes = [.. networkNotes, new(false, tls is not null
@@ -271,6 +305,27 @@ if (commandLine.Diagnostics)
 var quitConfirmed = false;
 ShowNewPairingCode();
 
+if (dnsKeeper is not null)
+{
+    dnsKeeper.Reported += report =>
+    {
+        var line = $"  DNS: {report.Message}";
+        switch (report.Status)
+        {
+            case DnsSyncStatus.InSync or DnsSyncStatus.Updated:
+                ui.Success(line);
+                break;
+            case DnsSyncStatus.Failed:
+                ui.Warn(line);
+                break;
+            default:
+                ui.Info(line);
+                break;
+        }
+    };
+    _ = dnsKeeper.RunAsync(dnsFirst, dnsStop.Token).ContinueWith(_ => { }, TaskScheduler.Default);
+}
+
 ui.StartCommandLoop(new ConsoleCommands(
     NewPairingCode: ShowNewPairingCode,
     TrustedDevices: server.Devices.List,
@@ -281,9 +336,25 @@ ui.StartCommandLoop(new ConsoleCommands(
     Quit: Quit));
 
 await server.WaitForShutdownAsync();
+await dnsStop.CancelAsync();
 ui.Info("Host stopped; all synthesized buttons were released.");
 ui.Flush();
 return 0;
+
+// The system resolver's IPv4 answer for a name, or null when the lookup fails or takes over 3 s.
+static async Task<IReadOnlyList<IPAddress>?> ResolveIPv4Async(string name, CancellationToken cancellationToken)
+{
+    try
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(3));
+        return await Dns.GetHostAddressesAsync(name, AddressFamily.InterNetwork, timeout.Token);
+    }
+    catch (Exception ex) when (ex is SocketException or OperationCanceledException)
+    {
+        return null;
+    }
+}
 
 void ShowNewPairingCode()
 {

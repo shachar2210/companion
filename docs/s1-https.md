@@ -90,18 +90,72 @@ nothing renews unattended.
    ```
 3. Restart the host. It loads the certificate at startup only.
 
-**If the PC's IP address changes:**
-- The host's startup check warns that the name points elsewhere.
-- Update the record: `Set-Dynv6Address.ps1 -Address <new address>`.
-- A DHCP reservation on the router avoids this; that's the owner's choice.
-- **Happened on 2026-11-03:** DHCP moved the PC from 192.168.1.18 to .20. Fixed with
-  `Set-Dynv6Address.ps1 -Address 192.168.1.20`:
-  - Before the update, the script checked that .20 is the Wi-Fi adapter's address.
-  - Only the A record changed. There is still no AAAA record and no other record.
-  - Afterwards, dynv6's own name server, Google 8.8.8.8 and Cloudflare 1.1.1.1 all resolved the
-    name to .20.
+**If the PC's IP address changes: automatic since 2026-11-04 (M1.0b)**
 
-  Automating this is an M1.0b item (see [m1-plan.md](m1-plan.md), "IP changes").
+At startup, a host with HTTPS for a `*.dynv6.net` name points that name's A record at its LAN address.
+
+**When it acts:**
+- Only on a LAN endpoint whose network Windows identifies as one you approved, and only while LAN access
+  is open (the address is still on its adapter). On an unknown or unapproved network it does nothing.
+- Only a private (RFC 1918) IPv4 address is ever sent, and only as the zone's A record.
+  - The request body is exactly `{"ipv4address":"…"}`, so no AAAA and no other record is created.
+  - The zone must be the certificate's hostname.
+
+**What it calls:**
+- Nothing, if the name already resolves to this PC.
+- One read, if dynv6 already has the address and resolvers are only catching up.
+- Otherwise a read, one update and a read to check.
+- Afterwards it checks every 10 s, for up to 3 minutes, that the system resolver returns this PC's
+  address, and says so in the console.
+
+**The token:** it is read from `%LOCALAPPDATA%\Companion\S1\dynv6-token.dpapi`, the file
+`Save-Dynv6Token.ps1` writes, encrypted with DPAPI for this Windows user. It only ever goes in the
+HTTPS Authorization header. It never appears in arguments, logs, console messages or errors; errors
+carry an HTTP status code only.
+
+**Failures:**
+- dynv6 unreachable, rate-limited or failing: the host retries after 30 s, 1, 2, 5 and then every
+  10 minutes.
+- A rejected token or an unknown zone: no retry until the host restarts.
+
+**While running:** the listener is bound to the address the host started with.
+- A new DHCP address closes LAN access, and the console says to restart the host. The restart then
+  updates DNS.
+- If the approved network comes back with the same address, the host checks DNS again.
+
+**Turned off:** with `--no-dns-update`, in `--dry-run`, on loopback, and when the token file is missing
+or unreadable (the console says which).
+
+**Code and tests:** `DnsAddressKeeper`, `Dynv6Provider` and `PowerShellSecretFile`, tested with a fake
+provider, a fake HTTP handler and a fake resolver. No test reaches dynv6 or changes real DNS.
+
+**Console lines:**
+
+| Line | Meaning |
+|---|---|
+| `DNS  companion-example.dynv6.net points to this PC (…)` | Nothing to do |
+| `DNS  updated … on dynv6: old → new (this PC)` | Changed; then `DNS: … now resolves to this PC: phones can connect` |
+| `DNS: … already has … ; waiting for DNS caches` | dynv6 is right; resolvers lag (TTL 60 s) |
+| `DNS  not updating …: this PC isn't verified on an approved network` | Unknown or unapproved network: nothing sent |
+| `DNS: could not reach dynv6 … retrying later` / `… rejected the token (HTTP 401)` | See recovery below |
+
+**Recovery:**
+1. If the host can't update the record (no internet, dynv6 down), it keeps retrying. You can also set
+   the record by hand:
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Companion\S1\Set-Dynv6Address.ps1" -Address <this PC's Wi-Fi IPv4>
+   ```
+   The script refuses any address that isn't private and on this PC's Wi-Fi adapter.
+2. "rejected the token" or "token can't be used": save the token again with `Save-Dynv6Token.ps1`
+   (hidden prompt), then restart the host.
+3. "still doesn't resolve … after 3 minutes": wait a minute more, or check that the iPhone's resolver
+   doesn't filter private addresses (iCloud Private Relay, a filtering DNS).
+4. A DHCP reservation on the router avoids address changes altogether (your choice).
+
+**History:** DHCP moved the PC from 192.168.1.18 to .20 on 2026-11-03, and to .21 on 2026-11-04. Both
+were fixed with `Set-Dynv6Address.ps1` before the automatic update existed. Each time, only the A
+record changed and no AAAA record appeared. dynv6's name server, 8.8.8.8 and 1.1.1.1 all returned the
+new address afterwards.
 
 ## Results (dev PC, 2026-11-03)
 
@@ -137,5 +191,5 @@ nothing renews unattended.
 - **Built in M1.0a** (branch `m1.0a-foundation`): persistent DPAPI trust for devices paired over
   HTTPS, per-device revoke, feature gating, per-type message limits and budgets, approved networks.
   Keyboard and clipboard are still not built.
-- **Not yet built (M1.0b):** built-in renewal, with the token protected by DPAPI and the certificate
-  swapped without a restart; A-record updates when the IP changes.
+- **Not yet built (M1.0b):** built-in renewal, and the certificate swapped without a restart.
+  A-record updates on startup were built on 2026-11-04 (see above).

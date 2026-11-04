@@ -199,6 +199,36 @@ public sealed partial class ProtectedFile(string path, string purpose)
         }
     }
 
+    /// <summary>Decrypts a DPAPI blob made without entropy, as PowerShell's ConvertFrom-SecureString makes them.</summary>
+    internal static unsafe byte[] UnprotectUnsalted(byte[] data)
+    {
+        fixed (byte* input = data)
+        {
+            var inBlob = new DataBlob { Size = (uint)data.Length, Data = input };
+            if (!CryptUnprotectData(&inBlob, 0, null, 0, 0, CryptProtectUiForbidden, out var outBlob))
+            {
+                throw new CryptographicException(new Win32Exception(Marshal.GetLastPInvokeError()).Message);
+            }
+
+            return TakeBlob(outBlob);
+        }
+    }
+
+    /// <summary>The counterpart of <see cref="UnprotectUnsalted"/>, for tests.</summary>
+    internal static unsafe byte[] ProtectUnsalted(ReadOnlySpan<byte> data)
+    {
+        fixed (byte* input = data)
+        {
+            var inBlob = new DataBlob { Size = (uint)data.Length, Data = input };
+            if (!CryptProtectData(&inBlob, null, null, 0, 0, CryptProtectUiForbidden, out var outBlob))
+            {
+                throw new CryptographicException(new Win32Exception(Marshal.GetLastPInvokeError()).Message);
+            }
+
+            return TakeBlob(outBlob);
+        }
+    }
+
     /// <summary>Copies a DPAPI output blob, then wipes and frees the native copy.</summary>
     private static unsafe byte[] TakeBlob(DataBlob blob)
     {
