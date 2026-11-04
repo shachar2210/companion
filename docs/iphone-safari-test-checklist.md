@@ -205,6 +205,19 @@ Run the host with HTTPS and `--keyboard-lab`, then open `https://<name>.dynv6.ne
 - [ ] Note your iPhone model and iOS version, skipped scenarios, and anything surprising (see "After the
       run" in the lab document).
 
+## 8f. Layout test (S2b, development only)
+
+The full procedure is in [s2b-layout-test.md](s2b-layout-test.md). Use the same host command as 8e, then
+open `https://<name>.dynv6.net:47615/?lab=layout`.
+
+- [ ] With the keyboard open, the touchpad stays visible above the text field and the keys.
+- [ ] Moving, tapping (click), two-finger scrolling and pinching on the touchpad work, and the keyboard
+      stays open (or note when it closes).
+- [ ] The keys under the field keep the keyboard open.
+- [ ] Switching to the emoji keyboard resizes the touchpad.
+- [ ] The close button (⌄) closes the keyboard and brings back the full layout.
+- [ ] Answer the five questions after Stop, then Save on PC ("Saved on the PC.").
+
 ## 9. Known limits (expected, not failures)
 
 Development transport: unencrypted HTTP, pairing lost when the host restarts, and no text transfer. A new IP means a

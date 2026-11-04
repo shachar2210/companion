@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { HostConnection } from '../connection'
-import type { TransferSnapshot } from '../transfer'
 import { analyze, findings } from './analysis'
 import { LabRecorder, type LabField } from './recorder'
 import {
@@ -13,6 +12,7 @@ import {
   type LabRecording,
   type Sentinel,
 } from './recording'
+import { deviceInfo, saveStatus } from './save'
 import { SCENARIOS, scenarioField, type LabScenario } from './scenarios'
 
 /** A finished recording, kept in memory until it is saved, discarded or replaced. */
@@ -369,43 +369,3 @@ function Settings({ config, disabled, onChange }: { config: LabFieldConfig; disa
   )
 }
 
-function deviceInfo(): LabRecording['device'] {
-  const legacy = navigator as Navigator & { standalone?: boolean }
-  return {
-    userAgent: navigator.userAgent,
-    width: window.screen.width,
-    height: window.screen.height,
-    dpr: window.devicePixelRatio,
-    standalone: window.matchMedia('(display-mode: standalone)').matches || legacy.standalone === true,
-    secure: window.location.protocol === 'https:',
-  }
-}
-
-const SAVE_ERRORS: Record<string, string> = {
-  not_available: 'The PC is not accepting lab recordings: it needs the HTTPS connection and a host started with --keyboard-lab.',
-  invalid: 'The PC did not recognize the recording.',
-  write_failed: 'The PC could not write the file.',
-  too_large: 'The recording is too large to save.',
-  disconnected: 'The connection dropped; tap Save on PC again once connected.',
-  timeout: 'The PC did not answer in time; tap Save on PC again.',
-  busy: 'Another transfer is in progress; try again in a moment.',
-  cancelled: 'Cancelled.',
-}
-
-/** The outcome of the last Save on PC, or null when there is nothing to show. */
-function saveStatus(transfers: TransferSnapshot): { tone: 'ok' | 'bad' | 'busy'; text: string } | null {
-  const outgoing = transfers.outgoing
-  if (outgoing.kind === 'idle' || outgoing.deliver !== 'lab') return null
-  switch (outgoing.kind) {
-    case 'sending':
-    case 'delivering':
-      return { tone: 'busy', text: 'Saving on the PC…' }
-    case 'done':
-      return { tone: 'ok', text: 'Saved on the PC.' }
-    case 'failed':
-      return {
-        tone: 'bad',
-        text: SAVE_ERRORS[outgoing.error] ?? `Not saved (${outgoing.error}).`,
-      }
-  }
-}

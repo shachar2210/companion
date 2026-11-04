@@ -32,8 +32,9 @@ internal sealed record HostCommandLine(
           --web-root <dir>     Directory containing the built web client (default: auto-detect).
           --state-dir <dir>    Where trusted devices and approved networks are kept, encrypted for this
                                Windows user (default: %LOCALAPPDATA%\Companion).
-          --keyboard-lab <dir> Development only (S2): save keyboard-lab recordings from the phone
-                               (page URL with ?lab) as files in <dir>. Needs HTTPS.
+          --keyboard-lab <dir> Development only (S2, S2b): save lab recordings from the phone (page URL
+                               with ?lab, or ?lab=layout for the layout test) as files in <dir>.
+                               Needs HTTPS.
           -h, --help           Show this help.
         """;
 

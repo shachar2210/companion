@@ -10,8 +10,10 @@ import './styles.css'
 // Take the single-use pairing token out of the URL before anything else runs.
 const pairingToken = takePairingToken(window.location, window.history)
 
-// Development only: ?lab opens the S2 keyboard lab below the touchpad (docs/s2-keyboard-lab.md).
-const lab = new URLSearchParams(window.location.search).has('lab')
+// Development only: ?lab opens the S2 keyboard lab below the touchpad (docs/s2-keyboard-lab.md),
+// ?lab=layout the S2b layout test (docs/s2b-layout-test.md).
+const labParam = new URLSearchParams(window.location.search).get('lab')
+const lab = labParam === null ? undefined : labParam === 'layout' ? 'layout' : 'keyboard'
 
 // The connection lives outside React so rendering (and StrictMode's double effects) can never
 // open a second socket or redeem the pairing token twice.

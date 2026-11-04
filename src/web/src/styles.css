@@ -868,3 +868,172 @@ button {
   display: grid;
   gap: 2px;
 }
+
+/* Layout test (S2b, development only, ?lab=layout): takes the mouse buttons' row like the S2 lab. */
+.layout-lab {
+  max-height: min(64dvh, 600px);
+  overflow-y: auto;
+  padding: 6px 12px 10px;
+  border: 1px dashed var(--dev);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overscroll-behavior: contain;
+}
+
+.layout-steps {
+  margin-top: 6px;
+  font-size: 13px;
+}
+
+.layout-steps summary {
+  min-height: 32px;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.layout-steps ol {
+  margin: 2px 0 0;
+  padding-left: 20px;
+}
+
+.compose-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+/* At least 16 px, or iOS Safari zooms the page into the field on focus. */
+.compose-field {
+  display: block;
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--pad);
+  color: var(--text);
+  font: inherit;
+  font-size: 17px;
+  line-height: 22px;
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+  unicode-bidi: plaintext;
+  resize: none;
+}
+
+.compose-field:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.compose-close,
+.strip-key {
+  height: 44px;
+  min-width: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.compose-close {
+  color: var(--text);
+}
+
+/* Ten keys in one row, about the width of iOS keyboard keys on a 393 pt wide iPhone. */
+.key-strip {
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.strip-key {
+  font-size: 14px;
+}
+
+.compose-close:disabled,
+.strip-key:disabled {
+  opacity: 0.45;
+}
+
+.layout-hint {
+  display: none;
+}
+
+/*
+ * Typing: the whole app is pinned to the visible area above the keyboard (src/web/src/viewport.ts).
+ * S2 showed that Safari covers the page with the keyboard and then scrolls it, so the app follows
+ * visualViewport instead of 100dvh. The touchpad takes the height the compose row and the keys leave;
+ * the status bar gives way (the compose row's dot shows the connection).
+ */
+:root[data-typing] .app {
+  position: fixed;
+  top: var(--vv-top, 0px);
+  left: 0;
+  right: 0;
+  height: var(--vv-height, 100dvh);
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 6px;
+  padding: 6px max(var(--gutter), env(safe-area-inset-right)) 6px max(var(--gutter), env(safe-area-inset-left));
+}
+
+:root[data-typing] .status-bar,
+:root[data-typing] .touchpad-hint {
+  display: none;
+}
+
+.compose-close svg {
+  display: block;
+  margin: auto;
+}
+
+:root[data-typing][data-pad='hidden'] .pad-area {
+  display: none;
+}
+
+:root[data-typing][data-pad='hidden'] .app {
+  grid-template-rows: auto;
+  align-content: end;
+}
+
+:root[data-typing][data-strip='hidden'] .key-strip {
+  display: none;
+}
+
+:root[data-typing] .layout-lab {
+  display: grid;
+  gap: 6px;
+  max-height: none;
+  overflow: visible;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+:root[data-typing] .layout-lab > :not(.compose-row, .key-strip, .layout-hint) {
+  display: none;
+}
+
+:root[data-typing] .compose-row,
+:root[data-typing] .key-strip {
+  margin: 0;
+}
+
+/* Over the touchpad's top-left corner; touches go through to the pad. */
+:root[data-typing][data-pad='shown'] .layout-hint {
+  display: block;
+  position: absolute;
+  top: 16px;
+  left: calc(var(--gutter) + 12px);
+  margin: 0;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.3;
+  pointer-events: none;
+}

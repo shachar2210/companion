@@ -37,6 +37,8 @@ export class LabRecorder {
   private lastViewport = ''
   private lastSelection = ''
   private stopped = false
+  /** Fingers on the touchpad, so one-finger and two-finger touches can be told apart (never where). */
+  private readonly padPointers = new Set<number>()
 
   constructor(field: LabField, config: LabFieldConfig, onRecord: () => void, now: () => number = () => performance.now()) {
     this.field = field
@@ -97,6 +99,11 @@ export class LabRecorder {
     this.record(stripEntry(name))
   }
 
+  /** An entry the page makes itself, such as the layout it applied (S2b). */
+  note(entry: LabEntry): void {
+    this.record(entry)
+  }
+
   /** The lab's Reset button: empties the field (or puts the sentinel back) without moving the focus. */
   reset(): void {
     this.setValue(this.sentinel)
@@ -147,7 +154,11 @@ export class LabRecorder {
 
   private onPointer(e: Event, phase: 'down' | 'up' | 'cancel'): void {
     const target = e.target
-    if (target instanceof Element && target.closest('.touchpad')) this.record(padEntry(phase))
+    if (!(target instanceof Element && target.closest('.touchpad'))) return
+    const id = (e as PointerEvent).pointerId
+    if (phase === 'down') this.padPointers.add(id)
+    else this.padPointers.delete(id)
+    this.record(padEntry(phase, this.padPointers.size))
   }
 
   private block(e: Event, type: 'paste' | 'drop'): void {

@@ -1,8 +1,8 @@
 # S2 results: what iPhone Safari delivers, and the approved text capture
 
 Status: **findings complete; capture design approved with safeguards, layout approved for a device
-experiment (S2b)** (owner, 2026-11-04; branch `m1.2-keyboard`). The capture is not built yet; the S2b
-layout prototype comes next.
+experiment (S2b)** (owner, 2026-11-04; branch `m1.2-keyboard`). The capture is not built yet. The S2b
+layout prototype is ready for the owner's iPhone run: [s2b-layout-test.md](s2b-layout-test.md).
 
 ## Owner decisions (2026-11-04)
 
@@ -318,7 +318,8 @@ If S2b shows that touching the pad closes the keyboard:
 
 1. **S2b, the layout prototype** (development only): the real typing layout with the live touchpad, a
    compose line that types nothing on the PC, test strip keys, and the keyboard open/close controls.
-   Its result decides between the compact pad and the one-tap toggle.
+   Its result decides between the compact pad and the one-tap toggle. **Built**; instructions:
+   [s2b-layout-test.md](s2b-layout-test.md).
 2. **After S2b:**
    1. Protocol: `ctx`, `input.ack` and `context_changed`, fixtures first, with the host's context
       closing, the foreground check and tests.

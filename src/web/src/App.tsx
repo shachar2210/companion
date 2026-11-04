@@ -9,16 +9,18 @@ import type { HostConnection } from './connection'
 import { startFrameMonitor, type Diagnostics } from './diagnostics'
 import { loadSettings, saveSettings, type Settings } from './settings'
 
-// The S2 keyboard lab (development only, ?lab) loads on demand, so the normal page never carries it.
+// The labs (development only: ?lab for S2, ?lab=layout for S2b) load on demand, so the normal page
+// never carries them.
 const LabPanel = lazy(() => import('./lab/LabPanel'))
+const LayoutLab = lazy(() => import('./lab/LayoutLab'))
 
 /**
  * Default layout: status bar, a large touchpad and explicit buttons. The touchpad never moves or
  * resizes when the connection state changes; status is shown in an overlay on top of it. The
  * Transfer panel takes the buttons' place while open, so the pad stays usable above it; with ?lab,
- * the keyboard lab does.
+ * the keyboard lab does, and with ?lab=layout the layout test.
  */
-export function App({ connection, diagnostics, lab = false }: { connection: HostConnection; diagnostics: Diagnostics; lab?: boolean }) {
+export function App({ connection, diagnostics, lab }: { connection: HostConnection; diagnostics: Diagnostics; lab?: 'keyboard' | 'layout' }) {
   const snapshot = useSyncExternalStore(connection.subscribe, connection.getSnapshot)
   const diagnosticsSnapshot = useSyncExternalStore(diagnostics.subscribe, diagnostics.getSnapshot)
   const [settings, setSettings] = useState<Settings>(loadSettings)
@@ -113,9 +115,7 @@ export function App({ connection, diagnostics, lab = false }: { connection: Host
         <ConnectionPanel snapshot={snapshot} connection={connection} />
       </main>
       {lab ? (
-        <Suspense fallback={null}>
-          <LabPanel connection={connection} />
-        </Suspense>
+        <Suspense fallback={null}>{lab === 'layout' ? <LayoutLab connection={connection} /> : <LabPanel connection={connection} />}</Suspense>
       ) : transferOpen ? (
         <TransferSheet
           connection={connection}

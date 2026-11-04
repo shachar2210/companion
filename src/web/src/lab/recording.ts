@@ -179,8 +179,9 @@ export function focusEntry(type: 'focus' | 'blur', related: string | null): LabE
   return { type, related }
 }
 
-export function padEntry(phase: 'down' | 'up' | 'cancel'): LabEntry {
-  return { type: 'pad', phase }
+/** A touch on the touchpad: the phase and how many fingers are on the pad afterwards (never where). */
+export function padEntry(phase: 'down' | 'up' | 'cancel', pointers?: number): LabEntry {
+  return pointers === undefined ? { type: 'pad', phase } : { type: 'pad', phase, pointers }
 }
 
 export function stripEntry(name: string): LabEntry {
@@ -250,7 +251,7 @@ export class LabLog {
 /** One line for the live log: just the essentials of an entry. */
 export function describe(event: LabEvent): string {
   const parts: string[] = [`${event.t.toFixed(0)}ms`, event.type]
-  for (const name of ['inputType', 'key', 'data', 'phase', 'name', 'height', 'related', 'state']) {
+  for (const name of ['inputType', 'key', 'data', 'phase', 'pointers', 'name', 'mode', 'height', 'pad', 'related', 'state']) {
     const value = event[name]
     if (value !== undefined && value !== null && value !== '') parts.push(`${name}=${JSON.stringify(value)}`)
   }

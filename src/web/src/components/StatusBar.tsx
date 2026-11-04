@@ -1,5 +1,6 @@
 import type { ConnectionSnapshot, ConnectionStatus } from '../connection'
 import { transport } from '../environment'
+import { tone } from '../statusTone'
 
 interface StatusBarProps {
   snapshot: ConnectionSnapshot
@@ -64,17 +65,6 @@ export function StatusBar({ snapshot, showLatency, diagnosticEvents, transferOpe
       </button>
     </header>
   )
-}
-
-function tone(status: ConnectionStatus): 'ok' | 'busy' | 'bad' {
-  switch (status.kind) {
-    case 'ready':
-      return 'ok'
-    case 'stopped':
-      return 'bad'
-    default:
-      return 'busy'
-  }
 }
 
 function label(status: ConnectionStatus): string {

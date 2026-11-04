@@ -63,8 +63,11 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
     with the owner's permission);
   - touchpad use with the keyboard open stays unverified until the owner's S2b run.
 
-  The lab is development only (`?lab`; saving needs `--keyboard-lab` + HTTPS), records only its own
-  field, blocks paste, and saves only on tap. Raw recordings never enter the repository;
+  The labs are development only (`?lab` for S2, `?lab=layout` for the S2b layout test,
+  `docs/s2b-layout-test.md`; saving needs `--keyboard-lab` + HTTPS). They record only their own field,
+  block paste, send no text or keys to the PC, and save only on tap. The typing layout
+  (`src/web/src/viewport.ts`) follows `visualViewport`, never changes under a finger on the touchpad,
+  and switches by CSS only, so the text field keeps its focus. Raw recordings never enter the repository;
   only curated, sanitized fixtures derived from them do (owner-approved, no timestamps or device data).
 - Text transfer (M1.1): only on an explicit tap (no clipboard listener, no polling); every transfer
   message needs the `clipboard` feature; nothing is delivered until a transfer is complete; every

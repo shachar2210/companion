@@ -519,6 +519,153 @@ try {
     pass('over HTTP the lab records on the phone but cannot save: Save on PC needs HTTPS')
   }
 
+  step('Layout test (S2b, development only: ?lab=layout)')
+  // Chrome has no iPhone keyboard, so on this page only, a stand-in for visualViewport plays back the
+  // geometry S2 recorded: 365 px visible after Safari scrolls 330 px, the emoji keyboard's 305 px,
+  // landscape's 69 px. Everything else (layout, focus, touches, recording, saving) is the real code.
+  const { identifier: fakeViewport } = await cdp('Page.addScriptToEvaluateOnNewDocument', {
+    source: `(() => {
+      if (new URLSearchParams(location.search).get('lab') !== 'layout') return
+      // The window's own size until the check sets one: read late, once the phone metrics apply.
+      const state = {}
+      const read = { width: () => state.width ?? innerWidth, height: () => state.height ?? innerHeight, offsetTop: () => state.offsetTop ?? 0 }
+      const fake = new EventTarget()
+      for (const key of ['width', 'height', 'offsetTop']) Object.defineProperty(fake, key, { get: read[key] })
+      Object.defineProperty(fake, 'pageTop', { get: read.offsetTop })
+      for (const key of ['offsetLeft', 'pageLeft']) Object.defineProperty(fake, key, { get: () => 0 })
+      Object.defineProperty(fake, 'scale', { get: () => 1 })
+      Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => fake })
+      window.__viewport = (next) => { Object.assign(state, next); fake.dispatchEvent(new Event('resize')); fake.dispatchEvent(new Event('scroll')) }
+    })()`,
+  })
+  await cdp('Page.navigate', { url: `${host.baseUrl}/?lab=layout` })
+  await until("document.querySelector('.layout-lab') !== null && document.querySelector('.touchpad') !== null", 'the layout test below the touchpad')
+  await until(`${statusText}.startsWith('Connected')`, 'the layout test page connected')
+  if (!(await evaluate("typeof window.__viewport === 'function' && window.visualViewport.offsetTop === 0"))) throw new Error('the visualViewport stand-in is missing')
+  const layoutButton = (label) => `[...document.querySelectorAll('.layout-lab button')].find((b) => b.textContent.trim() === ${JSON.stringify(label)})`
+  const composeField = "document.querySelector('.compose-field')"
+  const box = (selector) =>
+    evaluate(`(() => { const r = document.querySelector('${selector}').getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), height: Math.round(r.height) } })()`)
+  const fieldFocused = () => evaluate(`document.activeElement === ${composeField} && document.documentElement.dataset.typing === 'true'`)
+  const setViewport = (next) => evaluate(`window.__viewport(${JSON.stringify(next)})`)
+  const tapButton = async (expression) => {
+    await evaluate(`(${expression}).scrollIntoView({ block: 'center' })`)
+    await tapAt(await centerOf(expression))
+  }
+
+  const attributes = await evaluate(
+    `(() => { const f = ${composeField}; return { disabled: f.disabled, autocorrect: f.hasAttribute('autocorrect'), spellcheck: f.hasAttribute('spellcheck'), autocapitalize: f.getAttribute('autocapitalize') } })()`,
+  )
+  if (!attributes.disabled) throw new Error('the text field should be disabled before Start')
+  if (attributes.autocorrect || attributes.spellcheck || attributes.autocapitalize !== 'off') {
+    throw new Error(`the text field must leave autocorrect to the iPhone's settings and turn auto-capitalization off: ${JSON.stringify(attributes)}`)
+  }
+  await tapButton(layoutButton('Start'))
+  await until(`${layoutButton('Stop')} !== undefined && !${composeField}.disabled`, 'the layout test to start')
+  await evaluate(`${composeField}.focus()`)
+  await until("document.documentElement.dataset.typing === 'true'", 'the typing layout once the field has the focus')
+  await cdp('Input.insertText', { text: 'hello pad' })
+  if ((await evaluate("getComputedStyle(document.querySelector('.status-bar')).display")) !== 'none') throw new Error('the status bar should give way while typing')
+
+  // The keyboard opens: 365 px stay visible, after Safari scrolls the page 330 px.
+  await setViewport({ height: 365, offsetTop: 330 })
+  await until(
+    "(() => { const r = document.querySelector('.app').getBoundingClientRect(); return Math.round(r.top) === 330 && Math.round(r.height) === 365 })()",
+    'the app pinned to the visible area',
+  )
+  const typingPad = await box('.touchpad')
+  const typingStrip = await box('.key-strip')
+  if (typingPad.height !== 253) throw new Error(`the touchpad should take the 253 px left above the keyboard, not ${typingPad.height}`)
+  if (typingPad.top < 330 || typingStrip.bottom > 330 + 365) throw new Error(`the layout leaves the visible area: ${JSON.stringify({ typingPad, typingStrip })}`)
+  await screenshot('12-layout-typing.png')
+  pass('while typing, the app is pinned above the keyboard: the touchpad takes the 253 px that the text field and ten keys leave of 365')
+
+  for (const label of ['Esc', 'Tab', 'Ctrl', 'Alt', '⇧', '⊞', '←', '↑', '↓', '→']) {
+    await tapAt(await centerOf(layoutButton(label)))
+    if (!(await fieldFocused())) throw new Error(`the ${label} key took the focus from the text field`)
+  }
+  const padCenter = await center('.touchpad')
+  await touch('touchStart', [[padCenter.x, padCenter.y]])
+  for (let i = 1; i <= 6; i++) await touch('touchMove', [[padCenter.x + i * 6, padCenter.y]])
+  await touch('touchEnd', [])
+  await touch('touchStart', [[padCenter.x - 30, padCenter.y], [padCenter.x + 30, padCenter.y]])
+  for (let i = 1; i <= 6; i++) await touch('touchMove', [[padCenter.x - 30, padCenter.y - i * 8], [padCenter.x + 30, padCenter.y - i * 8]])
+  await touch('touchEnd', [])
+  if (!(await fieldFocused())) throw new Error('a touch on the touchpad took the focus from the text field')
+  // The taller emoji keyboard while a finger is on the pad: nothing moves until the finger lifts.
+  await touch('touchStart', [[padCenter.x, padCenter.y]])
+  await setViewport({ height: 305 })
+  await sleep(250)
+  if ((await box('.touchpad')).height !== typingPad.height) throw new Error('the touchpad resized under a finger')
+  await touch('touchEnd', [])
+  await until("Math.round(document.querySelector('.touchpad').getBoundingClientRect().height) === 193", 'the touchpad to fit the taller keyboard once the finger lifts')
+  pass('the ten keys and one- and two-finger touches keep the field focused (in Chrome); the pad never resizes under a finger, then fits the taller keyboard')
+
+  // Landscape with the keyboard open: S2 saw 69 px. Only the text field stays.
+  await setViewport({ height: 69, offsetTop: 0 })
+  await until("document.documentElement.dataset.pad === 'hidden' && document.documentElement.dataset.strip === 'hidden'", 'only the text field in 69 px')
+  const tight = await box('.compose-field')
+  if (tight.height !== 44 || tight.top < 0 || tight.bottom > 69) throw new Error(`the text field should stay usable in 69 px: ${JSON.stringify(tight)}`)
+  await screenshot('13-layout-landscape.png')
+  await setViewport({ height: 365, offsetTop: 330 })
+  await until("document.documentElement.dataset.pad === 'shown'", 'the touchpad back in portrait')
+
+  await tapAt(await centerOf("document.querySelector('.compose-close')"))
+  await until(`document.activeElement !== ${composeField} && document.documentElement.dataset.typing === undefined`, 'the keyboard closed with ⌄')
+  if ((await evaluate("getComputedStyle(document.querySelector('.app')).position")) === 'fixed') throw new Error('the full layout should return when the keyboard closes')
+  await setViewport({ height: 844, offsetTop: 0 })
+  await tapButton(layoutButton('⌨ Open keyboard'))
+  await until(`document.activeElement === ${composeField}`, '⌨ Open keyboard to give the field the focus')
+  await tapAt(await centerOf("document.querySelector('.compose-close')"))
+  await until(`document.activeElement !== ${composeField}`, 'the keyboard closed again')
+  pass('only the text field remains in 69 px; ⌄ closes the keyboard and restores the full layout; ⌨ Open keyboard focuses the field')
+
+  await tapButton(layoutButton('Stop'))
+  await until("document.querySelector('.layout-lab .lab-findings') !== null", 'the layout findings after Stop')
+  const layoutFindingsText = await evaluate("document.querySelector('.layout-lab .lab-findings').textContent")
+  for (const expected of [
+    '3 touch(es) while typing (1 with two fingers); the keyboard stayed open every time.',
+    '10 tap(s) while typing; the keyboard stayed open every time.',
+    'Every key was tapped.',
+    '⌨ Open keyboard gave the field the focus.',
+    '253, 193',
+    '(hidden when too short)',
+  ]) {
+    if (!layoutFindingsText.includes(expected)) throw new Error(`the layout findings miss "${expected}": ${layoutFindingsText}`)
+  }
+  if (layoutFindingsText.includes('during a touch')) throw new Error(`the layout changed during a touch: ${layoutFindingsText}`)
+  await evaluate("[...document.querySelectorAll('.layout-lab .lab-check')].find((l) => l.textContent.includes('comfortable to use while typing')).querySelector('input').click()")
+  await screenshot('14-layout-results.png')
+  pass('the findings report the touches, keys, ⌨ button and touchpad heights')
+
+  if (tls) {
+    await tapButton(layoutButton('Save on PC'))
+    let layoutSaveStatus = ''
+    await poll(
+      async () => (layoutSaveStatus = await evaluate("document.querySelector('.layout-lab .transfer-status')?.textContent ?? '(no status)'")) === 'Saved on the PC.',
+      'the layout recording saved on the PC',
+      8000,
+      () => ` The panel says: ${layoutSaveStatus}`,
+    )
+    const layoutFiles = readdirSync(host.labDir).filter((name) => name.startsWith('s2-layout-'))
+    if (layoutFiles.length !== 1 || !/^s2-layout-\d{8}-\d{6}-\d+\.json$/.test(layoutFiles[0])) throw new Error(`unexpected layout files: ${layoutFiles.join(', ')}`)
+    const saved = JSON.parse(readFileSync(join(host.labDir, layoutFiles[0]), 'utf8'))
+    if (saved.scenario !== 'layout' || saved.field.autocorrect !== 'device' || saved.field.autocapitalize !== 'off' || saved.observations.padComfortable !== true) {
+      throw new Error('the saved layout recording is not the one made')
+    }
+    const pads = saved.events.filter((e) => e.type === 'layout' && e.mode === 'typing').map((e) => e.pad)
+    if (![253, 193, 0].every((h) => pads.includes(h))) throw new Error(`the applied touchpad heights are missing: ${pads.join(', ')}`)
+    if (!saved.events.some((e) => e.type === 'pad' && e.pointers === 2)) throw new Error('the two-finger touch is missing from the recording')
+    await host.waitFor((o) => o.split('Keyboard lab recording from').length - 1 >= 2, 'the console line for the layout recording')
+    if (host.output().includes('hello pad')) throw new Error('typed text appeared in the host output')
+    pass(`Save on PC wrote ${layoutFiles[0]} (${saved.events.length} events, applied layouts and finger counts); no typed text in the host output`)
+  } else {
+    if (!(await evaluate(`${layoutButton('Save on PC')}.disabled`))) throw new Error('Save on PC must be disabled over HTTP')
+    if (readdirSync(host.labDir).length !== 0) throw new Error('a recording was saved over HTTP')
+    pass('over HTTP the layout test runs but cannot save: Save on PC needs HTTPS')
+  }
+  await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier: fakeViewport })
+
   console.log(`\nBrowser check passed (Chromium ${browserPath.includes('msedge') ? 'Edge' : 'Chrome'}). Screenshots: ${outDir}`)
 } catch (error) {
   console.error(`\n✗ ${error.message}`)

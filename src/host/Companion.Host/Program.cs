@@ -254,7 +254,7 @@ networkNotes = [.. networkNotes, new(false, tls is not null
 if (options.KeyboardLabDirectory is { } labDirectory)
 {
     networkNotes = [.. networkNotes, new(tls is null, tls is not null
-        ? $"Lab         keyboard lab (S2): open {new Uri(server.BaseUri, "/?lab")} on the phone; recordings are saved in {labDirectory}"
+        ? $"Lab         keyboard lab (S2): open {new Uri(server.BaseUri, "/?lab")} on the phone, layout test (S2b): {new Uri(server.BaseUri, "/?lab=layout")}; recordings are saved in {labDirectory}"
         : "Lab         keyboard lab recordings need HTTPS (--tls-cert); they can't be saved over this transport")];
 }
 
