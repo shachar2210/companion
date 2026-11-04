@@ -94,6 +94,14 @@ nothing renews unattended.
 - The host's startup check warns that the name points elsewhere.
 - Update the record: `Set-Dynv6Address.ps1 -Address <new address>`.
 - A DHCP reservation on the router avoids this; that's the owner's choice.
+- **Happened on 2026-11-03:** DHCP moved the PC from 192.168.1.18 to .20. Fixed with
+  `Set-Dynv6Address.ps1 -Address 192.168.1.20`:
+  - Before the update, the script checked that .20 is the Wi-Fi adapter's address.
+  - Only the A record changed. There is still no AAAA record and no other record.
+  - Afterwards, dynv6's own name server, Google 8.8.8.8 and Cloudflare 1.1.1.1 all resolved the
+    name to .20.
+
+  Automating this is an M1.0b item (see [m1-plan.md](m1-plan.md), "IP changes").
 
 ## Results (dev PC, 2026-11-03)
 

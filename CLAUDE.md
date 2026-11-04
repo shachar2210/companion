@@ -53,11 +53,19 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   a modifier. Keyboard input is applied on the receive loop in arrival order, pauses console commands
   first, and is never queued or replayed by the phone. Text and key names never reach logs (records
   redact them in `ToString`; the dry run prints counts).
-- Don't design or hard-code the Safari text capture (mirror buffer, empty-field Backspace, autocorrect
-  default, key-strip focus) from assumptions: it waits for the owner's S2 lab recordings
-  (`docs/s2-keyboard-lab.md`). The lab is development only (`?lab`, `--keyboard-lab` + HTTPS), records
-  only its own field, blocks paste, and saves only on tap; recordings stay out of the repository unless
-  the owner has reviewed them.
+- Don't design or hard-code the Safari text capture from assumptions. It follows `docs/s2-results.md`
+  (approved by the owner on 2026-11-04, with safeguards):
+  - reconcile the field's value against what was sent, grapheme-safe;
+  - a ZWSP sentinel catches Backspace on an empty line;
+  - `ctx` plus `input.ack`: a refused, unanswered or closed context resets, never optimistically;
+  - autocorrect follows the iPhone's own settings (never forced on); autocapitalize is off;
+  - the `back` unit isn't final until S3 measures what Windows apps delete per Backspace (opt-in, only
+    with the owner's permission);
+  - touchpad use with the keyboard open stays unverified until the owner's S2b run.
+
+  The lab is development only (`?lab`; saving needs `--keyboard-lab` + HTTPS), records only its own
+  field, blocks paste, and saves only on tap. Raw recordings never enter the repository;
+  only curated, sanitized fixtures derived from them do (owner-approved, no timestamps or device data).
 - Text transfer (M1.1): only on an explicit tap (no clipboard listener, no polling); every transfer
   message needs the `clipboard` feature; nothing is delivered until a transfer is complete; every
   session end path aborts the `TransferSession` before the lease is disposed. Clipboard work and

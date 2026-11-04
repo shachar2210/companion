@@ -233,6 +233,14 @@ fallback.
   the host updates the record through the provider's API at startup and after network changes
   (M1.0b), or you set a DHCP reservation on the router (optional, your setting). With a 60 s TTL the
   phone sees a new address within about a minute.
+  - **Usability issue, seen 2026-11-03 (fix in M1.0b):** the PC's DHCP lease moved from .18 to .20,
+    and the iPhone couldn't load the S2 lab until the record was fixed by hand (`Set-Dynv6Address.ps1`).
+    The host's startup check reported it correctly, but the user had to act. M1.0b must update the
+    record automatically and securely when the Wi-Fi address changes:
+    - token from DPAPI, sent only in the Authorization header;
+    - private RFC 1918 address of the approved network's adapter only;
+    - A record only: never a public address, never AAAA.
+    It should also show a clear console message when an update fails.
 - **Reconnecting:** the origin is the hostname, so the phone's stored credential survives IP
   changes. With persistent trust (M1.0a) it also survives host restarts.
 - **Self-check:** at startup the host resolves its own name and warns if the answer isn't its own

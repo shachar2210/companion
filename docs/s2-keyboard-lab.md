@@ -1,6 +1,9 @@
 # S2: iPhone keyboard lab
 
-Status: **ready for the owner's iPhone run** (2026-11-03, branch `m1.2-keyboard`). Development only.
+Status: **run by the owner on 2026-11-03/04** (17 core scenarios; dictation and the optional ones
+skipped). Findings, open questions and the proposed capture design: [s2-results.md](s2-results.md).
+Scenario 15 (touchpad while typing) was not testable in this layout: the pad was off-screen with the
+keyboard open. Development only.
 
 The M1.2 keyboard captures what you type on the iPhone and sends it to the PC. How Safari reports
 typing (autocorrect, predictions, swipe, dictation, Hebrew, Backspace on an empty field, emoji) isn't
