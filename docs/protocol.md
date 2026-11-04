@@ -58,7 +58,7 @@ Input is accepted only after `session.ready`. Pings are allowed in any state aft
 | `input.button` | `seq`, `button`: `left`\|`right`\|`middle`, `state`: `down`\|`up` | reliable |
 | `input.drag_start` | `seq`, `dx`, `dy`: direction of the drag's first motion (pointer units, \|dx\|, \|dy\| ≤ 4096). Presses left for a gesture drag; released by `input.button` left up | reliable |
 | `input.release_all` | `seq`: releases every held button and held modifier | reliable |
-| `input.text` | `seq`, `back` (0-64, optional, default 0): Backspaces first; `text` (0-256 UTF-16 units, well-formed, no control characters except LF and TAB; empty only with `back` > 0) | reliable; keyboard; needs `keyboard` |
+| `input.text` | `seq`, `ctx` (1 to 2³¹−1): the phone's edit context (below); `back` (0-64, optional, default 0): Backspaces first; `text` (0-256 UTF-16 units, well-formed, no control characters except LF and TAB; empty only with `back` > 0) | reliable; keyboard; needs `keyboard` |
 | `input.key` | `seq`, `key`: a key name (below), `mods` (optional): distinct `ctrl`\|`alt`\|`shift`\|`win`, `repeat` (1-32, optional, default 1) | reliable; keyboard; needs `keyboard` |
 | `input.key_hold` | `seq`, `key`: `ctrl`\|`alt`\|`shift`\|`win`, `state`: `down`\|`up` | reliable; keyboard; needs `keyboard` |
 | `action.run` | `seq`, `action`: `{"kind":"keys","chords":[[mod…, key?], …]}` (1-4 chords) | reliable; keyboard; needs `keyboard` |
@@ -76,12 +76,13 @@ unassigned characters, because it is shown in the PC's approval prompt.
 |---|---|
 | `pair.pending` | `code`: six digits, also shown on the PC; `expiresInMs` |
 | `pair.approved` | `deviceId`, `secret`: the device credential, sent exactly once |
-| `session.ready` | `sessionId`, `hostName`, `heartbeatIntervalMs`, `idleTimeoutMs`; `secure`: true over TLS (HTTPS/WSS); `features`: the optional features the host granted: `clipboard` (M1.1) over HTTPS, empty over the development transport |
+| `session.ready` | `sessionId`, `hostName`, `heartbeatIntervalMs`, `idleTimeoutMs`; `secure`: true over TLS (HTTPS/WSS); `features`: the optional features the host granted: `clipboard` (M1.1) and `keyboard` (M1.2) over HTTPS, empty over the development transport |
 | `pong` | `t`: echoed from the ping; host timing for [diagnostics](diagnostics.md): `receivedAt`, `sentAt` (host monotonic ms; only differences matter), `maxGapMs` (longest silence from this client), `maxStallMs` (longest host stall), `maxInputMs` (slowest SendInput call), all since the previous pong |
 | `transfer.text` | `id` (of the `clipboard.get`), `source`: `clipboard`, `part`, `parts`, `text` |
 | `transfer.ack` | `id`, `part`: the host received this part from the phone |
 | `transfer.result` | `id`, `ok`; `error`: a code (below); `warning`: on a successful Paste in PC app, why Ctrl+V was not pressed; `bytes`: the refused size for `too_large` |
-| `input.refused` | `seq` of keyboard input the PC did not type; `error`: `modifier_held`, `elevated_target`, `no_target` or `input_failed`. Never the text or key |
+| `input.ack` | `seq` of keyboard input the PC applied |
+| `input.refused` | `seq` of keyboard input the PC did not apply; `error`: `modifier_held`, `elevated_target`, `no_target`, `input_failed` or `context_changed`. Never the text or key |
 
 ## Semantics
 
@@ -108,8 +109,7 @@ unassigned characters, because it is shown in the PC's approval prompt.
   approved network. The development transport never gets one, not even on loopback. Each client
   message type declares the feature it needs (`clientMessageTypes`); every touchpad message needs
   none. A message that needs a feature the session lacks closes it with `4009`. Since M1.1 every
-  transfer message needs `clipboard`; since M1.2 every keyboard message needs `keyboard`, which the
-  host does not grant yet (below).
+  transfer message needs `clipboard`; since M1.2 every keyboard message needs `keyboard` (below).
 - **Head-of-line blocking.** All messages share one TCP connection, so a large frame delays the ones
   behind it. Transfers are therefore stop-and-wait in both directions (below): at most one part of
   about 16 KB is ever queued ahead of pointer input or a pong.
@@ -159,12 +159,43 @@ beyond the PC clipboard itself. Limits are in the fixtures' `transfers` section.
   is on the PC clipboard, but Ctrl+V was not pressed. For the keyboard lab: `not_available`, `invalid`,
   `write_failed`. Results never contain transferred text.
 
-## Keyboard (M1.2, host side built; not yet granted)
+## Keyboard (M1.2)
 
-The host validates and executes keyboard input, but grants the `keyboard` feature only once the
-phone's keyboard is complete, after the S2 iPhone experiment ([s2-keyboard-lab.md](s2-keyboard-lab.md)).
-Until then every keyboard message closes the session with `4009`. Limits and the key table are in the
-fixtures' `keyboard` section; the engineering notes are in [m1.2-keyboard.md](m1.2-keyboard.md).
+The phone's keyboard mode types on the PC. The host grants `keyboard` like `clipboard`: to TLS
+sessions of devices paired over TLS, on approved networks. The development transport never gets it,
+so there every keyboard message closes the session with `4009`. Limits and the key table are in the
+fixtures' `keyboard` section. How the phone turns the iPhone keyboard into these messages is in
+[m1.2-keyboard.md](m1.2-keyboard.md) and [s2-results.md](s2-results.md).
+
+```text
+ phone                                                 PC
+ input.text {seq 5, ctx 7, back 0, text "teh"}    ──▶  ctx 7 opens on the focused control; types
+                           ◀── input.ack {seq 5}
+ input.text {seq 6, ctx 7, back 2, text "he "}    ──▶  same control: 2 Backspaces, then "he "
+                           ◀── input.ack {seq 6}
+                                                       (another window takes the focus)
+ input.text {seq 7, ctx 7, back 1, text ""}       ──▶  focus changed: ctx 7 closes, nothing typed
+                           ◀── input.refused {seq 7, error "context_changed"}
+ (the phone starts its line over)
+ input.text {seq 8, ctx 8, back 0, text "x"}      ──▶  ctx 8 opens on the new focus
+```
+
+- **Answers.** The host answers every keyboard message (`input.text`, `input.key`,
+  `input.key_hold`, `action.run`) exactly once, in order: `input.ack` once applied, `input.refused`
+  when not. The phone treats what it sent as unconfirmed until then. If no answer comes within 3 s,
+  or more than 48 messages await one, it starts its line over instead of guessing what the PC has.
+- **Edit contexts.** `input.text` carries `ctx`, the phone's current line. A new context must be
+  greater than every earlier one in the session and start with `back` 0, since a new line is empty.
+  It is bound to the focus target of its first edit: the foreground window and its focused control.
+  The host closes the context on anything that can move the PC's caret or change text outside the line:
+  - any mouse button change or drag start;
+  - `input.key`, `input.key_hold`, `action.run` or `input.release_all`;
+  - Paste in PC app or Type it;
+  - a change of focus target.
+
+  Edits of a closed or older context, and every later edit of a context that had a refusal, are
+  refused with `context_changed` and type nothing. Their Backspaces were computed against text that
+  may no longer be where the caret is.
 
 - **Text is Unicode.** `input.text` presses Backspace `back` times, then types `text` as characters
   (`KEYEVENTF_UNICODE`), so Hebrew, emoji and accents arrive exactly whatever the PC's keyboard layout.
@@ -187,10 +218,10 @@ fixtures' `keyboard` section; the engineering notes are in [m1.2-keyboard.md](m1
 - **No text while a modifier is held.** While this session holds a modifier, `input.text` (and Paste
   in PC app, Type it) are refused with `modifier_held`: Ctrl with characters would be shortcuts. Ctrl,
   Alt or Windows held on the PC's own keyboard refuses text too.
-- **Refusals.** Keyboard input the PC could not type (the focused app runs as administrator, nothing
-  has the focus, a modifier held, Windows refused it) gets `input.refused` with its `seq` and a code.
-  The phone's idea of the text may no longer match the PC's, so it starts its text over. Nothing is
-  retried.
+- **Refusals.** Keyboard input the PC could not apply gets `input.refused` with its `seq` and a code.
+  The reasons are: the focused app runs as administrator, nothing has the focus, a modifier is held,
+  Windows refused the input, or the context changed. The phone's idea of the text may no longer match
+  the PC's, so a refusal in its current line makes it start the line over. Nothing is retried.
 - **Never queued.** The phone drops keyboard input while not connected; nothing typed is replayed
   after reconnecting, because it could land in whatever window has the focus by then.
 - **Actions.** `action.run` carries a typed definition from a closed set of kinds; only `keys` exists

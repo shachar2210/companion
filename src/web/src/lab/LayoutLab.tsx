@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { HostConnection } from '../connection'
 import { tone } from '../statusTone'
-import { LayoutStore, typingLayout, visibleAreaSource, watchPadGestures, type FrameScheduler } from '../viewport'
+import { useTypingLayout } from '../useTypingLayout'
 import {
   LAYOUT_QUESTIONS,
   LAYOUT_STEPS,
@@ -24,11 +24,6 @@ import { deviceInfo, saveStatus } from './save'
  */
 const FIELD: LabFieldConfig = { element: 'textarea', autocorrect: true, autocapitalize: false, spellcheck: true, sentinel: 'zwsp', blockUndo: false }
 
-const FRAMES: FrameScheduler = {
-  request: (callback) => requestAnimationFrame(callback),
-  cancel: (id) => cancelAnimationFrame(id),
-}
-
 interface Finished {
   startedAt: Date
   durationMs: number
@@ -45,16 +40,6 @@ interface Live {
 
 const IDLE: Live = { lines: [], count: 0, dropped: 0 }
 
-const isPadTouch = (event: Event) => event.target instanceof Element && event.target.closest('.touchpad') !== null
-
-function clearTyping(root: HTMLElement): void {
-  delete root.dataset.typing
-  delete root.dataset.pad
-  delete root.dataset.strip
-  root.style.removeProperty('--vv-top')
-  root.style.removeProperty('--vv-height')
-}
-
 /**
  * The S2b layout test (development only, page URL with ?lab=layout; docs/s2b-layout-test.md). While
  * the text field has the focus, the whole app is pinned to the visible area above the iPhone keyboard:
@@ -66,8 +51,6 @@ function clearTyping(root: HTMLElement): void {
 export default function LayoutLab({ connection }: { connection: HostConnection }) {
   const snapshot = useSyncExternalStore(connection.subscribe, connection.getSnapshot)
   const transfers = useSyncExternalStore(connection.transfers.subscribe, connection.transfers.getSnapshot)
-  const store = useMemo(() => new LayoutStore(visibleAreaSource(window), FRAMES), [])
-  const layout = useSyncExternalStore(store.subscribe, store.getSnapshot)
   const [recording, setRecording] = useState(false)
   const [finished, setFinished] = useState<Finished | null>(null)
   const [observations, setObservations] = useState<LayoutObservations>(NO_LAYOUT_OBSERVATIONS)
@@ -77,55 +60,13 @@ export default function LayoutLab({ connection }: { connection: HostConnection }
   const frame = useRef<number | null>(null)
   const stopTap = useRef(false)
 
-  // Follows the visible area; holds the layout while a finger is on the touchpad.
-  useEffect(() => {
-    store.start()
-    let touching = false
-    let release: ReturnType<typeof setTimeout> | null = null
-    const detach = watchPadGestures(
-      document,
-      isPadTouch,
-      (active) => {
-        touching = active
-        if (active) store.hold(true)
-        // Released only once the last pointerup has reached every listener (the recorder's too), so
-        // no layout change can land inside the touch's own events; a new touch meanwhile keeps the hold.
-        else
-          release ??= setTimeout(() => {
-            release = null
-            if (!touching) store.hold(false)
-          }, 0)
-      },
-      window,
-    )
-    return () => {
-      detach()
-      if (release !== null) clearTimeout(release)
-      store.stop()
-    }
-  }, [store])
-
-  // Applies the layout to the page before it paints, then records what the touchpad really got.
-  useLayoutEffect(() => {
-    const root = document.documentElement
-    if (!layout.typing) {
-      clearTyping(root)
-      recorder.current?.note({ type: 'layout', mode: 'normal' })
-      return
-    }
-    const applied = typingLayout(layout.area)
-    root.dataset.typing = 'true'
-    root.dataset.pad = applied.pad > 0 ? 'shown' : 'hidden'
-    root.dataset.strip = applied.strip ? 'shown' : 'hidden'
-    root.style.setProperty('--vv-top', `${applied.top}px`)
-    root.style.setProperty('--vv-height', `${applied.height}px`)
-    const pad = Math.round(document.querySelector('.touchpad')?.getBoundingClientRect().height ?? 0)
-    recorder.current?.note({ type: 'layout', mode: 'typing', top: applied.top, height: applied.height, pad, strip: applied.strip })
-  }, [layout])
+  // The typing layout (shared with the keyboard panel); records what the touchpad really got.
+  const store = useTypingLayout((applied, pad) => {
+    recorder.current?.note(applied ? { type: 'layout', mode: 'typing', top: applied.top, height: applied.height, pad, strip: applied.strip } : { type: 'layout', mode: 'normal' })
+  })
 
   useEffect(
     () => () => {
-      clearTyping(document.documentElement)
       recorder.current?.stop()
       if (frame.current !== null) cancelAnimationFrame(frame.current)
     },

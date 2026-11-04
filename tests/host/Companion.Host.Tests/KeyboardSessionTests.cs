@@ -7,9 +7,9 @@ using Companion.Core.Protocol;
 namespace Companion.Host.Tests;
 
 /// <summary>
-/// M1.2 keyboard input over real WSS sessions. The host offers the keyboard feature only when a test
-/// asks for it (production doesn't yet, until the phone's keyboard is complete). Input goes to a
-/// recording controller: no test touches the real keyboard.
+/// M1.2 keyboard input over real WSS sessions: the feature, the answers, edit contexts, ordering, and
+/// every path that releases held modifiers. Input goes to a recording controller: no test touches the
+/// real keyboard.
 /// </summary>
 public sealed class KeyboardSessionTests : IDisposable
 {
@@ -26,23 +26,19 @@ public sealed class KeyboardSessionTests : IDisposable
     }
 
     [Fact]
-    public async Task The_keyboard_is_built_but_not_offered_yet_so_keyboard_input_closes_with_4009()
+    public async Task A_secure_session_gets_the_keyboard()
     {
-        await using var host = await HostHarness.StartAsync(o => o with { Tls = _tls });
+        await using var host = await StartAsync();
         var (phone, _, _) = await host.PairAsync();
         await using var _ = phone;
 
-        Assert.Equal(["clipboard"], Features(phone));
-        await phone.TextAsync("not typed");
-
-        Assert.Equal(CloseCodes.FeatureUnavailable, await phone.ReceiveCloseAsync());
-        Assert.Empty(host.Input.Events);
+        Assert.Equal(["clipboard", "keyboard"], Features(phone).Order());
     }
 
     [Fact]
     public async Task Over_the_development_transport_keyboard_input_closes_with_4009_and_nothing_is_pressed()
     {
-        await using var host = await HostHarness.StartAsync(o => o with { Features = [Feature.Clipboard, Feature.Keyboard] });
+        await using var host = await HostHarness.StartAsync();
         var (phone, _, _) = await host.PairAsync();
         await using var _ = phone;
 
@@ -54,31 +50,62 @@ public sealed class KeyboardSessionTests : IDisposable
     }
 
     [Fact]
-    public async Task A_secure_session_gets_the_keyboard_when_the_host_offers_it()
+    public async Task Typed_text_and_autocorrect_edits_reach_the_PC_exactly_and_each_is_acknowledged()
     {
         await using var host = await StartAsync();
         var (phone, _, _) = await host.PairAsync();
         await using var _ = phone;
-
-        Assert.Equal(["clipboard", "keyboard"], Features(phone));
-    }
-
-    [Fact]
-    public async Task Typed_text_and_autocorrect_edits_reach_the_PC_exactly()
-    {
-        await using var host = await StartAsync();
-        var (phone, _, _) = await host.PairAsync();
-        await using var _ = phone;
+        var first = phone.LastSeq + 1;
 
         await phone.TextAsync("teh");
         await phone.TextAsync("the ", back: 3);
         await phone.TextAsync("שלום 👋");
         await phone.TextAsync("!\nnext\tline", back: 1); // One Backspace removes the whole emoji.
         await phone.TextAsync(string.Empty, back: 2);
-        await PingPongAsync(phone);
 
+        Assert.Equal(Enumerable.Range(0, 5).Select(i => (first + i, (string?)null)), await phone.ReceiveAnswersAsync(5));
         Assert.Equal("the שלום !\nnext\tli", host.Input.Typed);
         Assert.Equal(["edit 0 3", "edit 3 4", "edit 0 7", "edit 1 11", "edit 2 0"], host.Input.Events);
+    }
+
+    [Fact]
+    public async Task Every_keyboard_message_gets_exactly_one_answer_in_order_with_its_seq_only()
+    {
+        await using var host = await StartAsync();
+        var (phone, _, _) = await host.PairAsync();
+        await using var _ = phone;
+        var first = phone.LastSeq + 1;
+
+        await phone.TextAsync("fine");
+        await phone.KeyAsync("Enter");
+        await phone.HoldAsync("shift", "down");
+        await phone.HoldAsync("shift", "up");
+        await phone.ActionAsync(["ctrl", "KeyA"]);
+        await phone.PingAsync(1);
+
+        for (var seq = first; seq < first + 5; seq++)
+        {
+            var ack = await phone.ReceiveAsync();
+            Assert.Equal("input.ack", ack.GetProperty("type").GetString());
+            Assert.Equal(seq, ack.GetProperty("seq").GetInt64());
+            Assert.Equal(3, ack.EnumerateObject().Count()); // v, type, seq: nothing else.
+        }
+
+        Assert.Equal("pong", (await phone.ReceiveAsync()).GetProperty("type").GetString());
+    }
+
+    [Fact]
+    public async Task Pointer_input_gets_no_answer()
+    {
+        await using var host = await StartAsync();
+        var (phone, _, _) = await host.PairAsync();
+        await using var _ = phone;
+
+        await phone.MoveAsync(3, 1);
+        await phone.ButtonAsync("left", "down");
+        await phone.ButtonAsync("left", "up");
+
+        Assert.Equal("pong", (await PingPongAsync(phone)).GetProperty("type").GetString());
     }
 
     [Fact]
@@ -97,6 +124,128 @@ public sealed class KeyboardSessionTests : IDisposable
         await PingPongAsync(phone);
 
         Assert.Equal(["move 5,0", "edit 0 2", "left down", "keys Enter", "left up", "keys ctrl+KeyC"], host.Input.Events);
+    }
+
+    [Fact]
+    public async Task A_new_context_must_be_newer_and_start_empty()
+    {
+        await using var host = await StartAsync();
+        var (phone, _, _) = await host.PairAsync();
+        await using var _ = phone;
+
+        await phone.TextAsync("a", ctx: 2);
+        await phone.TextAsync("b", back: 1, ctx: 3); // A new context that would delete what it never typed.
+        await phone.TextAsync("c", ctx: 3); // That context stays closed.
+        await phone.TextAsync("d", ctx: 1); // An older context.
+        await phone.TextAsync("e", ctx: 4);
+
+        Assert.Equal([null, KeyboardErrors.ContextChanged, KeyboardErrors.ContextChanged, KeyboardErrors.ContextChanged, null],
+            (await phone.ReceiveAnswersAsync(5)).Select(a => a.Error));
+        Assert.Equal("ae", host.Input.Typed);
+    }
+
+    public static TheoryData<string> Closers => ["click", "drag", "key", "hold", "action", "release all"];
+
+    [Theory]
+    [MemberData(nameof(Closers))]
+    public async Task A_late_correction_after_a_click_key_or_shortcut_never_deletes_on_the_PC(string closer)
+    {
+        await using var host = await StartAsync();
+        var (phone, _, _) = await host.PairAsync();
+        await using var _ = phone;
+
+        await phone.TextAsync("teh", ctx: 1);
+        var answers = 1;
+        switch (closer)
+        {
+            case "click":
+                await phone.ButtonAsync("left", "down");
+                await phone.ButtonAsync("left", "up");
+                break;
+            case "drag":
+                await phone.DragStartAsync(2, 0);
+                await phone.ButtonAsync("left", "up");
+                break;
+            case "key":
+                await phone.KeyAsync("ArrowLeft");
+                answers++;
+                break;
+            case "hold":
+                await phone.HoldAsync("ctrl", "down");
+                await phone.HoldAsync("ctrl", "up");
+                answers += 2;
+                break;
+            case "action":
+                await phone.ActionAsync(["ctrl", "KeyV"]);
+                answers++;
+                break;
+            case "release all":
+                await phone.ReleaseAllAsync();
+                break;
+        }
+
+        await phone.TextAsync("the", back: 3, ctx: 1); // Computed before the phone saw the click.
+        await phone.TextAsync("x", ctx: 2); // The phone's next context.
+
+        var all = await phone.ReceiveAnswersAsync(answers + 2);
+        Assert.Equal(KeyboardErrors.ContextChanged, all[^2].Error);
+        Assert.Null(all[^1].Error);
+        Assert.DoesNotContain(host.Input.Events, e => e.StartsWith("edit 3 ", StringComparison.Ordinal));
+        Assert.Equal("tehx", host.Input.Typed);
+    }
+
+    [Fact]
+    public async Task A_window_switch_on_the_PC_refuses_the_rest_of_the_context()
+    {
+        await using var host = await StartAsync();
+        var (phone, _, _) = await host.PairAsync();
+        await using var _ = phone;
+
+        await phone.TextAsync("teh", ctx: 1);
+        Assert.Null((await phone.ReceiveAnswersAsync(1))[0].Error);
+        host.Input.Focus = new FocusTarget(99, 98); // Alt+Tab with the PC's own keyboard.
+
+        await phone.TextAsync("the", back: 3, ctx: 1);
+        await phone.TextAsync(" more", ctx: 1);
+        await phone.TextAsync("new", ctx: 2);
+
+        Assert.Equal([KeyboardErrors.ContextChanged, KeyboardErrors.ContextChanged, null], (await phone.ReceiveAnswersAsync(3)).Select(a => a.Error));
+        Assert.Equal("tehnew", host.Input.Typed);
+    }
+
+    [Fact]
+    public async Task A_refused_edit_closes_its_context_so_nothing_computed_after_it_applies()
+    {
+        await using var host = await StartAsync();
+        var (phone, _, _) = await host.PairAsync();
+        await using var _ = phone;
+        host.Input.NextTextOutcome = TextInputOutcome.ElevatedTarget;
+
+        await phone.TextAsync("a", ctx: 1);
+        Assert.Equal("elevated_target", (await phone.ReceiveAnswersAsync(1))[0].Error);
+        host.Input.NextTextOutcome = TextInputOutcome.Sent;
+
+        await phone.TextAsync("b", back: 1, ctx: 1);
+        await phone.TextAsync("c", ctx: 2);
+
+        Assert.Equal([KeyboardErrors.ContextChanged, null], (await phone.ReceiveAnswersAsync(2)).Select(a => a.Error));
+        Assert.Equal("c", host.Input.Typed);
+    }
+
+    [Fact]
+    public async Task A_reconnected_phone_starts_its_contexts_again()
+    {
+        await using var host = await StartAsync();
+        var (first, deviceId, secret) = await host.PairAsync();
+        await first.TextAsync("a", ctx: 50);
+        Assert.Null((await first.ReceiveAnswersAsync(1))[0].Error);
+        await first.DisposeAsync();
+
+        await using var second = await host.AuthenticateAsync(deviceId, secret);
+        await second.TextAsync("b", ctx: 1);
+
+        Assert.Null((await second.ReceiveAnswersAsync(1))[0].Error);
+        Assert.Equal("ab", host.Input.Typed);
     }
 
     [Fact]
@@ -279,9 +428,8 @@ public sealed class KeyboardSessionTests : IDisposable
         await phone.HoldAsync("ctrl", "down");
 
         await phone.TextAsync("abc");
-        var refused = await phone.ReceiveAsync();
 
-        AssertRefused(refused, phone.LastSeq, "modifier_held");
+        Assert.Equal<(long, string?)>([(phone.LastSeq - 1, null), (phone.LastSeq, "modifier_held")], await phone.ReceiveAnswersAsync(2));
         Assert.Equal(string.Empty, host.Input.Typed);
     }
 
@@ -307,20 +455,6 @@ public sealed class KeyboardSessionTests : IDisposable
         Assert.DoesNotContain("CANARY", text.GetRawText(), StringComparison.Ordinal);
         Assert.DoesNotContain("KeyQ", key.GetRawText(), StringComparison.Ordinal);
         await PingPongAsync(phone); // The session stays.
-    }
-
-    [Fact]
-    public async Task Keyboard_input_that_was_typed_gets_no_reply()
-    {
-        await using var host = await StartAsync();
-        var (phone, _, _) = await host.PairAsync();
-        await using var _ = phone;
-
-        await phone.TextAsync("fine");
-        await phone.KeyAsync("Enter");
-
-        var next = await PingPongAsync(phone);
-        Assert.Equal("pong", next.GetProperty("type").GetString());
     }
 
     [Fact]
@@ -356,8 +490,8 @@ public sealed class KeyboardSessionTests : IDisposable
         await phone.KeyAsync("PrintScreen", ["win"]);
         await phone.HoldAsync("alt", "down");
         await phone.ActionAsync(["ctrl", "shift", "PageDown"]);
-        await phone.TextAsync("CANARY-refused");
-        await phone.ReceiveAsync(); // input.refused (Alt is held)
+        await phone.TextAsync("CANARY-refused", ctx: 2);
+        Assert.Equal("modifier_held", (await phone.ReceiveAnswersAsync(5))[^1].Error); // Alt is held.
         await phone.SendAsync(new { v = 1, type = "input.key", seq = phone.LastSeq + 1, key = "CANARYKey" }); // invalid: closes
 
         Assert.Equal(CloseCodes.ProtocolError, await phone.ReceiveCloseAsync());
@@ -365,25 +499,33 @@ public sealed class KeyboardSessionTests : IDisposable
         Assert.DoesNotContain(logger.Messages, m => m.Contains("PrintScreen", StringComparison.Ordinal) || m.Contains("PageDown", StringComparison.Ordinal));
     }
 
-    /// <summary>A TLS host that offers the keyboard (and the clipboard), unless <paramref name="configure"/> says otherwise.</summary>
+    /// <summary>A TLS host: it offers the keyboard and the clipboard, unless <paramref name="configure"/> says otherwise.</summary>
     private Task<HostHarness> StartAsync(Func<CompanionServerOptions, CompanionServerOptions>? configure = null, CapturingLoggerProvider? logger = null) =>
         HostHarness.StartAsync(
             o =>
             {
-                var secure = o with { Tls = _tls, Features = [Feature.Clipboard, Feature.Keyboard] };
+                var secure = o with { Tls = _tls };
                 return configure?.Invoke(secure) ?? secure;
             },
             logger);
 
     private static IEnumerable<string?> Features(PhoneClient phone) => phone.Ready.GetProperty("features").EnumerateArray().Select(f => f.GetString());
 
-    /// <summary>A ping and its pong: everything sent before has been applied.</summary>
+    /// <summary>A ping and its pong, skipping keyboard acknowledgements: everything sent before has been applied.</summary>
     private static async Task<JsonElement> PingPongAsync(PhoneClient phone)
     {
         await phone.PingAsync(7);
-        var pong = await phone.ReceiveAsync();
-        Assert.Equal("pong", pong.GetProperty("type").GetString());
-        return pong;
+        while (true)
+        {
+            var message = await phone.ReceiveAsync();
+            var type = message.GetProperty("type").GetString();
+            if (type == "pong")
+            {
+                return message;
+            }
+
+            Assert.Equal("input.ack", type);
+        }
     }
 
     private static async Task HoldAsync(HostHarness host, PhoneClient phone, params string[] modifiers)

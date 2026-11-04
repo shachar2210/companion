@@ -457,6 +457,145 @@ try {
     pass('no transferred text appeared in the host output')
   }
 
+  step('Keyboard mode')
+  // Chrome has no iPhone keyboard, so on the pages that ask for it (?fakeviewport, ?lab=layout) a
+  // stand-in for visualViewport plays back the geometry the owner's iPhone reported in S2 and S2b:
+  // 365-392 px visible after Safari scrolls 300-330 px, the emoji keyboard's 305 px, landscape's 69 px.
+  // Everything else (layout, focus, touches, typing, recording, saving) is the real code.
+  const { identifier: fakeViewport } = await cdp('Page.addScriptToEvaluateOnNewDocument', {
+    source: `(() => {
+      const query = new URLSearchParams(location.search)
+      if (!query.has('fakeviewport') && query.get('lab') !== 'layout') return
+      // The window's own size until the check sets one: read late, once the phone metrics apply.
+      const state = {}
+      const read = { width: () => state.width ?? innerWidth, height: () => state.height ?? innerHeight, offsetTop: () => state.offsetTop ?? 0 }
+      const fake = new EventTarget()
+      for (const key of ['width', 'height', 'offsetTop']) Object.defineProperty(fake, key, { get: read[key] })
+      Object.defineProperty(fake, 'pageTop', { get: read.offsetTop })
+      for (const key of ['offsetLeft', 'pageLeft']) Object.defineProperty(fake, key, { get: () => 0 })
+      Object.defineProperty(fake, 'scale', { get: () => 1 })
+      Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => fake })
+      window.__viewport = (next) => { Object.assign(state, next); fake.dispatchEvent(new Event('resize')); fake.dispatchEvent(new Event('scroll')) }
+    })()`,
+  })
+  await cdp('Page.navigate', { url: `${host.baseUrl}/?fakeviewport` })
+  await until("document.querySelector('.keyboard-toggle') !== null", 'the Keyboard button in the status bar')
+  await until(`${statusText}.startsWith('Connected')`, 'the page connected')
+  const kbCenter = (expression) => evaluate(`(() => { const r = (${expression}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+  const kbTap = async (expression) => {
+    const { x, y } = await kbCenter(expression)
+    await touch('touchStart', [[x, y]])
+    await touch('touchEnd', [])
+  }
+  const composeLine = "document.querySelector('.compose-field')"
+  const emptyLine = `${composeLine}.value === String.fromCharCode(0x200b)`
+  const stripKey = (label) => `[...document.querySelectorAll('.key-strip button')].find((b) => b.textContent.trim() === ${JSON.stringify(label)})`
+  const kbMark = host.output().length
+  const kbOutput = () => host.output().slice(kbMark)
+  const count = (text) => kbOutput().split(text).length - 1
+
+  await kbTap("document.querySelector('.keyboard-toggle')")
+  await until("document.querySelector('.keyboard-panel') !== null && document.querySelector('.button-bar') === null", 'keyboard mode in place of the mouse buttons')
+  if (!tls) {
+    if (!(await evaluate(`${composeLine}.readOnly && document.querySelector('.compose-placeholder')?.textContent.includes('HTTPS')`))) throw new Error('over HTTP the text field must be read-only and say typing needs HTTPS')
+    if (!(await evaluate(`${stripKey('Esc')}.disabled`))) throw new Error('over HTTP the strip keys must be disabled')
+    await kbTap("document.querySelector('.compose-done')")
+    await until("document.querySelector('.keyboard-panel') === null && document.querySelector('.button-bar') !== null", 'back to the full touchpad and its buttons')
+    if (kbOutput().includes('[dry-run] keyboard')) throw new Error('keyboard input reached the host over HTTP')
+    pass('over HTTP, keyboard mode opens but types nothing: the field is read-only and says typing needs HTTPS; Done returns to the touchpad')
+  } else {
+    await until(`document.activeElement === ${composeLine}`, 'the Keyboard button to give the text field the focus (on the iPhone, that opens the keyboard)')
+    await until("document.documentElement.dataset.typing === 'true'", 'the typing layout')
+    if (await evaluate(`${composeLine}.hasAttribute('autocorrect') || ${composeLine}.hasAttribute('spellcheck') || ${composeLine}.getAttribute('autocapitalize') !== 'off'`)) {
+      throw new Error("the text field must leave autocorrect to the iPhone's settings and turn auto-capitalization off")
+    }
+    // The owner's iPhone in S2b: 392 px visible after Safari scrolled 303 px.
+    await evaluate('window.__viewport({ height: 392, offsetTop: 303 })')
+    await until("Math.round(document.querySelector('.touchpad').getBoundingClientRect().height) === 280", 'a 280 px touchpad above the keyboard')
+    await screenshot('15-keyboard-typing.png')
+    pass('the Keyboard button opens keyboard mode with the field focused; pinned above the keyboard, the touchpad gets the 280 px left of 392')
+
+    await until("document.querySelector('.compose-placeholder')?.textContent === 'Type for the PC'", 'the empty line to show its hint')
+    await cdp('Input.insertText', { text: 'Hello שלום 👋' })
+    await host.waitFor(() => kbOutput().includes('[dry-run] keyboard: 0 backspace(s), 13 character(s)'), 'the typed text on the PC')
+    await until("document.querySelector('.compose-placeholder') === null", 'the hint to go away while the line has text')
+    await cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 })
+    await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Backspace', code: 'Backspace', windowsVirtualKeyCode: 8 })
+    await host.waitFor(() => kbOutput().includes('[dry-run] keyboard: 1 backspace(s), 0 character(s)'), 'one Backspace for the whole emoji')
+    pass('typing goes to the PC as Unicode (Hebrew and emoji), and one Backspace removes a whole emoji')
+
+    await kbTap(stripKey('←'))
+    await host.waitFor(() => count('[dry-run] keyboard: 1 shortcut(s), 1 key press(es)') >= 1, 'the arrow key on the PC')
+    if (!(await evaluate(`document.activeElement === ${composeLine} && ${emptyLine}`))) throw new Error('a strip key must keep the focus and start the line over')
+    await kbTap(stripKey('Ctrl'))
+    await until(`${stripKey('Ctrl')}.dataset.latch === 'once'`, 'Ctrl latched for the next key')
+    await cdp('Input.insertText', { text: 'c' })
+    await host.waitFor(() => count('[dry-run] keyboard: 1 shortcut(s), 1 key press(es)') >= 2, 'Ctrl+C as a shortcut')
+    if (!(await evaluate(emptyLine))) throw new Error('the letter typed with Ctrl latched must not become text')
+    if (await evaluate(`${stripKey('Ctrl')}.dataset.latch !== 'off'`)) throw new Error('a one-shot Ctrl must end after one key')
+    pass('strip keys keep the field focused; Ctrl tapped then "c" on the keyboard is Ctrl+C, never text')
+
+    await kbTap("document.querySelector('.compose-more')")
+    await until("document.querySelector('.keyboard-more') !== null", 'the More sheet over the touchpad')
+    await screenshot('16-keyboard-more.png')
+    await colorScheme('dark')
+    await screenshot('16b-keyboard-more-dark.png')
+    await colorScheme('light')
+    await kbTap(`[...document.querySelectorAll('.keyboard-more button')].find((b) => b.textContent.trim() === 'Select all')`)
+    await host.waitFor(() => count('[dry-run] keyboard: 1 shortcut(s), 1 key press(es)') >= 3, 'Select all on the PC')
+    await kbTap("[...document.querySelectorAll('.keyboard-more-tab')].find((b) => b.textContent.trim() === 'F1–F12')")
+    await kbTap("[...document.querySelectorAll('.keyboard-more button')].find((b) => b.textContent.trim() === 'F5')")
+    await host.waitFor(() => count('[dry-run] keyboard: 1 shortcut(s), 1 key press(es)') >= 4, 'F5 on the PC')
+    await kbTap("document.querySelector('.keyboard-more-close')")
+    await until("document.querySelector('.keyboard-more') === null", 'the sheet to close')
+    if (!(await evaluate(`document.activeElement === ${composeLine}`))) throw new Error('the More sheet must keep the field focused')
+    pass('the More sheet runs shortcuts and F-keys over the touchpad, and the field keeps the focus')
+
+    await cdp('Input.insertText', { text: 'ok' })
+    await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' })
+    await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
+    await host.waitFor(() => kbOutput().includes('[dry-run] keyboard: 0 backspace(s), 1 character(s)'), 'Return as Enter on the PC')
+    await until(emptyLine, 'the line to start over after Return')
+    await cdp('Input.insertText', { text: 'teh' })
+    // What closed the iPhone keyboard in S2b is the mouse emulation after a tap: the pad cancels it.
+    await evaluate(`(() => {
+      window.__padDefaults = []
+      for (const type of ['touchend', 'mousedown']) document.addEventListener(type, (e) => { if (e.target.closest?.('.touchpad')) window.__padDefaults.push(type + ':' + e.defaultPrevented) })
+    })()`)
+    const kbPad = await center('.touchpad')
+    await touch('touchStart', [[kbPad.x, kbPad.y]])
+    await touch('touchEnd', [])
+    await host.waitFor(() => kbOutput().includes('[dry-run] left up'), 'the touchpad click')
+    if (!(await evaluate(`document.activeElement === ${composeLine} && ${emptyLine}`))) throw new Error('a touchpad tap must keep the field focused (in Chrome) and start the line over')
+    const padDefaults = await evaluate('window.__padDefaults')
+    if (!padDefaults.includes('touchend:true') || padDefaults.some((entry) => entry.endsWith(':false'))) throw new Error(`the pad must cancel the tap's mouse emulation, saw ${JSON.stringify(padDefaults)}`)
+    pass('Return is Enter on the PC; a touchpad click starts the line over (a late correction can never delete where the click went) and cancels the mouse emulation that closed the iPhone keyboard in S2b')
+
+    // If a tap still closes the keyboard on the iPhone: keyboard mode stays, and one tap on the field reopens it.
+    await evaluate(`${composeLine}.blur()`)
+    await evaluate('window.__viewport({ height: undefined, offsetTop: 0 })')
+    await until("document.documentElement.dataset.typing === undefined && document.querySelector('.keyboard-panel') !== null && document.querySelector('.button-bar') === null", 'keyboard mode to stay, unpinned, when the keyboard closes')
+    if (!(await evaluate(`${emptyLine} && !${composeLine}.readOnly && document.querySelector('.compose-placeholder')?.textContent === 'Type for the PC'`))) {
+      throw new Error('the line must start over when the keyboard closes, ready to type again, with its hint')
+    }
+    await screenshot('17-keyboard-reopen.png')
+    await colorScheme('dark')
+    await screenshot('17b-keyboard-reopen-dark.png')
+    await colorScheme('light')
+    await kbTap(composeLine)
+    await until(`document.activeElement === ${composeLine} && document.documentElement.dataset.typing === 'true'`, 'one tap on the field to bring the typing layout back')
+    await evaluate('window.__viewport({ height: 392, offsetTop: 303 })')
+    await until("Math.round(document.querySelector('.touchpad').getBoundingClientRect().height) === 280", 'the compact touchpad again')
+    pass('when the keyboard closes, keyboard mode stays with the full-height touchpad and the field; one tap on the field brings the keyboard back')
+
+    await kbTap("document.querySelector('.compose-done')")
+    await until("document.querySelector('.keyboard-panel') === null && document.querySelector('.button-bar') !== null && document.documentElement.dataset.typing === undefined", 'back to the full touchpad and its buttons')
+    if (await evaluate("document.querySelector('.keyboard-notice') !== null")) throw new Error('nothing should have been refused')
+    if (/Hello|שלום|teh/.test(host.output())) throw new Error('typed text appeared in the host output')
+    await screenshot('18-keyboard-done.png')
+    pass('Done returns to the full touchpad and the mouse buttons; no notice, and no typed text in the host output')
+  }
+
   step('Keyboard lab (S2, development only: ?lab)')
   await cdp('Page.navigate', { url: `${host.baseUrl}/?lab` })
   await until("document.querySelector('.lab-panel') !== null && document.querySelector('.touchpad') !== null", 'the keyboard lab below the touchpad')
@@ -520,24 +659,6 @@ try {
   }
 
   step('Layout test (S2b, development only: ?lab=layout)')
-  // Chrome has no iPhone keyboard, so on this page only, a stand-in for visualViewport plays back the
-  // geometry S2 recorded: 365 px visible after Safari scrolls 330 px, the emoji keyboard's 305 px,
-  // landscape's 69 px. Everything else (layout, focus, touches, recording, saving) is the real code.
-  const { identifier: fakeViewport } = await cdp('Page.addScriptToEvaluateOnNewDocument', {
-    source: `(() => {
-      if (new URLSearchParams(location.search).get('lab') !== 'layout') return
-      // The window's own size until the check sets one: read late, once the phone metrics apply.
-      const state = {}
-      const read = { width: () => state.width ?? innerWidth, height: () => state.height ?? innerHeight, offsetTop: () => state.offsetTop ?? 0 }
-      const fake = new EventTarget()
-      for (const key of ['width', 'height', 'offsetTop']) Object.defineProperty(fake, key, { get: read[key] })
-      Object.defineProperty(fake, 'pageTop', { get: read.offsetTop })
-      for (const key of ['offsetLeft', 'pageLeft']) Object.defineProperty(fake, key, { get: () => 0 })
-      Object.defineProperty(fake, 'scale', { get: () => 1 })
-      Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => fake })
-      window.__viewport = (next) => { Object.assign(state, next); fake.dispatchEvent(new Event('resize')); fake.dispatchEvent(new Event('scroll')) }
-    })()`,
-  })
   await cdp('Page.navigate', { url: `${host.baseUrl}/?lab=layout` })
   await until("document.querySelector('.layout-lab') !== null && document.querySelector('.touchpad') !== null", 'the layout test below the touchpad')
   await until(`${statusText}.startsWith('Connected')`, 'the layout test page connected')

@@ -138,6 +138,11 @@ internal sealed class RecordingInputController : IInputController
         _events.Enqueue($"mods {string.Join('+', KeyTable.Each(modifiers).Select(KeyTable.NameOf))} {state.ToString().ToLowerInvariant()}{(masked ? " masked" : string.Empty)}");
         return true;
     }
+
+    /// <summary>Where keyboard input would go; a test changes it to play a window switch on the PC.</summary>
+    public FocusTarget Focus { get; set; } = new(10, 11);
+
+    public FocusTarget CurrentFocus() => Focus;
 }
 
 /// <summary>A clock that only moves when the test says so.</summary>
@@ -330,8 +335,8 @@ internal sealed class PhoneClient : IAsyncDisposable
     public Task PingAsync(double t) => SendAsync(new { v = 1, type = "ping", t });
 
     /// <summary><c>input.text</c>, escaped as the phone's JSON.stringify does (raw UTF-8 for Hebrew and emoji).</summary>
-    public Task TextAsync(string text, int back = 0) =>
-        SendRawAsync(JsonSerializer.Serialize(new { v = 1, type = "input.text", seq = ++_seq, back, text }, PhoneJson));
+    public Task TextAsync(string text, int back = 0, int ctx = 1) =>
+        SendRawAsync(JsonSerializer.Serialize(new { v = 1, type = "input.text", seq = ++_seq, ctx, back, text }, PhoneJson));
 
     public Task KeyAsync(string key, string[]? mods = null, int repeat = 1) =>
         SendAsync(new { v = 1, type = "input.key", seq = ++_seq, key, mods = mods ?? [], repeat });
@@ -367,6 +372,24 @@ internal sealed class PhoneClient : IAsyncDisposable
         }
 
         return _socket.SendAsync(frame.WrittenMemory, WebSocketMessageType.Text, true, TestContext.Current.CancellationToken).AsTask();
+    }
+
+    /// <summary>
+    /// The host's answers to keyboard input (<c>input.ack</c> or <c>input.refused</c>), <paramref name="count"/> of
+    /// them in order, as (seq, error) with a null error for an ack. Fails on anything else.
+    /// </summary>
+    public async Task<List<(long Seq, string? Error)>> ReceiveAnswersAsync(int count)
+    {
+        var answers = new List<(long, string?)>();
+        while (answers.Count < count)
+        {
+            var message = await ReceiveAsync();
+            var kind = message.GetProperty("type").GetString();
+            Assert.True(kind is "input.ack" or "input.refused", $"unexpected {kind}");
+            answers.Add((message.GetProperty("seq").GetInt64(), kind == "input.refused" ? message.GetProperty("error").GetString() : null));
+        }
+
+        return answers;
     }
 
     /// <summary>Receives messages until one of <paramref name="type"/>, skipping transfer acknowledgements and results.</summary>

@@ -1,8 +1,10 @@
 # S2 results: what iPhone Safari delivers, and the approved text capture
 
-Status: **findings complete; capture design approved with safeguards, layout approved for a device
-experiment (S2b)** (owner, 2026-11-04; branch `m1.2-keyboard`). The capture is not built yet. The S2b
-layout prototype is ready for the owner's iPhone run: [s2b-layout-test.md](s2b-layout-test.md).
+Status: **findings complete; capture design approved with safeguards** (owner, 2026-11-04; branch
+`m1.2-keyboard`). **S2b was run on the owner's iPhone the same day** ([results](s2b-layout-test.md#results-2026-11-04)).
+**The capture and the keyboard UI are built** and await the owner's device test
+([m1.2-keyboard.md](m1.2-keyboard.md)). Where the built version differs from this design, it says
+so in [Built differently](#built-differently-2026-11-04).
 
 ## Owner decisions (2026-11-04)
 
@@ -120,16 +122,27 @@ only:
 
 | Question | Why it matters | How to settle it |
 |---|---|---|
-| Does touching the pad (move, tap, scroll, pinch) keep the keyboard open? | Decides between a compact pad above the keyboard and a keyboard/touchpad toggle | S2b (below) |
-| Does the layout stay stable while it follows the visible area? | Safari scrolls 0.1–0.5 s after focus; a box that follows it might jump | S2b |
-| Do the strip keys keep the keyboard open? | Only "Reset field" is verified (scenario 16); they use the same handler | S2b |
-| Does `focus()` from a button open the keyboard? | Needed if the ⌨ button opens the keyboard directly, rather than a tap on the compose line | S2b |
+| Does touching the pad (move, tap, scroll, pinch) keep the keyboard open? | Decides between a compact pad above the keyboard and a keyboard/touchpad toggle | **S2b:** moves, two-finger touches and a long press kept it open; a quick tap closed it. Keyboard mode keeps the compact pad and cancels the tap's mouse emulation, which is unverified on the device. If a tap still closes the keyboard, one tap on the field reopens it |
+| Does the layout stay stable while it follows the visible area? | Safari scrolls 0.1–0.5 s after focus; a box that follows it might jump | **S2b recording:** the layout followed every change, including the emoji keyboard's animation. Your yes/no answers weren't saved, and you found the prototype not polished |
+| Do the strip keys keep the keyboard open? | Only "Reset field" is verified (scenario 16); they use the same handler | **S2b:** the key tapped while typing (Esc) kept it open |
+| Does `focus()` from a button open the keyboard? | Needed if the ⌨ button opens the keyboard directly, rather than a tap on the compose line | **Not tried in S2b.** Keyboard mode's ⌨ button focuses the field within the tap; your device test checks it. A tap on the field always works |
 | Dictation | Skipped. Reconciliation converges whatever dictation sends, but how revisions look on the PC is unknown | Documented as untested for M1.2 (owner); tested later |
 | Composition (Japanese, Chinese), undo gestures, Return in a single-line field | Optional scenarios, skipped | Not needed by the design: it uses a `<textarea>`, holds sending while composing and reconciles undo like any other edit |
 | What Backspace deletes in Windows apps for emoji, flags and combining characters | `back` counts graphemes, as iOS deletes them; an app that deletes per code point would leave part of an emoji behind | S3, the opt-in Windows test in an isolated window, run with the owner's permission **before this part is finalized** (owner requirement) |
 | Why the open keyboard's visible height went from 392 to 365 px between sessions | Probably a keyboard setting changed while Safari was in the background (scenario 4) | Not needed: the layout uses the live height |
 
-## Text capture (approved 2026-11-04 with safeguards; not built yet)
+## Text capture (approved 2026-11-04 with safeguards; built)
+
+### Built differently (2026-11-04)
+
+The capture is built as designed below, with these differences:
+
+| Design | Built | Why |
+|---|---|---|
+| At most 16 edits awaiting an answer; reset after 2 s without one | **48 messages; 3 s** | Neither number protects anything: the PC refuses every edit of a closed context, whatever the phone's window. They only decide when the phone gives up. Smaller values would restart the line during a short Wi-Fi stall while typing fast (S2's peak was 11 messages per second), and a restart loses the word iOS would still correct |
+| The line resets after the next space once `sent` passes about 200 characters | **Trimmed:** past 240 UTF-16 units, right after a space with the caret at the end, the line keeps its last words (about 80 units) | iOS keeps context for corrections. Nothing changes on the PC: the trimmed text stays there, outside the line |
+| ⌄ next to the compose line closes the keyboard | **⋯ (More) and Done:** Done leaves keyboard mode for the full touchpad and mouse buttons | Done is the predictable way back that you asked for. Safari's own keyboard dismissal still just closes the keyboard, and one tap on the field reopens it |
+| The host closes the context on a button press | On **any mouse button change** (press or release) and on a drag start | Simpler, and stricter |
 
 ### The compose line
 
@@ -227,10 +240,10 @@ Backspace after that still works, through the sentinel.
 |---|---|---|
 | Grapheme clusters: emoji, flags, combining characters, surrogate pairs | The common prefix is cut back to a grapheme boundary of both texts (`Intl.Segmenter`); `back` counts graphemes; text is never split inside a surrogate pair or a cluster (`planEdit` already guarantees the pair rule) | Unit tests with 👍🏻, 👨‍👩‍👧, 🇮🇱, 1️⃣, e + U+0301, Hebrew with niqqud, 𝒜, plus the replayed S2 fixtures |
 | No assumption that one Windows Backspace deletes one UTF-16 unit | `back` is a grapheme count, never a unit count. What each Windows app actually deletes per Backspace is measured before this is finalized | S3: Notepad, Word, Chrome/Edge, VS Code, Windows Terminal and a classic edit control, in an isolated window, run only with the owner's permission. If an app deletes less than a grapheme, the rule is revised then, not guessed now |
-| Edits ordered and acknowledged | The host applies keyboard messages on the receive loop in `seq` order and answers **every** keyboard message exactly once, in order: a new `input.ack {seq}` when applied, or `input.refused {seq, error}`. The phone keeps sent-but-unanswered edits as *pending* and allows at most 16 in flight | Contract fixtures; host tests for one answer per message, in order; client tests for the pending window |
-| A rejected edit resets safely, with no optimistic state | `sent` is only provisional. Each of these discards the context instead of assuming the PC has the text: a refusal, no answer within 2 s, more than 16 pending edits, a disconnection, a reset. The compose line empties and the next edit opens a new context with `back 0`. Nothing is retried or replayed | Client tests for each trigger; a host test that edits of a refused context stay refused |
-| No stale edit after a focus or window change, a touchpad click, a shortcut, a disconnection or a reset | Both sides end the context. **The phone** resets on a click, a key or shortcut, a blur or a disconnection. **The host** closes the context whenever it applies anything that can move the caret or change text outside it: a button press, `input.key`, `action.run`, `input.key_hold`, `input.release_all`, Paste in PC app or Type it, the session's end, or a change of foreground window. A closed context's edits are refused with `context_changed` | Host tests, one per closing event; a test that a later context still works |
-| Windows emoji deletion tested before finalizing | See the second row: S3 before the `back` rule is final | S3 report |
+| Edits ordered and acknowledged | The host applies keyboard messages on the receive loop in `seq` order and answers **every** keyboard message exactly once, in order: a new `input.ack {seq}` when applied, or `input.refused {seq, error}`. The phone keeps sent-but-unanswered messages as *pending* and allows at most 48 in flight | Contract fixtures; `KeyboardSessionTests.Every_keyboard_message_gets_exactly_one_answer_in_order_with_its_seq_only`; `keyboardController.test.ts` (pending window) |
+| A rejected edit resets safely, with no optimistic state | `sent` is only provisional. Each of these discards the context instead of assuming the PC has the text: a refusal in the current context, no answer within 3 s, more than 48 pending messages, a disconnection, a reset. The compose line empties and the next edit opens a new context with `back 0`. Nothing is retried or replayed | `keyboardController.test.ts`, one test per trigger; `KeyboardDispatchTests.A_refused_edit_closes_its_context…`; `KeyboardSessionTests.A_refused_edit_closes_its_context…` |
+| No stale edit after a focus or window change, a touchpad click, a shortcut, a disconnection or a reset | Both sides end the context. **The phone** resets on a click or drag, a key or shortcut, a hold, Return, a blur or a disconnection. **The host** closes the context whenever it applies anything that can move the caret or change text outside it: any mouse button change or drag start, `input.key`, `action.run`, `input.key_hold`, `input.release_all`, Paste in PC app or Type it, the session's end, or a change of foreground window or focused control. A closed context's edits are refused with `context_changed` | `KeyboardDispatchTests.Anything_that_can_move_the_caret_closes_the_context`, `…focused_window_or_control…`; `KeyboardSessionTests.A_late_correction_after_a_click_key_or_shortcut_never_deletes_on_the_PC` (one case per closing message), `…window_switch…`, `…reconnected_phone…`; browser check |
+| Windows emoji deletion tested before finalizing | See the second row: S3 before the `back` rule is final | **Not run yet:** S3 needs your permission. Until then, the manual checklist covers it ([iphone-safari-test-checklist.md](iphone-safari-test-checklist.md#8g-keyboard-m12)) |
 
 ### Modifiers with the iOS keyboard
 
@@ -257,7 +270,11 @@ Backspace after that still works, through the sentinel.
 - **Not connected:** the compose line is read-only and empty, and nothing is queued.
 - **Logging:** nothing here logs text or key names. The dry run prints counts.
 
-## Layout (approved for the S2b device experiment)
+## Layout (S2b run 2026-11-04; built as keyboard mode)
+
+The compact touchpad stays: in S2b, moving, scrolling and pinching on it kept the keyboard open. The
+diagram is the S2b prototype. In keyboard mode, ⋯ (More) and Done replace ⌄
+([Built differently](#built-differently-2026-11-04)).
 
 ### Keyboard open, portrait: compact touchpad above the keyboard
 
@@ -294,38 +311,43 @@ that height.
 - **Focus:** the compose line is the only focusable control.
   - Strip keys, latches, shortcuts and the status buttons act on `pointerdown`, cancel it and have
     `tabIndex -1`. That is the pattern that kept the keyboard open in scenario 16.
-  - The touchpad already cancels `pointerdown`. Whether that also keeps the keyboard open is S2b's main
-    question.
+  - The touchpad already cancels `pointerdown`. Whether that also keeps the keyboard open was S2b's
+    main question. **Answer:** not for a quick tap. iOS emulates a mouse press after a tap, and the
+    press took the focus. Keyboard mode's touchpad now cancels that emulation (`touchend` and
+    `mousedown`), as the strip keys do. Whether this keeps the keyboard open on the iPhone is for your
+    device test.
 
 ### Keyboard closed: full touchpad, one tap back
 
 - **Layout:** the normal layout, with the full pad.
 - **Reopening the keyboard:** the keyboard panel stays where the mouse buttons were, like Transfer, with
-  the compose line in it. One tap on the compose line reopens the keyboard. ⌨ in the status bar shows or
-  hides the panel.
-- **Closing the keyboard:** "⌄ Pad", and Safari's own Done and ⌄, all blur the compose line.
+  the compose line in it. One tap on the compose line reopens the keyboard. ⌨ in the status bar enters
+  or leaves keyboard mode.
+- **Closing the keyboard:** Safari's own keyboard dismissal blurs the compose line, and keyboard mode
+  stays. **Done** leaves keyboard mode.
   - The pad grows back after the keyboard's closing animation (up to about 0.5 s).
   - The compose line resets.
 
 ### Fallback: if the pad can't be used with the keyboard open
 
-If S2b shows that touching the pad closes the keyboard:
-- Typing mode drops the pad and gives its space to the strip and a shortcut row.
-- "⌄ Pad" and the compose line switch between the two, one tap each.
-- Re-focusing the field after a pad touch isn't an option: the keyboard would flicker.
+S2b showed that moves, scrolls and pinches keep the keyboard open; only a quick tap closed it. So
+the compact pad stays, and the tap is handled like this:
+- The pad cancels the tap's mouse emulation (above).
+- If a tap still closes the keyboard on the iPhone, the full touchpad comes back with the compose line
+  under it, and one tap on the line reopens the keyboard.
+- Re-focusing the field from code after a pad touch isn't an option: the keyboard would flicker.
 
 ## Next steps
 
-1. **S2b, the layout prototype** (development only): the real typing layout with the live touchpad, a
-   compose line that types nothing on the PC, test strip keys, and the keyboard open/close controls.
-   Its result decides between the compact pad and the one-tap toggle. **Built**; instructions:
-   [s2b-layout-test.md](s2b-layout-test.md).
-2. **After S2b:**
-   1. Protocol: `ctx`, `input.ack` and `context_changed`, fixtures first, with the host's context
-      closing, the foreground check and tests.
-   2. The compose-line reconciler as a pure module, with unit tests for every rule and safeguard above.
-      The curated S2 fixtures are replayed through it.
-   3. The keyboard panel: layout, strip, latches, shortcuts and settings, with browser-check coverage.
-   4. S3, the opt-in Windows test (emoji and Backspace), only with your permission and before the `back`
-      rule is final.
-   5. Grant `keyboard`, your device test, then the merge into `main`.
+1. ~~S2b, the layout prototype~~: run on 2026-11-04 ([results](s2b-layout-test.md#results-2026-11-04)).
+2. After S2b, **built on the branch**:
+   1. protocol `ctx`, `input.ack` and `context_changed`, with the host's context closing and the
+      focus check;
+   2. the compose-line reconciler (`compose.ts`), with the curated S2 fixtures replayed through it;
+   3. keyboard mode, with browser-check coverage;
+   4. `keyboard` granted over HTTPS.
+3. **Next:**
+   1. your device test ([checklist](iphone-safari-test-checklist.md#8g-keyboard-m12));
+   2. S3, the opt-in Windows test (emoji and Backspace), only with your permission and before the
+      `back` rule is final;
+   3. then the merge into `main`.

@@ -54,6 +54,13 @@ export class ModifierLatches {
     this.set(next)
   }
 
+  /** One modifier off (it is now held on the PC instead). */
+  unlatch(modifier: Modifier): void {
+    if (this.latches[modifier] === 'off') return
+    if (this.lastTap?.modifier === modifier) this.lastTap = null
+    this.set({ ...this.latches, [modifier]: 'off' })
+  }
+
   /** Everything off: the session ended, or the keyboard closed. */
   clear(): void {
     this.lastTap = null

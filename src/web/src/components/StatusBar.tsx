@@ -10,10 +10,13 @@ interface StatusBarProps {
   transferOpen: boolean
   /** Opens or closes the Transfer panel; without it (the keyboard lab) the button is hidden. */
   onToggleTransfer?: () => void
+  keyboardOpen?: boolean
+  /** Enters or leaves keyboard mode; without it (the labs) the button is hidden. */
+  onToggleKeyboard?: () => void
   onOpenSettings: () => void
 }
 
-export function StatusBar({ snapshot, showLatency, diagnosticEvents, transferOpen, onToggleTransfer, onOpenSettings }: StatusBarProps) {
+export function StatusBar({ snapshot, showLatency, diagnosticEvents, transferOpen, onToggleTransfer, keyboardOpen = false, onToggleKeyboard, onOpenSettings }: StatusBarProps) {
   const { status, latency } = snapshot
   const link = transport(location.protocol)
   return (
@@ -38,6 +41,16 @@ export function StatusBar({ snapshot, showLatency, diagnosticEvents, transferOpe
       <span className="dev-badge" data-secure={link.secure} title={link.description}>
         {link.badge}
       </span>
+      {onToggleKeyboard && (
+        <button type="button" className="icon-button keyboard-toggle" aria-label="Keyboard" aria-expanded={keyboardOpen} onClick={onToggleKeyboard}>
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M4 6h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2zm0 2v8h16V8H4zm2 1.5h2v2H6v-2zm3.5 0h2v2h-2v-2zm3.5 0h2v2h-2v-2zm3.5 0h2v2h-2v-2zM6 13h2v1.5H6V13zm3.5 0h5v1.5h-5V13zm6.5 0h2v1.5h-2V13z"
+            />
+          </svg>
+        </button>
+      )}
       {onToggleTransfer && (
         <button
           type="button"

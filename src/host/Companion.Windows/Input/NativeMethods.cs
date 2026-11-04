@@ -43,6 +43,28 @@ internal static partial class NativeMethods
     [LibraryImport("user32.dll")]
     public static partial uint GetWindowThreadProcessId(nint window, out uint processId);
 
+    /// <summary>GUITHREADINFO (winuser.h): which window of a GUI thread is active and which has the keyboard focus.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct GuiThreadInfo
+    {
+        public uint Size;
+        public uint Flags;
+        public nint Active;
+        public nint Focus;
+        public nint Capture;
+        public nint MenuOwner;
+        public nint MoveSize;
+        public nint Caret;
+        public int CaretLeft;
+        public int CaretTop;
+        public int CaretRight;
+        public int CaretBottom;
+    }
+
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static partial bool GetGUIThreadInfo(uint threadId, ref GuiThreadInfo info);
+
     public const uint ProcessQueryLimitedInformation = 0x1000;
     public const uint TokenQuery = 0x0008;
     public const int TokenIntegrityLevel = 25;

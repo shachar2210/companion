@@ -2,7 +2,7 @@
 // exists (see docs/development.md). Usage: node scripts/dotnet.mjs <dotnet arguments>
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export const root = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -24,7 +24,12 @@ export function buildWebClient() {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const { command, env } = resolveDotnet()
-  const result = spawnSync(command, process.argv.slice(2), { stdio: 'inherit', cwd: root, env })
+  const args = process.argv.slice(2)
+  // COMPANION_CHECK_ARTIFACTS=<dir>: build and test outside bin/ and obj/ (see testHost.mjs), so a host
+  // the owner is running keeps its files.
+  const isolated = process.env.COMPANION_CHECK_ARTIFACTS
+  if (isolated && (args[0] === 'build' || args[0] === 'test') && !args.includes('--artifacts-path')) args.push('--artifacts-path', resolve(isolated))
+  const result = spawnSync(command, args, { stdio: 'inherit', cwd: root, env })
   if (result.error) {
     console.error(`Could not run ${command}: ${result.error.message}`)
     console.error('Install the .NET 10 SDK (see docs/development.md).')

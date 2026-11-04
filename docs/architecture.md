@@ -130,7 +130,7 @@ decides. `InputDispatcher` serializes all injection behind one lock (SendInput i
 | Win32 clipboard on its own thread (M1.1) | No WinForms/WPF dependency; an owner window is required for writes, and continuous message pumping keeps other apps from waiting on us. | — |
 | Text sent to the PC is kept out of clipboard history (M1.1) | It may be a password from the phone; the user chose to send it, not to keep it in Win+V history or synced devices. | Owner may prefer history; one line to change. |
 | Keyboard input on the receive loop, one `SendInput` batch per message (M1.2) | Text, keys and clicks reach the PC in the order sent; a batch can't be interleaved and leaves nothing held. Batches stay ≤ 256 events. | — |
-| `keyboard` built but not granted yet (M1.2) | No half-finished feature in `session.ready`; host tests opt in through an internal option. | Granted when the phone's keyboard ships, after S2. |
+| Typing as a reconciled line with edit contexts and answers (M1.2) | Safari reports the field's value reliably but not its event types (S2). Diffing the value against what was sent survives autocorrect and predictions. Contexts and answers keep a late correction from deleting text the phone never typed. | One Backspace per grapheme cluster until S3 measures the Windows apps. |
 | Get, then Copy (two taps) on the phone (M1.1) | Safari allows clipboard writes only inside a tap; fetching inside the same tap needs `ClipboardItem` with a promise, which is less predictable. | A one-tap "Get and copy" later. |
 
 ## Verifiable technical risks

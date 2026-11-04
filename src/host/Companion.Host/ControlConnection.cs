@@ -359,7 +359,7 @@ public sealed class ControlConnection : ITransferChannel
                 break;
             case TextInputMessage text:
                 _keysInjecting?.Invoke();
-                keyboard = lease.Edit(text.Back, text.Text);
+                keyboard = lease.Edit(text.Ctx, text.Back, text.Text);
                 break;
             case KeyMessage key:
                 _keysInjecting?.Invoke();
@@ -368,6 +368,7 @@ public sealed class ControlConnection : ITransferChannel
             case KeyHoldMessage hold:
                 _keysInjecting?.Invoke();
                 lease.SetModifier(hold.Modifier, hold.State);
+                keyboard = lease.IsActive ? TextInputOutcome.Sent : TextInputOutcome.Failed;
                 break;
             case ActionRunMessage run:
                 _keysInjecting?.Invoke();
@@ -379,9 +380,17 @@ public sealed class ControlConnection : ITransferChannel
                 break;
         }
 
-        if (keyboard is { } outcome && TransferSession.Code(outcome) is { } code)
+        // Every keyboard message gets exactly one answer, in order: applied, or refused with a code.
+        if (keyboard is { } outcome)
         {
-            await SendAsync(new InputRefusedMessage(input.Seq, code), Json.InputRefusedMessage);
+            if (KeyboardErrors.Code(outcome) is { } code)
+            {
+                await SendAsync(new InputRefusedMessage(input.Seq, code), Json.InputRefusedMessage);
+            }
+            else
+            {
+                await SendAsync(new InputAckMessage(input.Seq), Json.InputAckMessage);
+            }
         }
     }
 

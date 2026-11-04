@@ -3,17 +3,21 @@ import catalog from '../../shared/actions/catalog-v1.json'
 import fixtures from '../../shared/protocol/fixtures/protocol-v1.json'
 import { CATALOG, CATALOG_GROUPS, catalogEntry, catalogGroup } from './actions'
 import {
+  KEYBOARD_ERRORS,
   KEY_NAMES,
   MAX_BACK,
   MAX_CHORDS,
+  MAX_CONTEXT,
   MAX_KEY_REPEAT,
   MAX_TEXT_UNITS,
   MODIFIERS,
+  graphemes,
   isAction,
   isChord,
   isKeyName,
   isModifier,
   isTypeable,
+  keyForCharacter,
   orderModifiers,
   planEdit,
   typeableText,
@@ -46,6 +50,8 @@ describe('keyboard contract (protocol fixtures, "keyboard")', () => {
     expect(MAX_BACK).toBe(fixtures.keyboard.maxBack)
     expect(MAX_KEY_REPEAT).toBe(fixtures.keyboard.maxRepeat)
     expect(MAX_CHORDS).toBe(fixtures.keyboard.maxChords)
+    expect(MAX_CONTEXT).toBe(fixtures.keyboard.maxContext)
+    expect(KEYBOARD_ERRORS).toEqual(fixtures.keyboard.errors)
   })
 
   it('accepts every valid action the host accepts', () => {
@@ -77,6 +83,43 @@ describe('keyboard contract (protocol fixtures, "keyboard")', () => {
       const found = cases('invalid', 'input.text').find((c) => c.name === name)!
       expect(isTypeable(String(found.message.text)), name).toBe(false)
     }
+  })
+})
+
+describe('grapheme clusters', () => {
+  it('keep emoji sequences, flags, keycaps, combining marks and niqqud whole', () => {
+    expect(graphemes('a👍🏻b')).toEqual(['a', '👍🏻', 'b'])
+    expect(graphemes('🇮🇱👨‍👩‍👧1️⃣')).toEqual(['🇮🇱', '👨‍👩‍👧', '1️⃣'])
+    expect(graphemes('café')).toEqual(['c', 'a', 'f', 'é'])
+    expect(graphemes('שָׁלוֹם')).toHaveLength(4)
+    expect(graphemes('𝒜𝒜')).toEqual(['𝒜', '𝒜'])
+  })
+})
+
+describe('shortcuts typed on the iOS keyboard', () => {
+  it('map letters, digits and punctuation to their keys, with Shift for capitals and shifted symbols', () => {
+    expect(keyForCharacter('c')).toEqual({ key: 'KeyC', shift: false })
+    expect(keyForCharacter('T')).toEqual({ key: 'KeyT', shift: true })
+    expect(keyForCharacter('7')).toEqual({ key: 'Digit7', shift: false })
+    expect(keyForCharacter('/')).toEqual({ key: 'Slash', shift: false })
+    expect(keyForCharacter('?')).toEqual({ key: 'Slash', shift: true })
+    expect(keyForCharacter('+')).toEqual({ key: 'Equal', shift: true })
+    expect(keyForCharacter(' ')).toEqual({ key: 'Space', shift: false })
+  })
+
+  it('map Hebrew letters to their place on a standard Israeli keyboard', () => {
+    expect(keyForCharacter('ב')).toEqual({ key: 'KeyC', shift: false }) // Ctrl+ב copies.
+    expect(keyForCharacter('ה')).toEqual({ key: 'KeyV', shift: false }) // Ctrl+ה pastes.
+    expect(keyForCharacter('ז')).toEqual({ key: 'KeyZ', shift: false }) // Ctrl+ז undoes.
+    expect(keyForCharacter('ש')).toEqual({ key: 'KeyA', shift: false }) // Ctrl+ש selects all.
+    expect(keyForCharacter('ת')).toEqual({ key: 'Comma', shift: false })
+    const letters = 'אבגדהוזחטיכךלמםנןסעפףצץקרשת'
+    expect([...letters].every((l) => keyForCharacter(l) !== null)).toBe(true)
+    expect(new Set([...letters].map((l) => keyForCharacter(l)!.key)).size).toBe(letters.length)
+  })
+
+  it('have no key for emoji, accented letters or anything else', () => {
+    for (const other of ['👍', 'é', 'ß', 'ü', '€', String.fromCharCode(10), 'ab', '']) expect(keyForCharacter(other), other).toBeNull()
   })
 })
 

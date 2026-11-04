@@ -1,0 +1,107 @@
+// What the keyboard panel shows (M1.2), kept apart from React so it can be tested: the key strip,
+// the More sheet's pages, and the words for notices and states.
+
+import { catalogGroup, type CatalogEntry } from './actions'
+import type { KeyboardNotice } from './keyboardController'
+import type { KeyName, Modifier } from './keys'
+
+export type StripItem =
+  | { kind: 'key'; key: KeyName; label: string; name: string; repeat: boolean }
+  | { kind: 'modifier'; modifier: Modifier; label: string; name: string }
+
+/** One row under the text field, about the size of iOS keyboard keys on a 393 pt wide iPhone. */
+export const STRIP: readonly StripItem[] = [
+  { kind: 'key', key: 'Escape', label: 'Esc', name: 'Escape', repeat: false },
+  { kind: 'key', key: 'Tab', label: 'Tab', name: 'Tab', repeat: true },
+  { kind: 'modifier', modifier: 'ctrl', label: 'Ctrl', name: 'Control' },
+  { kind: 'modifier', modifier: 'alt', label: 'Alt', name: 'Alt' },
+  { kind: 'modifier', modifier: 'shift', label: '⇧', name: 'Shift' },
+  { kind: 'modifier', modifier: 'win', label: '⊞', name: 'Windows key' },
+  { kind: 'key', key: 'ArrowLeft', label: '←', name: 'Left arrow', repeat: true },
+  { kind: 'key', key: 'ArrowUp', label: '↑', name: 'Up arrow', repeat: true },
+  { kind: 'key', key: 'ArrowDown', label: '↓', name: 'Down arrow', repeat: true },
+  { kind: 'key', key: 'ArrowRight', label: '→', name: 'Right arrow', repeat: true },
+]
+
+export type MoreItem = { kind: 'key'; key: KeyName; label: string; repeat: boolean } | { kind: 'action'; entry: CatalogEntry; label: string }
+
+export interface MorePage {
+  id: string
+  label: string
+  /** Grid columns for the page. */
+  columns: number
+  items: readonly MoreItem[]
+}
+
+const keys = (list: [KeyName, string][], repeat = false): MoreItem[] => list.map(([key, label]) => ({ kind: 'key', key, label, repeat }))
+/** Shorter names where the catalog's don't fit a quarter of the sheet (the full name stays the button's label for VoiceOver). */
+const SHORT: Readonly<Record<string, string>> = { 'show-desktop': 'Desktop', 'task-manager': 'Task Mgr', 'switch-app': 'Switch app', 'previous-track': 'Previous', 'next-track': 'Next', 'play-pause': 'Play/Pause', 'volume-up': 'Volume +', 'volume-down': 'Volume −' }
+const actions = (group: string): MoreItem[] => catalogGroup(group).map((entry) => ({ kind: 'action', entry, label: SHORT[entry.id] ?? entry.label }))
+
+/** The More sheet: shortcuts, the keys the strip has no room for, F-keys and media keys. */
+export const MORE_PAGES: readonly MorePage[] = [
+  { id: 'shortcuts', label: 'Shortcuts', columns: 4, items: [...actions('edit'), ...actions('windows')] },
+  {
+    id: 'keys',
+    label: 'Keys',
+    columns: 4,
+    items: [
+      ...keys([['Delete', 'Del'], ['Home', 'Home'], ['End', 'End'], ['PageUp', 'PgUp'], ['PageDown', 'PgDn']], true),
+      ...keys([['Insert', 'Ins'], ['PrintScreen', 'PrtSc'], ['ContextMenu', 'Menu']]),
+    ],
+  },
+  {
+    id: 'function',
+    label: 'F1–F12',
+    columns: 6,
+    items: keys(Array.from({ length: 12 }, (_, i): [KeyName, string] => [`F${i + 1}` as KeyName, `F${i + 1}`])),
+  },
+  { id: 'media', label: 'Media', columns: 3, items: actions('media') },
+]
+
+/** Long press on a modifier: hold it down on the PC. */
+export const HOLD_MS = 500
+
+/** Arrows, Tab, Delete and the page keys repeat while pressed, like a keyboard. */
+export const REPEAT_DELAY_MS = 400
+export const REPEAT_INTERVAL_MS = 70
+
+const REFUSALS: Readonly<Record<string, string>> = {
+  modifier_held: 'Not typed: a modifier key is held down on the PC.',
+  elevated_target: 'Not typed: the app in front runs as administrator.',
+  no_target: 'Not typed: nothing on the PC has the keyboard focus.',
+  input_failed: 'The PC couldn’t type that.',
+  context_changed: 'The PC’s focus changed, so the line started over.',
+}
+
+export function noticeText(notice: KeyboardNotice): string {
+  switch (notice.kind) {
+    case 'refused':
+      return REFUSALS[notice.code] ?? 'The PC didn’t type that.'
+    case 'unconfirmed':
+      return 'The PC didn’t confirm typing, so the line started over.'
+    case 'no-key':
+      return 'There’s no key for that in a shortcut.'
+    case 'paste':
+      return 'Pasting here isn’t sent: use Transfer › Paste in PC app.'
+  }
+}
+
+export type KeyboardAvailability = 'ready' | 'needs-https' | 'disconnected'
+
+export function availability(ready: boolean, secure: boolean, offered: boolean): KeyboardAvailability {
+  if (!ready) return 'disconnected'
+  return secure && offered ? 'ready' : 'needs-https'
+}
+
+/** The text field's hint: short enough for the field on a 390 pt wide iPhone (keyboardUi.test.ts). */
+export function placeholder(state: KeyboardAvailability): string {
+  switch (state) {
+    case 'ready':
+      return 'Type for the PC'
+    case 'needs-https':
+      return 'Typing needs HTTPS'
+    case 'disconnected':
+      return 'Not connected'
+  }
+}

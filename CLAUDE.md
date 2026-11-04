@@ -50,14 +50,24 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   `%LOCALAPPDATA%\Companion\S1` and WSL `~/companion-s1`.
 - Never log pointer trajectories, message contents, transferred text or secrets. Transfer results
   carry codes, never text; message records redact text in `ToString`.
-- Keyboard (M1.2, `docs/m1.2-keyboard.md`): every keyboard message needs the `keyboard` feature, which
-  stays out of `FeaturePolicy.Implemented` until the phone's keyboard is complete and device-tested
-  (host tests opt in with the internal `CompanionServerOptions.Features`). A key or chord is one atomic
-  `SendInput` batch; only `input.key_hold` leaves a modifier down, tracked by the `InputLease` and
-  released (masked with key 0xE8) on every end path. No text, Paste or Type it while the session holds
-  a modifier. Keyboard input is applied on the receive loop in arrival order, pauses console commands
-  first, and is never queued or replayed by the phone. Text and key names never reach logs (records
-  redact them in `ToString`; the dry run prints counts).
+- Keyboard (M1.2, `docs/m1.2-keyboard.md`): every keyboard message needs the `keyboard` feature, granted
+  like `clipboard` (TLS only; the internal `CompanionServerOptions.Features` lets host tests drop
+  features). A key or chord is one atomic `SendInput` batch; only `input.key_hold` leaves a modifier
+  down, tracked by the `InputLease` and released (masked with key 0xE8) on every end path. No text,
+  Paste or Type it while the session holds a modifier. Keyboard input is applied on the receive loop in
+  arrival order, pauses console commands first, and is never queued or replayed by the phone. Text and
+  key names never reach logs (records redact them in `ToString`; the dry run prints counts).
+- Keyboard answers and edit contexts: the host answers every keyboard message exactly once, in order
+  (`input.ack` or `input.refused`). `input.text` carries the phone's `ctx`; `InputDispatcher` binds a
+  context to the focused window and control and closes it on anything that can move the PC's caret:
+  - any mouse button change or drag start;
+  - keys, holds, actions and `release_all`;
+  - Paste and Type it;
+  - a focus change, any refusal, and the lease's end.
+
+  Edits of a closed or older context are refused with `context_changed`. A new input path that can
+  move the caret must close the context too. The phone (`keyboardController.ts`) starts its line over
+  in the same cases, and on a timeout or a disconnection. It never keeps optimistic state.
 - Don't design or hard-code the Safari text capture from assumptions. It follows `docs/s2-results.md`
   (approved by the owner on 2026-11-04, with safeguards):
   - reconcile the field's value against what was sent, grapheme-safe;
@@ -66,7 +76,10 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   - autocorrect follows the iPhone's own settings (never forced on); autocapitalize is off;
   - the `back` unit isn't final until S3 measures what Windows apps delete per Backspace (opt-in, only
     with the owner's permission);
-  - touchpad use with the keyboard open stays unverified until the owner's S2b run.
+  - S2b (owner's iPhone, 2026-11-04): moving, scrolling and pinching on the pad keep the keyboard open,
+    but a quick tap closed it. The touchpad cancels the tap's mouse emulation (`touchend`, `mousedown`)
+    for that, which is unverified on the device. Keyboard buttons act on `pointerdown` and cancel it
+    and `mousedown`, so the field keeps the focus. Don't refocus the field from code after a touch.
 
   The labs are development only (`?lab` for S2, `?lab=layout` for the S2b layout test,
   `docs/s2b-layout-test.md`; saving needs `--keyboard-lab` + HTTPS). They record only their own field,
@@ -86,7 +99,11 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   user's real cursor. Use `--dry-run --address 127.0.0.1`, plus `--state-dir <temp dir>` with TLS, so
   test runs never write the owner's trusted devices (the smoke and browser checks do this).
 - The opt-in real-Windows tests (`COMPANION_WIN32_INPUT_TESTS=1`) click on the user's desktop: run them
-  only when the user asks.
+  only when the user asks. Never run real, unattended keyboard input against arbitrary Windows apps;
+  the keyboard is tested with the recording controller, the dry run and the owner's own device tests.
+- If the owner's host is running, its build output is locked: set `COMPANION_CHECK_ARTIFACTS=<dir>`
+  (outside the repository) for `npm test`, the smoke test and the browser check. They then build into
+  that folder and serve the web client from it, leaving `bin/`, `obj/` and `wwwroot` alone.
 - **Never touch the user's clipboard.** Tests use `FakeClipboard`; the real `Win32Clipboard` is tested
   only inside the non-interactive window station of `IsolatedClipboardStation` (its guards skip the
   tests rather than write anywhere else); `--dry-run` uses an in-memory clipboard; the browser check

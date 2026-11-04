@@ -74,11 +74,15 @@ public sealed record ReleaseAllMessage(long Seq) : InputMessage(Seq)
 /// then type <paramref name="Text"/> as Unicode characters whatever the PC's layout (line feed presses
 /// Enter, tab presses Tab). Reliable and ordered with all other input. Never logged: the text is redacted.
 /// </summary>
-public sealed record TextInputMessage(long Seq, int Back, string Text) : InputMessage(Seq)
+/// <summary>
+/// Backspace <see cref="Back"/> times, then type <see cref="Text"/>, within the phone's edit context
+/// <see cref="Ctx"/>: the host refuses edits of a context that is closed or whose target changed.
+/// </summary>
+public sealed record TextInputMessage(long Seq, int Ctx, int Back, string Text) : InputMessage(Seq)
 {
     public override bool IsLossy => false;
 
-    public override string ToString() => $"TextInput {{ Seq = {Seq}, Back = {Back}, Text = *** ({Text.Length} chars) }}";
+    public override string ToString() => $"TextInput {{ Seq = {Seq}, Ctx = {Ctx}, Back = {Back}, Text = *** ({Text.Length} chars) }}";
 }
 
 /// <summary>

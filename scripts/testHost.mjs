@@ -1,15 +1,25 @@
 // Shared by the smoke and browser checks: builds everything, then runs the real host with --dry-run
 // (no input is injected) on a random loopback port (no firewall prompt, nothing exposed on the LAN).
+//
+// COMPANION_CHECK_ARTIFACTS=<dir> builds into <dir> instead (the web client into <dir>/wwwroot, the host
+// with --artifacts-path) and runs the host from there with --web-root, leaving bin/ and wwwroot/ alone:
+// a host the owner is running keeps its files, and keeps serving the page it was started with.
 import { spawn, spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { buildWebClient, resolveDotnet, root } from './dotnet.mjs'
 
+const isolated = process.env.COMPANION_CHECK_ARTIFACTS ? resolve(process.env.COMPANION_CHECK_ARTIFACTS) : null
+
 export function buildAll() {
-  if (buildWebClient() !== 0) process.exit(1)
+  const web = isolated
+    ? spawnSync(`npm run build --workspace src/web -- --outDir "${join(isolated, 'wwwroot')}" --emptyOutDir`, { stdio: 'inherit', cwd: root, shell: true }).status
+    : buildWebClient()
+  if (web !== 0) process.exit(1)
   const { command, env } = resolveDotnet()
-  const result = spawnSync(command, ['build', 'src/host/Companion.Host', '-v', 'q', '-nologo'], { cwd: root, stdio: 'inherit', env })
+  const args = ['build', 'src/host/Companion.Host', '-v', 'q', '-nologo', ...(isolated ? ['--artifacts-path', isolated] : [])]
+  const result = spawnSync(command, args, { cwd: root, stdio: 'inherit', env })
   if (result.status !== 0) process.exit(result.status ?? 1)
 }
 
@@ -37,7 +47,9 @@ export function poll(check, what, timeoutMs = 8000, context = () => '') {
  */
 export async function startDryRunHost({ tls, keyboardLab = false } = {}) {
   const { command, env } = resolveDotnet()
-  const dll = join(root, 'src/host/Companion.Host/bin/Debug/net10.0-windows/Companion.Host.dll')
+  const dll = isolated
+    ? join(isolated, 'bin/Companion.Host/debug/Companion.Host.dll')
+    : join(root, 'src/host/Companion.Host/bin/Debug/net10.0-windows/Companion.Host.dll')
   const transport = tls ? ['--tls-cert', tls.cert, '--tls-key', tls.key] : ['--insecure-dev-http']
   // A throwaway state directory: checks never read or change the owner's trusted devices or networks.
   const stateDir = mkdtempSync(join(tmpdir(), 'companion-check-'))
@@ -45,7 +57,8 @@ export async function startDryRunHost({ tls, keyboardLab = false } = {}) {
   const labDir = keyboardLab ? mkdtempSync(join(tmpdir(), 'companion-lab-')) : null
   if (labDir) process.on('exit', () => rmSync(labDir, { recursive: true, force: true }))
   const lab = labDir ? ['--keyboard-lab', labDir] : []
-  const args = [dll, ...transport, '--dry-run', '--address', '127.0.0.1', '--port', '0', '--state-dir', stateDir, ...lab]
+  const webRoot = isolated ? ['--web-root', join(isolated, 'wwwroot')] : []
+  const args = [dll, ...transport, '--dry-run', '--address', '127.0.0.1', '--port', '0', '--state-dir', stateDir, ...lab, ...webRoot]
   const child = spawn(command, args, {
     cwd: root,
     env,

@@ -149,6 +149,7 @@ public static class ClientMessageParser
     private static TextInputMessage TextInput(FieldReader fields)
     {
         var seq = fields.Seq();
+        var ctx = fields.Integer("ctx", 1, KeyTable.MaxContext);
         var back = fields.OptionalInteger("back", 0, 0, KeyTable.MaxBack);
         var text = fields.TypedText("text");
         if (fields.Error is null && back == 0 && text.Length == 0)
@@ -156,7 +157,7 @@ public static class ClientMessageParser
             fields.Reject("'text' may be empty only when 'back' deletes something");
         }
 
-        return new TextInputMessage(seq, back, text);
+        return new TextInputMessage(seq, ctx, back, text);
     }
 
     /// <summary>

@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Companion.Core.Input;
 using Companion.Core.Keyboard;
@@ -274,6 +275,24 @@ public sealed class Win32InputController : IInputController
     {
         var inputs = KeyboardBatch.BuildModifiers(modifiers, state == ButtonState.Down, masked);
         return inputs.Length == 0 || Send(inputs);
+    }
+
+    /// <summary>
+    /// The foreground window and its thread's focused control (null control when Windows doesn't say,
+    /// e.g. for some UWP or elevated windows). Browsers and similar apps draw every field in one window,
+    /// so a focus change inside them isn't visible here.
+    /// </summary>
+    public FocusTarget CurrentFocus()
+    {
+        var window = GetForegroundWindow();
+        if (window == 0)
+        {
+            return default;
+        }
+
+        var thread = GetWindowThreadProcessId(window, out _);
+        var info = new GuiThreadInfo { Size = (uint)Marshal.SizeOf<GuiThreadInfo>() };
+        return thread != 0 && GetGUIThreadInfo(thread, ref info) ? new FocusTarget(window, info.Focus) : new FocusTarget(window, 0);
     }
 
     /// <summary>Modifiers that are down right now, whoever pressed them (the PC's keyboard or injected input).</summary>

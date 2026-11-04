@@ -78,6 +78,12 @@ public interface IInputController
     /// such as a session ending. Returns false if the OS refused the input.
     /// </summary>
     bool SetModifiers(Modifiers modifiers, ButtonState state, bool masked);
+
+    /// <summary>
+    /// Where keyboard input would go right now. An edit context is bound to the target of its first
+    /// edit; a different target closes it. Platforms that can't tell return <c>default</c>.
+    /// </summary>
+    FocusTarget CurrentFocus() => default;
 }
 
 public enum TextInputOutcome
@@ -95,4 +101,16 @@ public enum TextInputOutcome
 
     /// <summary>Windows refused the input, or this session no longer owns input.</summary>
     Failed,
+
+    /// <summary>
+    /// The edit belongs to a context that is closed or whose focus target changed (see
+    /// <see cref="InputDispatcher"/>); nothing was typed. Only edits (<c>input.text</c>) get this.
+    /// </summary>
+    ContextChanged,
 }
+
+/// <summary>
+/// Where keyboard input would go: the foreground window and, where the OS reports it, its focused
+/// control. Compared, never shown; <c>default</c> when unknown (then every target looks the same).
+/// </summary>
+public readonly record struct FocusTarget(nint Window, nint Control);

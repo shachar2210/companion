@@ -50,7 +50,7 @@ export type ClientMessage =
   | { type: 'transfer.ack'; id: string; part: number }
   | { type: 'transfer.cancel'; id: string }
   | { type: 'clipboard.get'; id: string }
-  | { type: 'input.text'; seq: number; back: number; text: string }
+  | { type: 'input.text'; seq: number; ctx: number; back: number; text: string }
   | { type: 'input.key'; seq: number; key: KeyName; mods: Modifier[]; repeat: number }
   | { type: 'input.key_hold'; seq: number; key: Modifier; state: ButtonState }
   | { type: 'action.run'; seq: number; action: ActionDefinition }
@@ -97,6 +97,7 @@ export type HostMessage =
     }
   /** Keyboard input `seq` was not typed; `error` is a code (modifier_held, elevated_target, no_target, input_failed). */
   | { type: 'input.refused'; seq: number; error: string }
+  | { type: 'input.ack'; seq: number }
 
 export type ParseError = 'malformed' | 'unsupported_version' | 'unknown_type' | 'invalid_field'
 
@@ -186,6 +187,10 @@ export function parseHostMessage(raw: string): ParseResult {
     case 'input.refused': {
       const { seq, error } = value
       return isPositiveInteger(seq) && typeof error === 'string' ? ok({ type: 'input.refused', seq, error }) : fail('invalid_field')
+    }
+    case 'input.ack': {
+      const { seq } = value
+      return isPositiveInteger(seq) ? ok({ type: 'input.ack', seq }) : fail('invalid_field')
     }
     default:
       return typeof value.type === 'string' ? fail('unknown_type') : fail('invalid_field')

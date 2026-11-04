@@ -61,11 +61,16 @@ public sealed record TransferResultMessage(
 
 /// <summary>
 /// Keyboard input <paramref name="Seq"/> was not typed (<c>input.refused</c>), with a code from
-/// <see cref="Companion.Core.Transfers.TransferErrors"/>: <c>modifier_held</c>, <c>elevated_target</c>,
-/// <c>no_target</c> or <c>input_failed</c>. The PC's text may no longer match the phone's, so the phone
-/// starts its text over. Never carries the text or the key.
+/// <see cref="Companion.Core.Keyboard.KeyboardErrors"/>. The PC's text may no longer match the phone's, so
+/// the phone starts its text over in a new context. Never carries the text or the key.
 /// </summary>
 public sealed record InputRefusedMessage(long Seq, string Error) : HostMessage("input.refused");
+
+/// <summary>
+/// Keyboard input <paramref name="Seq"/> was applied (<c>input.ack</c>). The host answers every keyboard
+/// message exactly once, in order: this, or <see cref="InputRefusedMessage"/>.
+/// </summary>
+public sealed record InputAckMessage(long Seq) : HostMessage("input.ack");
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(PairPendingMessage))]
@@ -75,4 +80,5 @@ public sealed record InputRefusedMessage(long Seq, string Error) : HostMessage("
 [JsonSerializable(typeof(HostTransferAckMessage))]
 [JsonSerializable(typeof(TransferResultMessage))]
 [JsonSerializable(typeof(InputRefusedMessage))]
+[JsonSerializable(typeof(InputAckMessage))]
 public sealed partial class HostMessageJsonContext : JsonSerializerContext;

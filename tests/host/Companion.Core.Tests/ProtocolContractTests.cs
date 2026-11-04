@@ -80,6 +80,7 @@ public sealed class ProtocolContractTests
                 "transfer.ack" => HostMessageJsonContext.Default.HostTransferAckMessage,
                 "transfer.result" => HostMessageJsonContext.Default.TransferResultMessage,
                 "input.refused" => HostMessageJsonContext.Default.InputRefusedMessage,
+                "input.ack" => HostMessageJsonContext.Default.InputAckMessage,
                 var other => throw new InvalidOperationException($"No C# type for '{other}'"),
             };
 
@@ -181,13 +182,13 @@ public sealed class ProtocolContractTests
     }
 
     [Fact]
-    public void Features_match_the_contract_and_only_the_clipboard_is_implemented()
+    public void Features_match_the_contract_and_the_keyboard_and_clipboard_are_implemented()
     {
         var features = Fixtures.GetProperty("features");
 
         Assert.Equal(Enum.GetValues<Feature>().Select(FeaturePolicy.WireName), features.GetProperty("known").EnumerateArray().Select(e => e.GetString()));
         Assert.Equal(FeaturePolicy.Implemented.Select(FeaturePolicy.WireName), features.GetProperty("implemented").EnumerateArray().Select(e => e.GetString()));
-        Assert.Equal([Feature.Clipboard], FeaturePolicy.Implemented);
+        Assert.Equal([Feature.Keyboard, Feature.Clipboard], FeaturePolicy.Implemented);
     }
 
     [Fact]
@@ -220,9 +221,11 @@ public sealed class ProtocolContractTests
         Assert.Equal(KeysAction.MaxChords, keyboard.GetProperty("maxChords").GetInt32());
         Assert.Equal(KeyTable.ModifierOrder.Select(KeyTable.NameOf), keyboard.GetProperty("modifiers").EnumerateArray().Select(e => e.GetString()));
         Assert.Equal(Enum.GetValues<Key>().Select(KeyTable.NameOf), keyboard.GetProperty("keys").EnumerateArray().Select(e => e.GetString()));
-        Assert.Equal(
-            [TransferErrors.ModifierHeld, TransferErrors.ElevatedTarget, TransferErrors.NoTarget, TransferErrors.InputFailed],
-            keyboard.GetProperty("errors").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(KeyTable.MaxContext, keyboard.GetProperty("maxContext").GetInt32());
+        Assert.Equal(KeyboardErrors.All, keyboard.GetProperty("errors").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(TransferErrors.ModifierHeld, KeyboardErrors.Code(Companion.Core.Input.TextInputOutcome.ModifierHeld));
+        Assert.Equal(KeyboardErrors.ContextChanged, KeyboardErrors.Code(Companion.Core.Input.TextInputOutcome.ContextChanged));
+        Assert.Null(KeyboardErrors.Code(Companion.Core.Input.TextInputOutcome.Sent));
     }
 
     [Fact]
@@ -231,7 +234,7 @@ public sealed class ProtocolContractTests
         // 256 three-byte characters (the worst case in UTF-8), every Backspace, the largest seq.
         var text = new string('\u4e2d', KeyTable.MaxTextUnits);
         var options = new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
-        var json = JsonSerializer.Serialize(new { v = 1, type = "input.text", seq = ProtocolConstants.MaxSeq, back = KeyTable.MaxBack, text }, options);
+        var json = JsonSerializer.Serialize(new { v = 1, type = "input.text", seq = ProtocolConstants.MaxSeq, ctx = KeyTable.MaxContext, back = KeyTable.MaxBack, text }, options);
         var bytes = Encoding.UTF8.GetByteCount(json);
 
         Assert.True(bytes <= MessagePolicy.ByType["input.text"].MaxBytes, $"{bytes} bytes");
@@ -251,7 +254,7 @@ public sealed class ProtocolContractTests
     [Fact]
     public void Keyboard_messages_keep_text_and_keys_out_of_ToString()
     {
-        var text = (TextInputMessage)Parse("{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"back\":2,\"text\":\"secret-word\"}");
+        var text = (TextInputMessage)Parse("{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"ctx\":3,\"back\":2,\"text\":\"secret-word\"}");
         var key = (KeyMessage)Parse("{\"v\":1,\"type\":\"input.key\",\"seq\":2,\"key\":\"KeyQ\",\"mods\":[\"ctrl\"]}");
         var hold = (KeyHoldMessage)Parse("{\"v\":1,\"type\":\"input.key_hold\",\"seq\":3,\"key\":\"win\",\"state\":\"down\"}");
         var action = (ActionRunMessage)Parse("{\"v\":1,\"type\":\"action.run\",\"seq\":4,\"action\":{\"kind\":\"keys\",\"chords\":[[\"alt\",\"KeyQ\"]]}}");

@@ -1,6 +1,8 @@
 # S2b: compact layout test (keyboard and touchpad together)
 
-Status: **ready for the owner's iPhone run** (2026-11-04, branch `m1.2-keyboard`). Development only.
+Status: **run on the owner's iPhone on 2026-11-04** ([results](#results-2026-11-04)); keyboard mode is
+built on them ([m1.2-keyboard.md](m1.2-keyboard.md)). Development only; the page stays available
+for re-runs.
 
 S2 showed that with the keyboard open, Safari scrolled the touchpad off the screen, so scenario 15
 couldn't be tested ([s2-results.md](s2-results.md)). This prototype uses the layout approved for the
@@ -14,6 +16,40 @@ experiment:
 **The question it answers:** can you use a compact touchpad while typing, without the keyboard closing?
 - If yes, the keyboard UI keeps it.
 - If not, the fallback is the one-tap keyboard/touchpad toggle.
+
+## Results (2026-11-04)
+
+**Your summary:** the touchpad and the iPhone keyboard can be on screen together. Tapping (clicking)
+on the touchpad closes the keyboard, which you don't consider a blocker. The prototype layout isn't
+polished.
+
+**The recording** (your saved run, kept local in `%LOCALAPPDATA%\Companion\s2-lab`, outside Git):
+
+| What happened | Keyboard |
+|---|---|
+| Focus: the visible area shrank to 392 px (Safari scrolled 303 px), leaving a 280 px touchpad | opened |
+| Two one-finger moves on the pad | stayed open |
+| A quick tap (61 ms): the field lost the focus 37 ms after the finger lifted | **closed** |
+| After the field was tapped again: four two-finger touches (the scroll and pinch steps) and a 359 ms single touch | stayed open |
+| Typing again, and Esc on the key strip | stayed open |
+| Emoji keyboard: 305 px visible, Safari's scroll animating from 303 to 327 px; the layout followed frame by frame (193 px pad), then 368 px (256 px pad) | stayed open |
+| The close button (⌄) | closed, as intended |
+
+Not recorded: your five yes/no answers. The ⌨ Open keyboard button and landscape weren't tried.
+
+**What it means:**
+- **The compact touchpad stays.** Moving, scrolling and pinching work while the keyboard is open.
+- **The tap.** Only a quick tap closed the keyboard, after the finger lifted, at the moment iOS emulates
+  a mouse after a tap (a press, then a click). That press's default takes the focus. Moves and
+  multi-finger touches get no emulation, which matches what you saw. The strip keys cancel that press
+  and kept the keyboard open.
+  - **The fix:** keyboard mode's touchpad now cancels the emulation too (`touchend` and `mousedown`).
+    The gestures run on pointer events, which this doesn't touch.
+  - **Unverified on the iPhone:** your device test checks it.
+- **The fallback, if a tap still closes the keyboard:** keyboard mode stays, the full touchpad comes
+  back with the text field under it, and one tap on the field reopens the keyboard.
+
+A re-run of this page now checks the fix too, because the page uses the app's own touchpad.
 
 ## What it does, and what it never does
 
@@ -93,8 +129,7 @@ one is welcome if the first felt different from normal use.
 2. Tell me "S2b done", plus anything the five answers don't capture (for example "usable but cramped",
    or "it jumped when the keyboard opened").
 3. I'll read `%LOCALAPPDATA%\Companion\s2-lab\s2-layout-*.json` and report whether the compact touchpad
-   kept the keyboard open, so we can decide between the compact pad and the toggle. Only then does the
-   full keyboard UI get built.
+   kept the keyboard open. The first run decided the keyboard UI ([results](#results-2026-11-04)).
 
 ## Troubleshooting
 

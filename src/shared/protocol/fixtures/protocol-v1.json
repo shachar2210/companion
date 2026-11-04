@@ -14,9 +14,9 @@
     "transfer": { "burst": 256, "perSecond": 128, "whenExceeded": "close" }
   },
   "features": {
-    "$comment": "Feature names that session.ready may grant. The host grants them only over TLS, to a device paired over TLS, from this PC or an approved network. 'clipboard' (M1.1) covers text transfer both ways. 'keyboard' (M1.2) covers input.text, input.key, input.key_hold and action.run; the host validates and executes them, but grants the feature only once the phone's keyboard is complete.",
+    "$comment": "Feature names that session.ready may grant. The host grants them only over TLS, to a device paired over TLS, from this PC or an approved network. 'clipboard' (M1.1) covers text transfer both ways. 'keyboard' (M1.2) covers input.text, input.key, input.key_hold and action.run.",
     "known": ["keyboard", "clipboard"],
-    "implemented": ["clipboard"]
+    "implemented": ["keyboard", "clipboard"]
   },
   "clientMessageTypes": {
     "$comment": "Every client-to-host type: its rate budget, largest size in UTF-8 bytes, and the feature a session needs to send it (null = always allowed once authenticated). Messages needing a feature the session lacks close it with 4009.",
@@ -50,14 +50,15 @@
     "warnings": ["elevated_target", "no_target", "modifier_held", "input_failed"]
   },
   "keyboard": {
-    "$comment": "Keyboard input (M1.2), gated by the 'keyboard' feature. input.text presses Backspace 'back' times, then types 'text' as Unicode whatever the PC's layout (LF presses Enter, TAB presses Tab; no other control characters). Keys are W3C 'code' names, sent as the Windows virtual key printed on them, so shortcuts don't depend on the PC's layout. A key or chord is one atomic batch: nothing stays held, except modifiers held with input.key_hold, which every session end releases. Keyboard input the PC could not type is reported with input.refused (a code, never the text or key).",
+    "$comment": "Keyboard input (M1.2), gated by the 'keyboard' feature. input.text presses Backspace 'back' times, then types 'text' as Unicode whatever the PC's layout (LF presses Enter, TAB presses Tab; no other control characters). Keys are W3C 'code' names, sent as the Windows virtual key printed on them, so shortcuts don't depend on the PC's layout. A key or chord is one atomic batch: nothing stays held, except modifiers held with input.key_hold, which every session end releases. The host answers every keyboard message exactly once, in order: input.ack when applied, input.refused (a code, never the text or key) when not. input.text belongs to an edit context 'ctx' (1 to 2^31-1), which the phone starts anew after every reset: a new context must be greater than any before it and start with back 0. The host closes the current context on any mouse button change or drag start, key, hold, action, release_all, Paste in PC app or Type it, and when the focused window or control changes; edits of a closed context, and every later edit of a context with a refused edit, are refused with context_changed.",
     "maxTextUnits": 256,
     "maxBack": 64,
     "maxRepeat": 32,
     "maxChords": 4,
     "modifiers": ["ctrl", "alt", "shift", "win"],
     "keys": ["KeyA", "KeyB", "KeyC", "KeyD", "KeyE", "KeyF", "KeyG", "KeyH", "KeyI", "KeyJ", "KeyK", "KeyL", "KeyM", "KeyN", "KeyO", "KeyP", "KeyQ", "KeyR", "KeyS", "KeyT", "KeyU", "KeyV", "KeyW", "KeyX", "KeyY", "KeyZ", "Digit0", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "F13", "F14", "F15", "F16", "F17", "F18", "F19", "F20", "F21", "F22", "F23", "F24", "Enter", "Tab", "Space", "Backspace", "Delete", "Escape", "Insert", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown", "PrintScreen", "ContextMenu", "Minus", "Equal", "BracketLeft", "BracketRight", "Backslash", "Semicolon", "Quote", "Backquote", "Comma", "Period", "Slash", "MediaPlayPause", "MediaTrackNext", "MediaTrackPrevious", "MediaStop", "AudioVolumeUp", "AudioVolumeDown", "AudioVolumeMute"],
-    "errors": ["modifier_held", "elevated_target", "no_target", "input_failed"]
+    "maxContext": 2147483647,
+    "errors": ["modifier_held", "elevated_target", "no_target", "input_failed", "context_changed"]
   },
   "closeCodes": {
     "protocolError": 4000,
@@ -98,11 +99,11 @@
       { "name": "acknowledgement of a part from the PC", "message": { "v": 1, "type": "transfer.ack", "id": "r1", "part": 0 } },
       { "name": "cancel a transfer", "message": { "v": 1, "type": "transfer.cancel", "id": "t1" } },
       { "name": "get the PC clipboard", "message": { "v": 1, "type": "clipboard.get", "id": "r1" } },
-      { "name": "typed text, Hebrew and emoji", "message": { "v": 1, "type": "input.text", "seq": 120, "text": "Hello שלום 👋" } },
-      { "name": "autocorrect replacing a word", "message": { "v": 1, "type": "input.text", "seq": 121, "back": 4, "text": "the " } },
-      { "name": "backspace only", "message": { "v": 1, "type": "input.text", "seq": 122, "back": 3, "text": "" } },
-      { "name": "text with a line break and a tab", "message": { "v": 1, "type": "input.text", "seq": 123, "back": 0, "text": "line one\nline two\tend" } },
-      { "name": "text at the length limit, 256 Hebrew letters", "message": { "v": 1, "type": "input.text", "seq": 124, "back": 64, "text": "שששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששש" } },
+      { "name": "typed text, Hebrew and emoji", "message": { "v": 1, "type": "input.text", "seq": 120, "ctx": 7, "text": "Hello שלום 👋" } },
+      { "name": "autocorrect replacing a word", "message": { "v": 1, "type": "input.text", "seq": 121, "ctx": 7, "back": 4, "text": "the " } },
+      { "name": "backspace only", "message": { "v": 1, "type": "input.text", "seq": 122, "ctx": 7, "back": 3, "text": "" } },
+      { "name": "text with a line break and a tab", "message": { "v": 1, "type": "input.text", "seq": 123, "ctx": 8, "back": 0, "text": "line one\nline two\tend" } },
+      { "name": "text at the length limit, 256 Hebrew letters", "message": { "v": 1, "type": "input.text", "seq": 124, "ctx": 9, "back": 64, "text": "שששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששששש" } },
       { "name": "a key", "message": { "v": 1, "type": "input.key", "seq": 130, "key": "Enter" } },
       { "name": "a key with a modifier, repeated", "message": { "v": 1, "type": "input.key", "seq": 131, "key": "ArrowLeft", "mods": ["shift"], "repeat": 3 } },
       { "name": "a media key with no modifiers listed", "message": { "v": 1, "type": "input.key", "seq": 132, "key": "MediaPlayPause", "mods": [] } },
@@ -163,19 +164,25 @@
       { "name": "empty transfer id", "raw": "{\"v\":1,\"type\":\"transfer.cancel\",\"id\":\"\"}", "error": "invalid_field" },
       { "name": "acknowledgement without a part", "raw": "{\"v\":1,\"type\":\"transfer.ack\",\"id\":\"r1\"}", "error": "invalid_field" },
       { "name": "clipboard request without an id", "raw": "{\"v\":1,\"type\":\"clipboard.get\"}", "error": "invalid_field" },
-      { "name": "typed text longer than 256 UTF-16 units", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"text\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}", "error": "invalid_field" },
-      { "name": "typed text with a control character", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"text\":\"a\\u0007b\"}", "error": "invalid_field" },
-      { "name": "typed text with a carriage return", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"text\":\"a\\r\\nb\"}", "error": "invalid_field" },
-      { "name": "typed text with DEL", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"text\":\"ab\"}", "error": "invalid_field" },
-      { "name": "typed text with NUL", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"text\":\"a\\u0000b\"}", "error": "invalid_field" },
-      { "name": "typed text with a lone surrogate", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"text\":\"a\\ud83db\"}", "error": "invalid_field" },
-      { "name": "typed text that is not a string", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"text\":42}", "error": "invalid_field" },
-      { "name": "typed text without text", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"back\":2}", "error": "invalid_field" },
-      { "name": "empty text without backspaces", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"back\":0,\"text\":\"\"}", "error": "invalid_field" },
-      { "name": "too many backspaces", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"back\":65,\"text\":\"\"}", "error": "invalid_field" },
-      { "name": "negative backspaces", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"back\":-1,\"text\":\"a\"}", "error": "invalid_field" },
-      { "name": "fractional backspaces", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"back\":1.5,\"text\":\"a\"}", "error": "invalid_field" },
-      { "name": "typed text without seq", "raw": "{\"v\":1,\"type\":\"input.text\",\"text\":\"a\"}", "error": "invalid_field" },
+      { "name": "typed text longer than 256 UTF-16 units", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"ctx\":1,\"text\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}", "error": "invalid_field" },
+      { "name": "typed text with a control character", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"ctx\":1,\"text\":\"a\\u0007b\"}", "error": "invalid_field" },
+      { "name": "typed text with a carriage return", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"ctx\":1,\"text\":\"a\\r\\nb\"}", "error": "invalid_field" },
+      { "name": "typed text with DEL", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"ctx\":1,\"text\":\"ab\"}", "error": "invalid_field" },
+      { "name": "typed text with NUL", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"ctx\":1,\"text\":\"a\\u0000b\"}", "error": "invalid_field" },
+      { "name": "typed text with a lone surrogate", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"ctx\":1,\"text\":\"a\\ud83db\"}", "error": "invalid_field" },
+      { "name": "typed text that is not a string", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"ctx\":1,\"text\":42}", "error": "invalid_field" },
+      { "name": "typed text without text", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"ctx\":1,\"back\":2}", "error": "invalid_field" },
+      { "name": "empty text without backspaces", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"ctx\":1,\"back\":0,\"text\":\"\"}", "error": "invalid_field" },
+      { "name": "too many backspaces", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"ctx\":1,\"back\":65,\"text\":\"\"}", "error": "invalid_field" },
+      { "name": "negative backspaces", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"ctx\":1,\"back\":-1,\"text\":\"a\"}", "error": "invalid_field" },
+      { "name": "fractional backspaces", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"ctx\":1,\"back\":1.5,\"text\":\"a\"}", "error": "invalid_field" },
+      { "name": "typed text without seq", "raw": "{\"v\":1,\"type\":\"input.text\",\"ctx\":1,\"text\":\"a\"}", "error": "invalid_field" },
+      { "name": "typed text without an edit context", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"text\":\"a\"}", "error": "invalid_field" },
+      { "name": "edit context zero", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"ctx\":0,\"text\":\"a\"}", "error": "invalid_field" },
+      { "name": "negative edit context", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"ctx\":-3,\"text\":\"a\"}", "error": "invalid_field" },
+      { "name": "fractional edit context", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"ctx\":2.5,\"text\":\"a\"}", "error": "invalid_field" },
+      { "name": "edit context given as a string", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"ctx\":\"2\",\"text\":\"a\"}", "error": "invalid_field" },
+      { "name": "edit context beyond the limit", "raw": "{\"v\":1,\"type\":\"input.text\",\"seq\":1,\"ctx\":2147483648,\"text\":\"a\"}", "error": "invalid_field" },
       { "name": "an unknown key", "raw": "{\"v\":1,\"type\":\"input.key\",\"seq\":1,\"key\":\"KeyAA\"}", "error": "invalid_field" },
       { "name": "a key name in the wrong case", "raw": "{\"v\":1,\"type\":\"input.key\",\"seq\":1,\"key\":\"keya\"}", "error": "invalid_field" },
       { "name": "a key given as a number", "raw": "{\"v\":1,\"type\":\"input.key\",\"seq\":1,\"key\":65}", "error": "invalid_field" },
@@ -217,7 +224,9 @@
       { "name": "transfer refused as private", "message": { "v": 1, "type": "transfer.result", "id": "r1", "ok": false, "error": "private" } },
       { "name": "transfer too large, with its size", "message": { "v": 1, "type": "transfer.result", "id": "r1", "ok": false, "error": "too_large", "bytes": 1048576 } },
       { "name": "paste delivered with a warning", "message": { "v": 1, "type": "transfer.result", "id": "t2", "ok": true, "warning": "elevated_target" } },
-      { "name": "keyboard input refused", "message": { "v": 1, "type": "input.refused", "seq": 121, "error": "elevated_target" } }
+      { "name": "keyboard input refused", "message": { "v": 1, "type": "input.refused", "seq": 121, "error": "elevated_target" } },
+      { "name": "an edit of a closed context refused", "message": { "v": 1, "type": "input.refused", "seq": 122, "error": "context_changed" } },
+      { "name": "keyboard input applied", "message": { "v": 1, "type": "input.ack", "seq": 120 } }
     ],
     "invalid": [
       { "name": "malformed JSON", "raw": "{", "error": "malformed" },
@@ -240,7 +249,9 @@
       { "name": "transfer result with a non-string error", "raw": "{\"v\":1,\"type\":\"transfer.result\",\"id\":\"t1\",\"ok\":false,\"error\":7}", "error": "invalid_field" },
       { "name": "acknowledgement with a fractional part", "raw": "{\"v\":1,\"type\":\"transfer.ack\",\"id\":\"t1\",\"part\":0.5}", "error": "invalid_field" },
       { "name": "input refusal without seq", "raw": "{\"v\":1,\"type\":\"input.refused\",\"error\":\"no_target\"}", "error": "invalid_field" },
-      { "name": "input refusal with a non-string error", "raw": "{\"v\":1,\"type\":\"input.refused\",\"seq\":1,\"error\":3}", "error": "invalid_field" }
+      { "name": "input refusal with a non-string error", "raw": "{\"v\":1,\"type\":\"input.refused\",\"seq\":1,\"error\":3}", "error": "invalid_field" },
+      { "name": "input acknowledgement without seq", "raw": "{\"v\":1,\"type\":\"input.ack\"}", "error": "invalid_field" },
+      { "name": "input acknowledgement with a fractional seq", "raw": "{\"v\":1,\"type\":\"input.ack\",\"seq\":1.5}", "error": "invalid_field" }
     ]
   }
 }

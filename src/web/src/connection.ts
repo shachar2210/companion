@@ -1,7 +1,7 @@
 import type { CredentialStore } from './credentials'
 import { DIAGNOSTIC_PING_MS, type Diagnostics } from './diagnostics'
 import { LatencyTracker, type LatencySummary } from './latency'
-import { isAction, isKeyName, isModifier, orderModifiers, planEdit, MAX_KEY_REPEAT, type ActionDefinition, type KeyName, type Modifier } from './keys'
+import { isAction, isKeyName, isModifier, orderModifiers, planEdit, MAX_CONTEXT, MAX_KEY_REPEAT, type ActionDefinition, type KeyName, type Modifier } from './keys'
 import { TransferClient } from './transfer'
 import {
   CloseCode,
@@ -34,6 +34,12 @@ export type ConnectionStatus =
   | { kind: 'reconnecting'; attempt: number; retryInMs: number }
   | { kind: 'suspended' }
   | { kind: 'stopped'; reason: StopReason }
+
+/** The PC's answer to one keyboard message: applied (error null), or refused with a code (never the text). */
+export interface KeyboardAnswer {
+  seq: number
+  error: string | null
+}
 
 /** The PC could not type keyboard input (elevated app focused, a modifier held, nothing focused). */
 export interface KeyboardRefusal {
@@ -117,6 +123,7 @@ export class HostConnection {
   private readonly now: () => number
   private readonly random: () => number
   private readonly listeners = new Set<() => void>()
+  private readonly keyboardListeners = new Set<(answer: KeyboardAnswer) => void>()
   private readonly latency = new LatencyTracker()
 
   /** Text transfer to and from the PC over this connection (only while the host grants the clipboard feature). */
@@ -170,6 +177,17 @@ export class HostConnection {
   /** The session is ready and the host granted the keyboard (HTTPS only). */
   get keyboardEnabled(): boolean {
     return this.ready && this.features.includes('keyboard')
+  }
+
+  /** Whether the host offers the keyboard on this transport at all (it does only over HTTPS). */
+  get keyboardOffered(): boolean {
+    return this.features.includes('keyboard')
+  }
+
+  /** Every input.ack and input.refused, in the order the PC sent them (one per keyboard message). */
+  onKeyboardAnswer = (listener: (answer: KeyboardAnswer) => void): (() => void) => {
+    this.keyboardListeners.add(listener)
+    return () => this.keyboardListeners.delete(listener)
   }
 
   /** Connects using a fresh pairing token (from the QR code) if given, otherwise the stored credential. */
@@ -276,41 +294,37 @@ export class HostConnection {
 
   /**
    * Deletes `back` characters before the PC's cursor, then types `text` (Unicode, whatever the PC's
-   * layout; LF presses Enter). Split into protocol-sized messages, sent in order. Returns false, sending
-   * nothing, without the keyboard feature.
+   * layout; LF presses Enter), within the edit context `ctx`. Split into protocol-sized messages, sent
+   * in order. Returns their seqs (each gets one answer), or null, sending nothing, without the keyboard.
    */
-  typeText(text: string, back = 0): boolean {
-    if (!this.keyboardEnabled) return false
+  typeText(text: string, back: number, ctx: number): number[] | null {
+    if (!this.keyboardEnabled || !Number.isInteger(ctx) || ctx < 1 || ctx > MAX_CONTEXT) return null
     const edits = planEdit(back, text)
-    if (edits.length === 0) return true
+    if (edits.length === 0) return []
     this.flush(true)
-    for (const edit of edits) this.sendInput({ type: 'input.text', back: edit.back, text: edit.text })
-    return true
+    return edits.map((edit) => this.sendInput({ type: 'input.text', ctx, back: edit.back, text: edit.text }))
   }
 
-  /** One key with modifiers held around it, pressed `repeat` times on the PC as one atomic batch. */
-  pressKey(key: KeyName, modifiers: readonly Modifier[] = [], repeat = 1): boolean {
-    if (!this.keyboardEnabled || !isKeyName(key) || !modifiers.every(isModifier)) return false
-    if (!Number.isInteger(repeat) || repeat < 1 || repeat > MAX_KEY_REPEAT) return false
+  /** One key with modifiers held around it, pressed `repeat` times on the PC as one atomic batch. Returns its seq. */
+  pressKey(key: KeyName, modifiers: readonly Modifier[] = [], repeat = 1): number | null {
+    if (!this.keyboardEnabled || !isKeyName(key) || !modifiers.every(isModifier)) return null
+    if (!Number.isInteger(repeat) || repeat < 1 || repeat > MAX_KEY_REPEAT) return null
     this.flush(true)
-    this.sendInput({ type: 'input.key', key, mods: orderModifiers(modifiers), repeat })
-    return true
+    return this.sendInput({ type: 'input.key', key, mods: orderModifiers(modifiers), repeat })
   }
 
-  /** Holds a modifier down on the PC until released, or the session ends (the host releases it then). */
-  holdModifier(modifier: Modifier, state: ButtonState): boolean {
-    if (!this.keyboardEnabled || !isModifier(modifier) || (state !== 'down' && state !== 'up')) return false
+  /** Holds a modifier down on the PC until released, or the session ends (the host releases it then). Returns its seq. */
+  holdModifier(modifier: Modifier, state: ButtonState): number | null {
+    if (!this.keyboardEnabled || !isModifier(modifier) || (state !== 'down' && state !== 'up')) return null
     this.flush(true)
-    this.sendInput({ type: 'input.key_hold', key: modifier, state })
-    return true
+    return this.sendInput({ type: 'input.key_hold', key: modifier, state })
   }
 
   /** Runs a typed action (a shortcut); the host validates it again. Only the definition is sent, never UI fields. */
-  runAction(action: ActionDefinition): boolean {
-    if (!this.keyboardEnabled || !isAction(action)) return false
+  runAction(action: ActionDefinition): number | null {
+    if (!this.keyboardEnabled || !isAction(action)) return null
     this.flush(true)
-    this.sendInput({ type: 'action.run', action: { kind: action.kind, chords: action.chords } })
-    return true
+    return this.sendInput({ type: 'action.run', action: { kind: action.kind, chords: action.chords } })
   }
 
   private requestFlush(): void {
@@ -363,9 +377,10 @@ export class HostConnection {
     if (clamped) this.requestFlush()
   }
 
-  private sendInput(body: WithoutSeq<InputMessage>): void {
+  private sendInput(body: WithoutSeq<InputMessage>): number {
     this.seq += 1
     this.send({ ...body, seq: this.seq } as InputMessage)
+    return this.seq
   }
 
   private send(message: ClientMessage): void {
@@ -436,6 +451,10 @@ export class HostConnection {
         break
       case 'input.refused':
         this.update({ keyboardRefusal: { seq: message.seq, error: message.error, at: this.now() } })
+        for (const listener of this.keyboardListeners) listener({ seq: message.seq, error: message.error })
+        break
+      case 'input.ack':
+        for (const listener of this.keyboardListeners) listener({ seq: message.seq, error: null })
         break
       case 'pong': {
         const receivedAt = this.now()

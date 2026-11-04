@@ -1,4 +1,4 @@
-# Manual test checklist: iPhone Safari (M0, M0.5, S1, M1.0a, M1.1, S2)
+# Manual test checklist: iPhone Safari (M0, M0.5, S1, M1.0a, M1.1, S2, M1.2)
 
 Run on a real iPhone and a real Windows PC on the same trusted Wi-Fi. Record the iOS and Safari
 versions, PC model, Windows version and the network (router, 2.4/5 GHz). Mark each item pass, fail
@@ -218,11 +218,120 @@ open `https://<name>.dynv6.net:47615/?lab=layout`.
 - [ ] The close button (⌄) closes the keyboard and brings back the full layout.
 - [ ] Answer the five questions after Stop, then Save on PC ("Saved on the PC.").
 
+## 8g. Keyboard (M1.2)
+
+Run the host with the certificate (HTTPS), as in §8b, **without** `--dry-run`: the PC really types.
+- **Where to type:** a **new, empty Notepad document**, clicked into. Use scratch documents only:
+  Return presses Enter, which sends messages in chat apps and runs commands in terminals.
+- **The phone:** hold it in portrait unless an item says otherwise, and keep your keyboard settings
+  as you normally use them.
+- **What to note:** anything marked *note*. Those answers settle what Chrome can't test.
+
+**Opening and leaving keyboard mode**
+- [ ] The status bar has a keyboard button next to the clipboard icon. Tap it.
+  - The phone shows a text field ("Type for the PC"), a row of keys under it, and a smaller touchpad
+    above.
+  - *Note:* does the iPhone keyboard open by itself? If not, tap the field.
+- [ ] Nothing jumps or flickers when the keyboard opens. The touchpad and the keys stay fully visible:
+      not under the keyboard, not off the top.
+- [ ] **Done** (right of the field) closes the keyboard and brings back the full touchpad with Left, Drag
+      lock and Right.
+- [ ] Open keyboard mode again, then close the keyboard the iOS way (swipe down on it, or Safari's ⌄ if
+      shown).
+  - Keyboard mode stays, with the full-height touchpad and the field under it.
+  - One tap on the field reopens the keyboard.
+
+**English text in Windows**
+- [ ] Type `Hello world`, Return, `second line`. Notepad shows both lines exactly, each character as you
+      type it.
+- [ ] Backspace a few characters: the same ones disappear on the PC.
+- [ ] Backspace once on the empty field: exactly one character disappears on the PC. Holding it keeps
+      deleting on the PC, into the previous line.
+
+**Hebrew and mixed text**
+- [ ] Switch the iPhone keyboard to Hebrew and type `שלום עולם`: identical in Notepad. Leave the PC's
+      input language on English: the text is still Hebrew.
+- [ ] Type `abc שלום 123`, then Backspace across the boundary: the PC matches the field.
+
+**Emoji** (the S3 question: *note* each result, per app)
+- [ ] Type 😀, 👍🏽, 👨‍👩‍👧, 🇮🇱 and 1️⃣: each appears whole in Notepad.
+- [ ] After each one, press Backspace once. *Note* what Notepad deleted: the whole emoji, part of it (a
+      leftover symbol, a box or a lone skin tone), or more.
+- [ ] An accented letter (long press e › é), then Backspace: the same check.
+- [ ] Repeat the emoji items in a browser text box (Chrome or Edge), and in Word if you use it.
+
+**Corrections**
+- [ ] Turn autocorrect on for this part (Settings › General › Keyboard). Type `teh ` slowly: the field
+      shows `the `, and so does the PC.
+- [ ] Tap a word in the predictive bar: the PC gets that word.
+- [ ] Long-press the space bar to move the caret into the middle of a word, then change a letter: the PC
+      ends with the same text as the field. It may retype the end of the line, which is expected.
+- [ ] Back to your usual setting (autocorrect off): typing is exact, nothing is corrected.
+- [ ] Paste into the field (long press › Paste): nothing is typed, and a notice says to use Transfer.
+
+**Special keys**
+- [ ] Esc, Tab, ←, ↑, ↓ and → work in Notepad. Holding an arrow repeats it.
+- [ ] Every key keeps the iPhone keyboard open.
+- [ ] ⋯ opens More over the touchpad, and the keyboard stays open. Check each page:
+  - **Keys:** Del, Home, End, PgUp and PgDn work in Notepad.
+  - **F1–F12:** F5 in a browser reloads the page.
+  - **Media:** Play/Pause, Volume +, Volume − and Mute work.
+  - **✕** closes the sheet.
+
+**Shortcuts** (⋯ › Shortcuts)
+- [ ] Select all, Copy, click at the end with the touchpad, then Paste: Notepad has the text twice.
+- [ ] Undo and Redo work, and Find opens Notepad's search.
+- [ ] **Switch app** goes to the previous window.
+- [ ] **Desktop** shows the desktop; a second tap brings the windows back.
+- [ ] **Task view**, **Start** and **Task Mgr** open.
+
+**Modifiers** (tap = next key only, outlined; double tap = locked, filled; long press = held on the
+PC, filled and underlined)
+- [ ] Tap Ctrl, then type `a` on the iPhone keyboard. Notepad selects all, no `a` is typed, and Ctrl
+      turns off after that one key.
+- [ ] On the Hebrew keyboard, tap Ctrl and type `ב`: that's Ctrl+C, copy. Hebrew letters work by their
+      key position.
+- [ ] Double-tap Ctrl to lock it: `c`, then `v`, are both shortcuts. Tap Ctrl to unlock.
+- [ ] Tap ⇧, then hold →: it selects as it repeats. Ctrl with ← or → moves by word.
+- [ ] Tap ⊞, then type `e`: File Explorer opens.
+- [ ] **Alt+Tab switcher:** long-press Alt (it shows as held), then tap Tab a few times. The switcher
+      stays open and moves. Tap Alt: the chosen window comes forward.
+- [ ] Long-press ⇧ (held) and click in the text with the touchpad: the selection extends (Shift+click).
+      Type a letter while ⇧ is held: nothing is typed, and a notice says a modifier is held. Tap ⇧ to
+      release.
+
+**Touchpad while typing**
+- [ ] With the keyboard open: one-finger moves, two-finger scrolling and pinching work, and the keyboard
+      stays open.
+- [ ] **Tap the touchpad** (a click). *Note:* does the keyboard stay open now? Either way, the click
+      happens on the PC. If the keyboard closed, one tap on the field reopens it.
+- [ ] Type a word, then click somewhere else in Notepad with the touchpad. The field empties (the line
+      starts over), nothing at the new spot is deleted, and new text goes there.
+- [ ] Switch to the emoji keyboard: the touchpad gets shorter but still works. Switch back: it grows
+      again.
+- [ ] Rotate to landscape with the keyboard open: only the field and Done remain, and typing still
+      works. Rotate back: the touchpad returns.
+
+**Disconnection safety**
+- [ ] Long-press Ctrl (held), then turn Wi-Fi off on the phone. Within about 7 seconds the PC releases
+      Ctrl: typing on the PC's own keyboard gives letters, not shortcuts.
+- [ ] While disconnected, the field says **Not connected** and types nothing. Turn Wi-Fi back on: it
+      reconnects, and nothing from the outage appears on the PC.
+- [ ] Long-press Alt, then go to the Home Screen: Alt is released on the PC. Come back: nothing is
+      replayed.
+- [ ] Focus the Companion console window on the PC and type a few letters, including `q`, `r` and `y`:
+      no console command runs.
+- [ ] The PC console never shows what you typed.
+- [ ] Over the development transport (`npm.cmd run dev`, HTTP), keyboard mode opens but says **Typing
+      needs HTTPS**: the keys are disabled, and nothing reaches the PC.
+
 ## 9. Known limits (expected, not failures)
 
-Development transport: unencrypted HTTP, pairing lost when the host restarts, and no text transfer. A new IP means a
-new origin (pair again); no keyboard, media keys or context actions yet; elevated windows and UAC prompts don't accept
+Development transport: unencrypted HTTP, pairing lost when the host restarts, no text transfer and no
+keyboard. A new IP means a new origin (pair again); elevated windows and UAC prompts don't accept
 injected input. Get PC clipboard can't recognize sensitive text from apps that set no privacy marker.
+Typing or clicking on the PC itself, in the same text field, isn't seen by the phone: its next
+correction applies at the PC's caret.
 
 ## Report template
 

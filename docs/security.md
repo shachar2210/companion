@@ -69,15 +69,16 @@
 - **Typing partially.** Cancel or a disconnect stops Type it between chunks; characters already
   typed stay.
 
-## M1.2 (in progress): keyboard and actions
+## M1.2: keyboard and actions (on the branch, awaiting your device test)
 
-The host side is built and tested; the `keyboard` feature is **not granted** in this build, so every
-keyboard message still closes the session (`4009`). These protections apply once it is
-([m1.2-keyboard.md](m1.2-keyboard.md)).
+The phone's keyboard mode types on the PC over HTTPS. The `keyboard` feature is granted exactly like
+`clipboard`, so the development transport never gets it ([m1.2-keyboard.md](m1.2-keyboard.md)).
 
 | Threat | Mitigation | Tested by |
 |---|---|---|
-| Keyboard input over the development transport, or before the feature ships | Every keyboard message needs `keyboard`, gated exactly like `clipboard` (TLS session, device paired over TLS, approved network), and this build grants it to no one | `KeyboardSessionTests.The_keyboard_is_built_but_not_offered_yet…`, `…development_transport…`, smoke test |
+| Keyboard input over the development transport | Every keyboard message needs `keyboard`, gated exactly like `clipboard`: a TLS session, a device paired over TLS, an approved network | `KeyboardSessionTests.A_secure_session_gets_the_keyboard`, `…development_transport…`, `GatingTests`, smoke test |
+| A late correction deleting text the phone never typed (after a click, a key or shortcut, a window switch, a refusal, a reconnect) | Every edit belongs to an edit context bound to the focused window and control. The PC closes it on anything that can move its caret and refuses edits of a closed context with `context_changed`. The phone starts its line over on every such event, on any refusal and when an answer is late. Nothing is optimistic or replayed | `KeyboardDispatchTests` (contexts), `KeyboardSessionTests.A_late_correction_after_a_click_key_or_shortcut_never_deletes_on_the_PC`, `…window_switch…`, `…refused_edit…`, `…reconnected_phone…`, `keyboardController.test.ts`, browser check |
+| Pasted or dropped text typed into the PC from the compose line | The line blocks paste, drop and the iOS undo gestures; the notice points to Transfer, which has its own limits | `keyboardController.test.ts` |
 | A modifier left down on the PC (Ctrl, Alt, Win) | Keys and shortcuts are atomic `SendInput` batches. Only `input.key_hold` leaves a modifier down; the input lease tracks it and releases it on every end path, masked so a lone Win or Alt opens nothing; a release Windows refused is retried | `KeyboardDispatchTests`, `KeyboardSessionTests` (one test per end path), `KeyboardBatchTests.Every_chord_leaves_no_key_down` |
 | Text turning into shortcuts | No text, Paste or Type it while the session holds a modifier; Ctrl, Alt or Win held on the PC refuses text | `KeyboardDispatchTests`, `KeyboardSessionTests.Text_is_refused…` |
 | Typing replayed into the wrong window after a reconnect | The phone never queues keyboard input; the host keeps nothing between sessions | `connection.test.ts` |
@@ -93,6 +94,12 @@ keyboard message still closes the session (`4009`). These protections apply once
   (`input.refused`) when the focused app's level can be read.
 - **The Alt+Tab switcher:** if the connection drops while it's open, releasing Alt picks the highlighted
   window, as on a real keyboard.
+- **Typing or clicking on the PC itself, in the same text field,** isn't seen by the host. A focus
+  change to another window or control is detected, but a caret moved within the same field is not. The
+  phone's next correction (its Backspaces) then applies at the PC's caret.
+- **The Backspace unit:** the phone sends one Backspace per character as you see it (a grapheme
+  cluster). Some Windows apps may delete only part of an emoji, a flag or an accented letter per
+  Backspace. S3 measures this, and it runs only with your permission.
 
 ## M0 notes
 

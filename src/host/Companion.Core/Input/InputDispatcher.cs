@@ -27,6 +27,13 @@ public sealed class InputDispatcher(IInputController controller, TimeProvider? t
     // Sub-unit remainders, so slow finger motion is not truncated away.
     private double _pointerX, _pointerY, _wheelX, _wheelY;
 
+    // The phone's edit context (input.text): bound to the focus target of its first edit, and closed by
+    // anything that can move the PC's caret or change text outside it. Contexts only increase within a
+    // lease; a new lease starts with none.
+    private int _context;
+    private bool _contextOpen;
+    private FocusTarget _contextTarget;
+
     /// <summary>
     /// Raised outside the dispatcher lock after an OS input call took at least <see cref="SlowCallThreshold"/>
     /// (diagnostics: a slow SendInput points at Windows, e.g. a slow low-level input hook).
@@ -41,6 +48,8 @@ public sealed class InputDispatcher(IInputController controller, TimeProvider? t
             ReleaseHeld();
             _pointerX = _pointerY = _wheelX = _wheelY = 0;
             _slowestCall = TimeSpan.Zero;
+            _context = 0;
+            _contextOpen = false;
             _owner = new InputLease(this, ++_lastLeaseId);
             return _owner;
         }
@@ -161,6 +170,11 @@ public sealed class InputDispatcher(IInputController controller, TimeProvider? t
             var index = (int)button;
             var wantDown = state == ButtonState.Down;
 
+            if (ReferenceEquals(_owner, lease))
+            {
+                _contextOpen = false; // A click can move the caret: the phone's edits start over.
+            }
+
             // Ignore other sessions and duplicate transitions: never send a second down or an unmatched up.
             if (ReferenceEquals(_owner, lease) && _held[index] != wantDown)
             {
@@ -195,6 +209,11 @@ public sealed class InputDispatcher(IInputController controller, TimeProvider? t
         lock (_gate)
         {
             var wantDown = state == ButtonState.Down;
+            if (ReferenceEquals(_owner, lease))
+            {
+                _contextOpen = false;
+            }
+
             if (ReferenceEquals(_owner, lease) && ((_heldModifiers & modifier) != 0) != wantDown)
             {
                 // The user's own release is plain, like a real key: Win pressed and released opens Start.
@@ -223,6 +242,7 @@ public sealed class InputDispatcher(IInputController controller, TimeProvider? t
         {
             if (ReferenceEquals(_owner, lease))
             {
+                _contextOpen = false; // Keys and shortcuts move the caret or change text.
                 var start = _time.GetTimestamp();
                 outcome = controller.SendChords(chords, _heldModifiers);
                 slow = Measure(start);
@@ -236,9 +256,17 @@ public sealed class InputDispatcher(IInputController controller, TimeProvider? t
     /// <summary>
     /// Typing from the phone's keyboard: Backspace <paramref name="back"/> times, then <paramref name="text"/>,
     /// in batches of at most <see cref="TypingPlan.MaxChunk"/> characters (the Backspaces go with the
-    /// first). Refused while this session holds a modifier: Ctrl with text would be shortcuts.
+    /// first), within the phone's edit context <paramref name="context"/>:
+    /// <list type="bullet">
+    /// <item>A new context must be greater than every earlier one and start with <c>back</c> 0 (the phone's
+    /// line is empty then); it is bound to the focus target of its first edit.</item>
+    /// <item>An edit of a closed context, or after the focus target changed, is refused with
+    /// <see cref="TextInputOutcome.ContextChanged"/>: its Backspaces could hit text the phone never typed.</item>
+    /// <item>Any refusal closes the context, so no later edit computed against the lost one applies.</item>
+    /// </list>
+    /// Refused while this session holds a modifier: Ctrl with text would be shortcuts.
     /// </summary>
-    internal TextInputOutcome Edit(InputLease lease, int back, string text)
+    internal TextInputOutcome Edit(InputLease lease, int context, int back, string text)
     {
         TimeSpan? slow = null;
         var outcome = TextInputOutcome.Failed;
@@ -246,8 +274,13 @@ public sealed class InputDispatcher(IInputController controller, TimeProvider? t
         {
             if (ReferenceEquals(_owner, lease))
             {
-                if (_heldModifiers != Modifiers.None)
+                if (!EnterContext(context, back))
                 {
+                    outcome = TextInputOutcome.ContextChanged;
+                }
+                else if (_heldModifiers != Modifiers.None)
+                {
+                    _contextOpen = false;
                     outcome = TextInputOutcome.ModifierHeld;
                 }
                 else
@@ -262,6 +295,7 @@ public sealed class InputDispatcher(IInputController controller, TimeProvider? t
                         pending = 0;
                         if (outcome != TextInputOutcome.Sent)
                         {
+                            _contextOpen = false;
                             break;
                         }
                     }
@@ -275,6 +309,30 @@ public sealed class InputDispatcher(IInputController controller, TimeProvider? t
         return outcome;
     }
 
+    /// <summary>True when an edit of <paramref name="context"/> may apply now; opens a new context if valid. Under the lock.</summary>
+    private bool EnterContext(int context, int back)
+    {
+        if (context != _context)
+        {
+            if (context < _context)
+            {
+                return false; // An older context: it ended when a newer one began.
+            }
+
+            _context = context;
+            _contextOpen = back == 0; // A new context starts on an empty line.
+            _contextTarget = controller.CurrentFocus();
+            return _contextOpen;
+        }
+
+        if (_contextOpen && controller.CurrentFocus() != _contextTarget)
+        {
+            _contextOpen = false; // Another window or control has the focus now.
+        }
+
+        return _contextOpen;
+    }
+
     /// <summary>Ctrl+V in the focused app, for Paste in PC app. Nothing stays held afterwards.</summary>
     internal TextInputOutcome Paste(InputLease lease)
     {
@@ -284,6 +342,7 @@ public sealed class InputDispatcher(IInputController controller, TimeProvider? t
         {
             if (ReferenceEquals(_owner, lease))
             {
+                _contextOpen = false; // Pasted text lands before the caret, outside the phone's line.
                 if (_heldModifiers != Modifiers.None)
                 {
                     outcome = TextInputOutcome.ModifierHeld; // Ctrl+V would become another shortcut.
@@ -313,6 +372,7 @@ public sealed class InputDispatcher(IInputController controller, TimeProvider? t
         {
             if (ReferenceEquals(_owner, lease))
             {
+                _contextOpen = false; // Type it lands before the caret, outside the phone's line.
                 if (_heldModifiers != Modifiers.None)
                 {
                     outcome = TextInputOutcome.ModifierHeld;
@@ -337,6 +397,11 @@ public sealed class InputDispatcher(IInputController controller, TimeProvider? t
         lock (_gate)
         {
             var index = (int)MouseButton.Left;
+            if (ReferenceEquals(_owner, lease))
+            {
+                _contextOpen = false;
+            }
+
             if (ReferenceEquals(_owner, lease) && !_held[index])
             {
                 var start = _time.GetTimestamp();
@@ -374,6 +439,7 @@ public sealed class InputDispatcher(IInputController controller, TimeProvider? t
         {
             if (ReferenceEquals(_owner, lease))
             {
+                _contextOpen = false;
                 ReleaseHeld();
             }
         }
@@ -385,6 +451,7 @@ public sealed class InputDispatcher(IInputController controller, TimeProvider? t
         {
             if (ReferenceEquals(_owner, lease))
             {
+                _contextOpen = false;
                 ReleaseHeld();
                 _owner = null;
             }
@@ -465,8 +532,11 @@ public sealed class InputLease : IDisposable
     /// <summary>Presses the chords as one atomic batch (see <see cref="IInputController.SendChords"/>).</summary>
     public TextInputOutcome SendChords(IReadOnlyList<KeyChord> chords) => _dispatcher.SendChords(this, chords);
 
-    /// <summary>Backspace <paramref name="back"/> times, then types <paramref name="text"/> (at most 256 UTF-16 units).</summary>
-    public TextInputOutcome Edit(int back, string text) => _dispatcher.Edit(this, back, text);
+    /// <summary>
+    /// Backspace <paramref name="back"/> times, then types <paramref name="text"/> (at most 256 UTF-16 units),
+    /// within the phone's edit context <paramref name="context"/> (see <see cref="InputDispatcher"/>).
+    /// </summary>
+    public TextInputOutcome Edit(int context, int back, string text) => _dispatcher.Edit(this, context, back, text);
 
     /// <summary>Ctrl+V in the focused app; <see cref="TextInputOutcome.Failed"/> if this lease no longer owns input.</summary>
     public TextInputOutcome Paste() => _dispatcher.Paste(this);

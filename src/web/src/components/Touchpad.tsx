@@ -149,6 +149,13 @@ export function Touchpad({ connection, diagnostics, settings, actions }: Touchpa
     element.addEventListener('pointercancel', cancel)
     element.addEventListener('lostpointercapture', lost)
     element.addEventListener('contextmenu', suppress)
+    // After a tap, iOS emulates a mouse: a press and a click once the finger lifts. The press's default
+    // takes the focus from the keyboard's text field (S2b: a tap closed the keyboard; moves, two-finger
+    // touches and a long press didn't). The pad never uses mouse or click events, so cancelling both
+    // changes nothing else: touchend's default is that emulation, mousedown's the focus change (the key
+    // strip keeps the focus the same way). Pointer events, and so the gestures, are unaffected.
+    element.addEventListener('touchend', suppress, { passive: false })
+    element.addEventListener('mousedown', suppress)
     for (const type of safariGestures) element.addEventListener(type, suppress)
     return () => {
       element.removeEventListener('pointerdown', down)
@@ -157,6 +164,8 @@ export function Touchpad({ connection, diagnostics, settings, actions }: Touchpa
       element.removeEventListener('pointercancel', cancel)
       element.removeEventListener('lostpointercapture', lost)
       element.removeEventListener('contextmenu', suppress)
+      element.removeEventListener('touchend', suppress)
+      element.removeEventListener('mousedown', suppress)
       for (const type of safariGestures) element.removeEventListener(type, suppress)
       if (timer) clearTimeout(timer)
       gestures.cancel()

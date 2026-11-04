@@ -284,7 +284,7 @@ describe('input path', () => {
     t.connection.move(1, 1)
     t.connection.scroll(0, 10)
     t.runFrames()
-    t.connection.typeText('hi', 1)
+    t.connection.typeText('hi', 1, 3)
     t.connection.pressKey('KeyS', ['ctrl'])
     t.connection.holdModifier('alt', 'down')
     t.connection.runAction({ kind: 'keys', chords: [['ctrl', 'KeyC']] })
@@ -400,10 +400,11 @@ describe('keyboard (M1.2)', () => {
   it('sends nothing unless the host granted the keyboard', () => {
     const t = ready()
     expect(t.connection.keyboardEnabled).toBe(false)
-    expect(t.connection.typeText('hello')).toBe(false)
-    expect(t.connection.pressKey('Enter')).toBe(false)
-    expect(t.connection.holdModifier('alt', 'down')).toBe(false)
-    expect(t.connection.runAction({ kind: 'keys', chords: [['ctrl', 'KeyC']] })).toBe(false)
+    expect(t.connection.typeText('hello', 0, 1)).toBeNull()
+    expect(t.connection.pressKey('Enter')).toBeNull()
+    expect(t.connection.holdModifier('alt', 'down')).toBeNull()
+    expect(t.connection.runAction({ kind: 'keys', chords: [['ctrl', 'KeyC']] })).toBeNull()
+    expect(t.connection.keyboardOffered).toBe(false)
     expect(t.socket().sent).toEqual([])
   })
 
@@ -412,16 +413,16 @@ describe('keyboard (M1.2)', () => {
     expect(t.connection.keyboardEnabled).toBe(true)
 
     t.connection.move(4, 0)
-    t.connection.typeText('teh')
-    t.connection.typeText('the ', 3)
-    t.connection.pressKey('ArrowLeft', ['shift'], 2)
-    t.connection.holdModifier('alt', 'down')
-    t.connection.runAction({ kind: 'keys', chords: [['alt', 'Tab']] })
+    expect(t.connection.typeText('teh', 0, 7)).toEqual([2])
+    expect(t.connection.typeText('the ', 3, 7)).toEqual([3])
+    expect(t.connection.pressKey('ArrowLeft', ['shift'], 2)).toBe(4)
+    expect(t.connection.holdModifier('alt', 'down')).toBe(5)
+    expect(t.connection.runAction({ kind: 'keys', chords: [['alt', 'Tab']] })).toBe(6)
 
     expect(t.socket().sent).toEqual([
       { v: 1, type: 'input.pointer.move', seq: 1, dx: 4, dy: 0 },
-      { v: 1, type: 'input.text', seq: 2, back: 0, text: 'teh' },
-      { v: 1, type: 'input.text', seq: 3, back: 3, text: 'the ' },
+      { v: 1, type: 'input.text', seq: 2, ctx: 7, back: 0, text: 'teh' },
+      { v: 1, type: 'input.text', seq: 3, ctx: 7, back: 3, text: 'the ' },
       { v: 1, type: 'input.key', seq: 4, key: 'ArrowLeft', mods: ['shift'], repeat: 2 },
       { v: 1, type: 'input.key_hold', seq: 5, key: 'alt', state: 'down' },
       { v: 1, type: 'action.run', seq: 6, action: { kind: 'keys', chords: [['alt', 'Tab']] } },
@@ -431,8 +432,9 @@ describe('keyboard (M1.2)', () => {
   it('splits long edits into protocol-sized messages and cleans the text', () => {
     const t = keyboardReady()
 
-    t.connection.typeText('x'.repeat(300) + '\r\n', 70)
+    expect(t.connection.typeText('x'.repeat(300) + '\r\n', 70, 2)).toEqual([1, 2, 3])
 
+    expect(t.socket().sent.every((m) => m.ctx === 2)).toBe(true)
     expect(t.socket().sent.map((m) => [m.back, String(m.text).length])).toEqual([
       [64, 0],
       [6, 256],
@@ -443,13 +445,15 @@ describe('keyboard (M1.2)', () => {
 
   it('refuses what the host would refuse, sending nothing', () => {
     const t = keyboardReady()
-    expect(t.connection.pressKey('ctrl' as never)).toBe(false)
-    expect(t.connection.pressKey('KeyA', ['cmd' as never])).toBe(false)
-    expect(t.connection.pressKey('KeyA', [], 33)).toBe(false)
-    expect(t.connection.holdModifier('KeyA' as never, 'down')).toBe(false)
-    expect(t.connection.runAction({ kind: 'keys', chords: [['KeyC', 'ctrl']] } as never)).toBe(false)
-    expect(t.connection.holdModifier('alt', 'pressed' as never)).toBe(false)
-    expect(t.connection.typeText('')).toBe(true) // Nothing to do.
+    expect(t.connection.pressKey('ctrl' as never)).toBeNull()
+    expect(t.connection.pressKey('KeyA', ['cmd' as never])).toBeNull()
+    expect(t.connection.pressKey('KeyA', [], 33)).toBeNull()
+    expect(t.connection.holdModifier('KeyA' as never, 'down')).toBeNull()
+    expect(t.connection.runAction({ kind: 'keys', chords: [['KeyC', 'ctrl']] } as never)).toBeNull()
+    expect(t.connection.holdModifier('alt', 'pressed' as never)).toBeNull()
+    expect(t.connection.typeText('a', 0, 0)).toBeNull() // Contexts start at 1.
+    expect(t.connection.typeText('a', 0, 2 ** 31)).toBeNull()
+    expect(t.connection.typeText('', 0, 1)).toEqual([]) // Nothing to do.
     expect(t.socket().sent).toEqual([])
   })
 
@@ -457,8 +461,8 @@ describe('keyboard (M1.2)', () => {
     const t = keyboardReady()
     t.socket().serverClose(1006)
 
-    expect(t.connection.typeText('typed while away')).toBe(false)
-    expect(t.connection.pressKey('Enter')).toBe(false)
+    expect(t.connection.typeText('typed while away', 0, 1)).toBeNull()
+    expect(t.connection.pressKey('Enter')).toBeNull()
     vi.advanceTimersByTime(250)
     t.socket().open()
     t.socket().receive({ type: 'session.ready', sessionId: 's2', hostName: 'PC', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000, secure: true, features: ['clipboard', 'keyboard'] })
@@ -467,9 +471,25 @@ describe('keyboard (M1.2)', () => {
     expect(t.sockets.flatMap((s) => s.types())).not.toContain('input.key')
   })
 
+  it('passes every acknowledgement and refusal to its listeners, in order', () => {
+    const t = keyboardReady()
+    const answers: unknown[] = []
+    const stop = t.connection.onKeyboardAnswer((answer) => answers.push(answer))
+    t.connection.typeText('abc', 0, 1)
+    t.connection.pressKey('Enter')
+    t.socket().receive({ type: 'input.ack', seq: 1 })
+    t.socket().receive({ type: 'input.refused', seq: 2, error: 'context_changed' })
+    stop()
+    t.socket().receive({ type: 'input.ack', seq: 3 })
+    expect(answers).toEqual([
+      { seq: 1, error: null },
+      { seq: 2, error: 'context_changed' },
+    ])
+  })
+
   it('reports a refusal from the PC and forgets it when a new session starts', () => {
     const t = keyboardReady()
-    t.connection.typeText('abc')
+    t.connection.typeText('abc', 0, 1)
     t.socket().receive({ type: 'input.refused', seq: 1, error: 'elevated_target' })
     expect(t.connection.getSnapshot().keyboardRefusal).toMatchObject({ seq: 1, error: 'elevated_target' })
 

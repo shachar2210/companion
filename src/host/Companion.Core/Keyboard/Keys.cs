@@ -58,6 +58,9 @@ public static class KeyTable
     /// <summary>Most presses of the key in one <c>input.key</c>.</summary>
     public const int MaxRepeat = 32;
 
+    /// <summary>The largest edit context (<c>ctx</c> of <c>input.text</c>); contexts start at 1.</summary>
+    public const int MaxContext = int.MaxValue;
+
     /// <summary>Modifiers in the order they are pressed.</summary>
     public static IReadOnlyList<Modifiers> ModifierOrder { get; } = [Modifiers.Ctrl, Modifiers.Alt, Modifiers.Shift, Modifiers.Win];
 
