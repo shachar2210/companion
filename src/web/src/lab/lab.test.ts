@@ -220,6 +220,19 @@ describe('lab analysis', () => {
     expect(kept.sentinelRestores).toBe(1)
     expect(kept.missedChanges).toBe(0)
     expect(kept.deletions).toBe(2)
+
+    // A long hold switches iOS to deleting by word; on the sentinel it still counts as Backspace.
+    const held = analyze({
+      field: { sentinel: 'zwsp' },
+      events: events([
+        { type: 'start', value: sentinel, selStart: 1, selEnd: 1 },
+        before('deleteWordBackward', null, sentinel),
+        input('deleteWordBackward', null, ''),
+        { type: 'restore', value: sentinel, selStart: 1, selEnd: 1 },
+      ]),
+      final: state(sentinel),
+    })
+    expect(held.emptyBackspace.beforeinput).toBe(1)
   })
 
   it('attributes a blur to the pad or a strip button only when it follows one closely', () => {

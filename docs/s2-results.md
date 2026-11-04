@@ -52,6 +52,16 @@ only:
 - Safari's user agent;
 - the screen size.
 
+**Fixtures:** `src/web/src/lab/fixtures/s2-ios27.json` is curated from them by
+`scripts/s2-fixtures.mjs` (owner-approved).
+- **Kept:** 17 scenarios and 1,169 events: the event order, input types, data, field values and
+  selections, keys, focus, viewport sizes and touchpad phases.
+- **Dropped:** timestamps, the user agent and screen data, file names, `keyup` events, repeated selection
+  events, and the field's value at `beforeinput` (the previous event already has it).
+- **Tests:** `fixtures.test.ts` checks that the file stays sanitized, pins the behaviors above, and runs
+  the lab's analysis over the real event streams. The future reconciler will be replayed over the same
+  fixtures.
+
 ## Results by scenario
 
 | # | Scenario | What the recordings show |

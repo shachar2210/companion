@@ -128,7 +128,8 @@ export function analyze(
         const value = String(event.value ?? '')
         if (mirror !== null && value !== mirror) analysis.missedChanges += 1
         mirror = value
-        if (inputType.startsWith('deleteContentBackward') && isEmpty(value)) analysis.emptyBackspace.beforeinput += 1
+        // Held long enough, iOS deletes by word (deleteWordBackward): on an empty field that is still a Backspace.
+        if (/^delete\w*Backward$/.test(inputType) && isEmpty(value)) analysis.emptyBackspace.beforeinput += 1
         if (inputType === 'historyUndo' || inputType === 'historyRedo') {
           analysis.undo.seen += 1
           if (event.cancelable === true) analysis.undo.cancelable += 1
