@@ -8,6 +8,8 @@ import {
   MAX_TRANSFER_PARTS,
   MAX_TRANSFER_TEXT_BYTES,
   MAX_TYPE_CHARS,
+  MAX_PAIRING_CODE_ATTEMPTS,
+  PAIRING_CODE_DIGITS,
   PART_TEXT_BYTES,
   PROTOCOL_VERSION,
   TRANSFER_IDLE_TIMEOUT_MS,
@@ -26,6 +28,11 @@ describe('protocol v1 contract (src/shared/protocol/fixtures/protocol-v1.json)',
   it('agrees on the version and the close codes', () => {
     expect(PROTOCOL_VERSION).toBe(fixtures.protocolVersion)
     expect(CloseCode).toEqual(fixtures.closeCodes)
+  })
+
+  it('agrees on the pairing code', () => {
+    expect(PAIRING_CODE_DIGITS).toBe(fixtures.pairing.codeDigits)
+    expect(MAX_PAIRING_CODE_ATTEMPTS).toBe(fixtures.pairing.maxCodeAttempts)
   })
 
   it('agrees on the per-message limits the host enforces', () => {

@@ -1,4 +1,5 @@
 using Companion.Core.Pairing;
+using Companion.Core.Protocol;
 
 namespace Companion.Core.Tests;
 
@@ -62,6 +63,96 @@ public sealed class PairingServiceTests
         Assert.True(attempt.Approve());
         Assert.False(attempt.Deny());
         Assert.Equal(PairingDecision.Approved, await attempt.Decision);
+    }
+
+    [Fact]
+    public void The_typed_code_is_eight_random_digits_shown_in_two_groups()
+    {
+        var ticket = _pairing.IssueTicket();
+
+        Assert.Matches("^[0-9]{8}$", ticket.Code);
+        Assert.Equal($"{ticket.Code[..4]} {ticket.Code[4..]}", ticket.DisplayCode);
+        Assert.DoesNotContain(ticket.Code, ticket.ToString());
+        Assert.DoesNotContain(ticket.Token, ticket.ToString());
+        Assert.NotEqual(ticket.Code, _pairing.IssueTicket().Code); // 1 in 10^8 to collide.
+    }
+
+    [Fact]
+    public void The_typed_code_redeems_the_same_single_use_ticket_as_the_QR_code()
+    {
+        var ticket = _pairing.IssueTicket();
+
+        var attempt = _pairing.TryRedeemCode(ticket.Code, "iPhone · Home Screen", "192.168.1.23");
+
+        Assert.NotNull(attempt);
+        Assert.Equal(PairingMethod.TypedCode, attempt.Method);
+        Assert.Null(_pairing.TryRedeem(ticket.Token, "iPhone", "192.168.1.23")); // Used up either way.
+        Assert.Null(_pairing.TryRedeemCode(ticket.Code, "iPhone", "192.168.1.23"));
+
+        var next = _pairing.IssueTicket();
+        Assert.Equal(PairingMethod.QrCode, _pairing.TryRedeem(next.Token, "iPhone", "192.168.1.23")!.Method);
+        Assert.Null(_pairing.TryRedeemCode(next.Code, "iPhone", "192.168.1.23"));
+    }
+
+    [Fact]
+    public void An_expired_code_is_rejected()
+    {
+        var ticket = _pairing.IssueTicket();
+        _time.Advance(TimeSpan.FromMinutes(5));
+
+        Assert.Null(_pairing.TryRedeemCode(ticket.Code, "iPhone", "192.168.1.23"));
+    }
+
+    [Fact]
+    public void Five_wrong_codes_withdraw_the_ticket_so_the_code_can_be_guessed_at_most_five_times()
+    {
+        var withdrawn = 0;
+        _pairing.TicketWithdrawn += () => withdrawn++;
+        var ticket = _pairing.IssueTicket();
+        var wrong = ticket.Code == "00000000" ? "11111111" : "00000000";
+
+        for (var i = 1; i < ProtocolConstants.MaxPairingCodeAttempts; i++)
+        {
+            Assert.Null(_pairing.TryRedeemCode(wrong, "attacker", "192.168.1.66"));
+        }
+
+        Assert.Equal(4, _pairing.WrongCodes);
+        Assert.Equal(0, withdrawn);
+        Assert.Null(_pairing.TryRedeemCode(wrong, "attacker", "192.168.1.66"));
+        Assert.Equal(1, withdrawn);
+
+        // Withdrawn: not even the right code or the QR code works, until the PC shows a new ticket.
+        Assert.Null(_pairing.TryRedeemCode(ticket.Code, "iPhone", "192.168.1.23"));
+        Assert.Null(_pairing.TryRedeem(ticket.Token, "iPhone", "192.168.1.23"));
+        var fresh = _pairing.IssueTicket();
+        Assert.Equal(0, _pairing.WrongCodes);
+        Assert.NotNull(_pairing.TryRedeemCode(fresh.Code, "iPhone", "192.168.1.23"));
+    }
+
+    [Fact]
+    public void Wrong_QR_tokens_do_not_count_against_the_typed_code()
+    {
+        var ticket = _pairing.IssueTicket();
+        for (var i = 0; i < 10; i++)
+        {
+            Assert.Null(_pairing.TryRedeem("AAAAAAAAAAAAAAAAAAAAAA", "old QR", "192.168.1.23"));
+        }
+
+        Assert.Equal(0, _pairing.WrongCodes);
+        Assert.NotNull(_pairing.TryRedeemCode(ticket.Code, "iPhone", "192.168.1.23"));
+    }
+
+    [Fact]
+    public void An_attempt_carries_the_device_it_replaces_and_is_announced_with_it()
+    {
+        PairingAttempt? raised = null;
+        _pairing.AttemptStarted += a => raised = a;
+        var old = new TrustedDevice("Xk2pQ7vN0aLm4RtY8sWc1g", "iPhone · Safari", DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, DateTimeOffset.MaxValue, PairedSecurely: true);
+
+        var attempt = _pairing.TryRedeem(_pairing.IssueTicket().Token, "iPhone · Safari", "192.168.1.23", replaces: old)!;
+
+        Assert.Same(old, attempt.Replaces);
+        Assert.Same(old, raised!.Replaces);
     }
 
     [Fact]

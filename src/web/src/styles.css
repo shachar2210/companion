@@ -254,17 +254,48 @@ button {
 }
 
 .overlay-card {
+  display: grid;
+  justify-items: center;
+  width: 100%;
   max-width: 340px;
 }
 
 .overlay-card h1 {
   margin: 0 0 8px;
-  font-size: 20px;
+  font-size: 21px;
+  letter-spacing: -0.01em;
+}
+
+.overlay-card[data-tone='warn'] h1 {
+  color: var(--text);
 }
 
 .overlay-card p {
-  margin: 0 0 12px;
+  margin: 0 0 16px;
   color: var(--muted);
+}
+
+/* A quiet spinner for states that resolve by themselves (connecting, retrying). */
+.overlay-spinner {
+  width: 22px;
+  height: 22px;
+  margin-bottom: 14px;
+  border: 2.5px solid color-mix(in srgb, var(--muted) 25%, transparent);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: overlay-spin 0.9s linear infinite;
+}
+
+@keyframes overlay-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .overlay-spinner {
+    animation-duration: 2.4s;
+  }
 }
 
 .pair-code {
@@ -275,14 +306,141 @@ button {
   letter-spacing: 0.06em;
 }
 
+.panel-actions {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  max-width: 280px;
+}
+
 .panel-action {
-  min-height: 44px;
+  min-height: 48px;
   padding: 0 22px;
-  border: 0;
-  border-radius: 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.panel-action.primary {
+  border-color: transparent;
   background: var(--accent);
   color: var(--accent-text);
-  font-weight: 600;
+}
+
+.panel-action:disabled {
+  opacity: 0.45;
+}
+
+.panel-link {
+  min-height: 44px;
+  margin-top: 6px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 15px;
+}
+
+.pair-form {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.pair-form label {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+/* At least 16 px, or iOS zooms into the field. */
+.pair-code-input {
+  width: 100%;
+  max-width: 280px;
+  height: 56px;
+  margin-bottom: 4px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 28px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
+  text-align: center;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.pair-code-input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+/* The in-app QR scanner: the camera fills the screen, a frame shows where to aim. */
+.scanner {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: #000;
+  color: #fff;
+}
+
+.scanner-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.scanner-frame {
+  position: absolute;
+  top: 42%;
+  left: 50%;
+  width: min(72vw, 300px);
+  aspect-ratio: 1;
+  border: 3px solid rgb(255 255 255 / 0.9);
+  border-radius: 24px;
+  box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0.45);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.scanner-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  padding: 18px max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+  background: linear-gradient(transparent, rgb(0 0 0 / 0.7) 30%);
+  text-align: center;
+}
+
+.scanner-hint {
+  max-width: 340px;
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+.scanner-actions {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  max-width: 280px;
+}
+
+.scanner .panel-action:not(.primary) {
+  border-color: rgb(255 255 255 / 0.35);
+  background: rgb(255 255 255 / 0.12);
+  color: #fff;
 }
 
 /* Buttons */

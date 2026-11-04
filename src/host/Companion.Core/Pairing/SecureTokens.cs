@@ -14,6 +14,18 @@ internal static class SecureTokens
     public static string CreateSixDigitCode() =>
         RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6", CultureInfo.InvariantCulture);
 
+    /// <summary>A uniformly random code of <paramref name="digits"/> decimal digits (the pairing code typed on the phone).</summary>
+    public static string CreateDigits(int digits)
+    {
+        var builder = new StringBuilder(digits);
+        for (var i = 0; i < digits; i++)
+        {
+            builder.Append((char)('0' + RandomNumberGenerator.GetInt32(0, 10)));
+        }
+
+        return builder.ToString();
+    }
+
     public static bool FixedTimeEquals(string expected, string actual) =>
         CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(expected), Encoding.UTF8.GetBytes(actual));
 

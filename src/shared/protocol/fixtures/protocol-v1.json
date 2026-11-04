@@ -60,6 +60,11 @@
     "maxContext": 2147483647,
     "errors": ["modifier_held", "elevated_target", "no_target", "input_failed", "context_changed"]
   },
+  "pairing": {
+    "$comment": "pair.request carries exactly one of 'token' (from the QR code) or 'code' (the codeDigits ASCII digits shown on the PC, for typing). Both redeem the same single-use, short-lived ticket, and either way the PC user approves the request. After maxCodeAttempts wrong codes the ticket is withdrawn until the PC shows a new one; a wrong token or code closes with pairingInvalid. The optional 'replaces' proves the client's earlier credential (deviceId and secret, as in auth.request): on approval the host replaces that device instead of adding one, so pairing the same client again leaves no orphaned record. A 'replaces' that doesn't verify is ignored, never reported.",
+    "codeDigits": 8,
+    "maxCodeAttempts": 5
+  },
   "closeCodes": {
     "protocolError": 4000,
     "unsupportedVersion": 4001,
@@ -76,6 +81,8 @@
     "valid": [
       { "name": "pair request", "message": { "v": 1, "type": "pair.request", "token": "q3Jx9Vb2LmT0yKf8Hc1sZw", "deviceName": "iPhone" } },
       { "name": "pair request with unicode device name", "message": { "v": 1, "type": "pair.request", "token": "q3Jx9Vb2LmT0yKf8Hc1sZw", "deviceName": "Dana’s iPhone 📱" } },
+      { "name": "pair request with the code typed from the PC screen", "message": { "v": 1, "type": "pair.request", "code": "48210937", "deviceName": "iPhone · Home Screen" } },
+      { "name": "pair request replacing this client's earlier credential", "message": { "v": 1, "type": "pair.request", "token": "q3Jx9Vb2LmT0yKf8Hc1sZw", "deviceName": "iPhone · Safari", "replaces": { "deviceId": "Xk2pQ7vN0aLm4RtY8sWc1g", "secret": "Jb7Kq2Lx9Vn4Pz8Wm1Rt5Ys3Hd6Fg0Ac2Ue9Io7Mk4Q" } } },
       { "name": "auth request", "message": { "v": 1, "type": "auth.request", "deviceId": "Xk2pQ7vN0aLm4RtY8sWc1g", "secret": "Jb7Kq2Lx9Vn4Pz8Wm1Rt5Ys3Hd6Fg0Ac2Ue9Io7Mk4Q" } },
       { "name": "pointer move", "message": { "v": 1, "type": "input.pointer.move", "seq": 101, "dx": 12.4, "dy": -3.7 } },
       { "name": "pointer move at the range limit", "message": { "v": 1, "type": "input.pointer.move", "seq": 102, "dx": 0, "dy": -4096 } },
@@ -145,6 +152,17 @@
       { "name": "device name longer than 64 characters", "raw": "{\"v\":1,\"type\":\"pair.request\",\"token\":\"q3Jx9Vb2LmT0yKf8Hc1sZw\",\"deviceName\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}", "error": "invalid_field" },
       { "name": "device name with a terminal escape sequence", "raw": "{\"v\":1,\"type\":\"pair.request\",\"token\":\"q3Jx9Vb2LmT0yKf8Hc1sZw\",\"deviceName\":\"iPhone\\u001b[2J\"}", "error": "invalid_field" },
       { "name": "device name with a bidi override", "raw": "{\"v\":1,\"type\":\"pair.request\",\"token\":\"q3Jx9Vb2LmT0yKf8Hc1sZw\",\"deviceName\":\"iPhone\\u202egnp.exe\"}", "error": "invalid_field" },
+      { "name": "pair request with both a token and a code", "raw": "{\"v\":1,\"type\":\"pair.request\",\"token\":\"q3Jx9Vb2LmT0yKf8Hc1sZw\",\"code\":\"48210937\",\"deviceName\":\"iPhone\"}", "error": "invalid_field" },
+      { "name": "pair request with neither a token nor a code", "raw": "{\"v\":1,\"type\":\"pair.request\",\"deviceName\":\"iPhone\"}", "error": "invalid_field" },
+      { "name": "pairing code with seven digits", "raw": "{\"v\":1,\"type\":\"pair.request\",\"code\":\"4821093\",\"deviceName\":\"iPhone\"}", "error": "invalid_field" },
+      { "name": "pairing code with nine digits", "raw": "{\"v\":1,\"type\":\"pair.request\",\"code\":\"482109371\",\"deviceName\":\"iPhone\"}", "error": "invalid_field" },
+      { "name": "pairing code with a letter", "raw": "{\"v\":1,\"type\":\"pair.request\",\"code\":\"4821O937\",\"deviceName\":\"iPhone\"}", "error": "invalid_field" },
+      { "name": "pairing code with a space", "raw": "{\"v\":1,\"type\":\"pair.request\",\"code\":\"4821 093\",\"deviceName\":\"iPhone\"}", "error": "invalid_field" },
+      { "name": "pairing code as a number", "raw": "{\"v\":1,\"type\":\"pair.request\",\"code\":48210937,\"deviceName\":\"iPhone\"}", "error": "invalid_field" },
+      { "name": "pairing code with non-ASCII digits", "raw": "{\"v\":1,\"type\":\"pair.request\",\"code\":\"٤٨٢١٠٩٣٧\",\"deviceName\":\"iPhone\"}", "error": "invalid_field" },
+      { "name": "replaced credential without a secret", "raw": "{\"v\":1,\"type\":\"pair.request\",\"code\":\"48210937\",\"deviceName\":\"iPhone\",\"replaces\":{\"deviceId\":\"Xk2pQ7vN0aLm4RtY8sWc1g\"}}", "error": "invalid_field" },
+      { "name": "replaced credential that is not an object", "raw": "{\"v\":1,\"type\":\"pair.request\",\"code\":\"48210937\",\"deviceName\":\"iPhone\",\"replaces\":\"Xk2pQ7vN0aLm4RtY8sWc1g\"}", "error": "invalid_field" },
+      { "name": "replaced credential with a short secret", "raw": "{\"v\":1,\"type\":\"pair.request\",\"code\":\"48210937\",\"deviceName\":\"iPhone\",\"replaces\":{\"deviceId\":\"Xk2pQ7vN0aLm4RtY8sWc1g\",\"secret\":\"short\"}}", "error": "invalid_field" },
       { "name": "auth request without secret", "raw": "{\"v\":1,\"type\":\"auth.request\",\"deviceId\":\"Xk2pQ7vN0aLm4RtY8sWc1g\"}", "error": "invalid_field" },
       { "name": "ping without timestamp", "raw": "{\"v\":1,\"type\":\"ping\"}", "error": "invalid_field" },
       { "name": "string with a lone surrogate escape", "raw": "{\"v\":1,\"type\":\"auth.request\",\"deviceId\":\"Xk2pQ7vN0aLm4RtY8sWc1g\",\"secret\":\"\\ud800bcdefghijklmnopqrstuvwxyzABCDEFGHIJ\"}", "error": "invalid_field" },

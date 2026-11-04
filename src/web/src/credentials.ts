@@ -2,12 +2,19 @@ export interface DeviceCredential {
   deviceId: string
   secret: string
   pairedAt: number
+  /** The PC's name from its last session.ready, for "Connecting to <PC>". Not a secret. */
+  hostName?: string
 }
 
 export interface CredentialStore {
   load(): DeviceCredential | null
   save(credential: DeviceCredential): void
-  clear(): void
+  /**
+   * Forgets the credential. With `deviceId`, only if the stored one is that device: another page of
+   * the same app may have paired again meanwhile, and its new credential must survive the old one's
+   * refusal.
+   */
+  clear(deviceId?: string): void
 }
 
 const KEY = 'companion.device.v1'
@@ -40,7 +47,8 @@ export function createCredentialStore(storage: Storage | null = safeLocalStorage
         // Memory only.
       }
     },
-    clear() {
+    clear(deviceId) {
+      if (deviceId !== undefined && this.load()?.deviceId !== deviceId) return
       memory = null
       try {
         storage?.removeItem(KEY)
@@ -62,5 +70,5 @@ function safeLocalStorage(): Storage | null {
 function isCredential(value: unknown): value is DeviceCredential {
   if (typeof value !== 'object' || value === null) return false
   const v = value as Record<string, unknown>
-  return typeof v.deviceId === 'string' && typeof v.secret === 'string' && typeof v.pairedAt === 'number'
+  return typeof v.deviceId === 'string' && typeof v.secret === 'string' && typeof v.pairedAt === 'number' && (v.hostName === undefined || typeof v.hostName === 'string')
 }

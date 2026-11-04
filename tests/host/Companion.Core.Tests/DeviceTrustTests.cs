@@ -65,6 +65,64 @@ public sealed class DeviceRegistryTests
     }
 
     [Fact]
+    public void Verify_checks_a_credential_without_recording_a_use()
+    {
+        var devices = new DeviceRegistry(_time, DeviceTrustPolicy.Persistent, new MemoryDeviceStore());
+        var credential = devices.TryAdd("iPhone", pairedSecurely: true)!;
+        _time.Advance(TimeSpan.FromDays(3));
+
+        Assert.Equal(credential.Device.DeviceId, devices.Verify(credential.Device.DeviceId, credential.Secret)?.DeviceId);
+        Assert.Null(devices.Verify(credential.Device.DeviceId, credential.Secret + "x"));
+        Assert.Null(devices.Verify("unknown-device-id-0000", credential.Secret));
+        Assert.Equal(credential.Device.LastSeenAt, devices.List().Single().LastSeenAt);
+    }
+
+    [Fact]
+    public void Pairing_the_same_client_again_replaces_its_record_instead_of_adding_one()
+    {
+        var store = new MemoryDeviceStore();
+        var devices = new DeviceRegistry(_time, DeviceTrustPolicy.Persistent, store);
+        var other = devices.TryAdd("iPad", pairedSecurely: true)!;
+        var first = devices.TryAdd("iPhone · Safari", pairedSecurely: true)!;
+
+        var second = devices.TryAdd("iPhone · Safari", pairedSecurely: true, replacing: first.Device.DeviceId)!;
+
+        Assert.Equal(first.Device, second.Replaced);
+        Assert.NotEqual(first.Device.DeviceId, second.Device.DeviceId);
+        Assert.Null(devices.Authenticate(first.Device.DeviceId, first.Secret));
+        Assert.NotNull(devices.Authenticate(second.Device.DeviceId, second.Secret));
+        Assert.True(devices.IsTrusted(other.Device.DeviceId));
+        Assert.Equal(2, devices.Count);
+        Assert.Equal(2, store.Load().Devices.Count);
+        Assert.DoesNotContain(store.Load().Devices, d => d.DeviceId == first.Device.DeviceId);
+    }
+
+    [Fact]
+    public void A_replacement_fits_in_a_full_registry_but_a_new_device_does_not()
+    {
+        var devices = new DeviceRegistry(_time, DeviceTrustPolicy.Persistent with { Capacity = 2 }, new MemoryDeviceStore());
+        devices.TryAdd("one", pairedSecurely: true);
+        var two = devices.TryAdd("two", pairedSecurely: true)!;
+
+        Assert.NotNull(devices.TryAdd("two again", pairedSecurely: true, replacing: two.Device.DeviceId));
+        Assert.Null(devices.TryAdd("three", pairedSecurely: true, replacing: "unknown-device-id-0000"));
+        Assert.Equal(2, devices.Count);
+    }
+
+    [Fact]
+    public void Replacing_a_device_that_is_gone_meanwhile_is_a_plain_addition()
+    {
+        var devices = new DeviceRegistry(_time, DeviceTrustPolicy.Persistent, new MemoryDeviceStore());
+        var old = devices.TryAdd("iPhone", pairedSecurely: true)!;
+        devices.Revoke(old.Device.DeviceId);
+
+        var added = devices.TryAdd("iPhone", pairedSecurely: true, replacing: old.Device.DeviceId)!;
+
+        Assert.Null(added.Replaced);
+        Assert.Equal(1, devices.Count);
+    }
+
+    [Fact]
     public void Expired_devices_free_their_slot()
     {
         var devices = new DeviceRegistry(_time, DeviceTrustPolicy.Persistent with { Capacity = 1 }, new MemoryDeviceStore());

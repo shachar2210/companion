@@ -97,7 +97,7 @@ public static class ClientMessageParser
             var fields = new FieldReader(root);
             ClientMessage? message = type switch
             {
-                "pair.request" => new PairRequestMessage(fields.Token("token", 16, 64), fields.DisplayName("deviceName", 64)),
+                "pair.request" => PairRequest(fields),
                 "auth.request" => new AuthRequestMessage(fields.Token("deviceId", 16, 64), fields.Token("secret", 32, 128)),
                 "ping" => new PingMessage(fields.Number("t", double.MaxValue)),
                 "input.pointer.move" => new PointerMoveMessage(
@@ -144,6 +144,40 @@ public static class ClientMessageParser
         }
 
         return new TransferTextMessage(id, deliver, part, parts, fields.TransferText("text"));
+    }
+
+    private static PairRequestMessage PairRequest(FieldReader fields)
+    {
+        var hasToken = fields.Has("token");
+        if (hasToken == fields.Has("code"))
+        {
+            fields.Reject("exactly one of 'token' and 'code' is required");
+        }
+
+        var token = hasToken ? fields.Token("token", 16, 64) : null;
+        var code = hasToken ? null : fields.PairingCode("code");
+        var name = fields.DisplayName("deviceName", 64);
+        DeviceProof? replaces = null;
+        if (fields.Has("replaces"))
+        {
+            var proof = fields.Object("replaces");
+            if (proof is { } element)
+            {
+                var inner = new FieldReader(element);
+                var deviceId = inner.Token("deviceId", 16, 64);
+                var secret = inner.Token("secret", 32, 128);
+                if (inner.Error is null)
+                {
+                    replaces = new DeviceProof(deviceId, secret);
+                }
+                else
+                {
+                    fields.Reject($"'replaces': {inner.Error}");
+                }
+            }
+        }
+
+        return new PairRequestMessage(token, code, name, replaces);
     }
 
     private static TextInputMessage TextInput(FieldReader fields)
@@ -270,6 +304,35 @@ public static class ClientMessageParser
             }
 
             return Fail<string>($"'{name}' must be a base64url string of the expected length");
+        }
+
+        public bool Has(string name) => root.TryGetProperty(name, out _);
+
+        /// <summary>The pairing code typed from the PC screen: exactly <see cref="ProtocolConstants.PairingCodeDigits"/> ASCII digits.</summary>
+        public string PairingCode(string name)
+        {
+            if (root.TryGetProperty(name, out var element)
+                && element.ValueKind == JsonValueKind.String
+                && TryGetString(element, out var value)
+                && value.Length == ProtocolConstants.PairingCodeDigits
+                && value.All(char.IsAsciiDigit))
+            {
+                return value;
+            }
+
+            return Fail<string>($"'{name}' must be {ProtocolConstants.PairingCodeDigits} digits");
+        }
+
+        /// <summary>A nested object, or null (with the failure recorded) when the field isn't one.</summary>
+        public JsonElement? Object(string name)
+        {
+            if (root.TryGetProperty(name, out var element) && element.ValueKind == JsonValueKind.Object)
+            {
+                return element;
+            }
+
+            Reject($"'{name}' must be an object");
+            return null;
         }
 
         /// <summary>A transfer id chosen by the phone: 1-32 characters of [A-Za-z0-9_-].</summary>

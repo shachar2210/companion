@@ -84,10 +84,28 @@ const evaluate = async (expression, { gesture = false } = {}) => {
   return result.value
 }
 const until = (expression, what) => poll(() => evaluate(expression), what)
-const statusText = "document.querySelector('.status-text')?.textContent ?? ''"
+// Parenthesized: `${statusText}.startsWith(…)` must apply to the whole expression, not to the '' fallback.
+const statusText = "(document.querySelector('.status-text')?.textContent ?? '')"
 const center = (selector) =>
   evaluate(`(() => { const r = document.querySelector('${selector}').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
 const touch = (type, points) => cdp('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) })
+
+/**
+ * Reads the QR code the host printed in its console (half blocks: two modules per character, see
+ * ConsoleUi.WriteQrCode) back into rows of '0' and '1', so a stand-in camera can show exactly that code.
+ */
+function qrFromConsole(output) {
+  const lines = output.split(/\r?\n/)
+  const start = lines.findIndex((line) => line.includes('or with Scan QR code in the Companion app'))
+  const end = lines.findIndex((line, i) => i > start && /^\s+https?:\/\//.test(line))
+  if (start < 0 || end < 0) throw new Error('no QR code in the host output')
+  const rows = lines.slice(start + 1, end).filter((line) => line.length > 10).map((line) => line.slice(2))
+  const matrix = rows.flatMap((row) => [
+    [...row].map((c) => (c === '█' || c === '▀' ? '1' : '0')).join(''),
+    [...row].map((c) => (c === '█' || c === '▄' ? '1' : '0')).join(''),
+  ])
+  return matrix.slice(0, rows[0].length) // Square: an odd size leaves an empty last half row.
+}
 const colorScheme = (value) => cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] })
 
 async function openSettings() {
@@ -142,9 +160,11 @@ try {
 
   step('Unpaired phone')
   await cdp('Page.navigate', { url: `${host.baseUrl}/` })
-  await until("document.querySelector('.overlay h1')?.textContent === 'Pair this phone'", 'the pairing prompt')
+  await until("document.querySelector('.overlay h1')?.textContent === 'Connect to your PC'", 'the Connect screen')
+  const connectButtons = await evaluate("[...document.querySelectorAll('.overlay button')].map((b) => b.textContent.trim())")
+  if (!connectButtons.includes('Scan QR code') || !connectButtons.includes('Enter code')) throw new Error(`the Connect screen offers ${JSON.stringify(connectButtons)}`)
   await screenshot('1-unpaired.png')
-  pass('asks to scan the QR code')
+  pass('offers both ways to pair from inside the app: Scan QR code and Enter code')
 
   step('Pairing from the QR URL, approved in the host console')
   await cdp('Page.navigate', { url: 'about:blank' })
@@ -337,6 +357,122 @@ try {
   await cdp('Page.navigate', { url: 'about:blank' })
   await host.waitFor(() => ups() === before[1] + 1, 'the release after leaving the page')
   pass('leaving the page released the held button')
+
+  step('Pairing inside the app (M1.3: the Home Screen app has its own storage)')
+  {
+    const tapText = async (text) => {
+      const point = await evaluate(`(() => {
+        const button = [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === ${JSON.stringify(text)} && b.getClientRects().length > 0)
+        if (!button) return null
+        const r = button.getBoundingClientRect()
+        return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+      })()`)
+      if (!point) throw new Error(`no visible "${text}" button`)
+      await touch('touchStart', [[point.x, point.y]])
+      await touch('touchEnd', [])
+    }
+    const overlayTitle = "document.querySelector('.overlay h1')?.textContent"
+    // Clearing the storage stands in for a fresh Home Screen install: no credential, same PC.
+    const freshInstall = async () => {
+      await cdp('Page.navigate', { url: `${host.baseUrl}/` })
+      await until(`${overlayTitle} !== undefined || ${statusText}.startsWith('Connected')`, 'the page')
+      await evaluate('localStorage.clear()')
+      await cdp('Page.reload', {})
+      await until(`${overlayTitle} === 'Connect to your PC'`, 'the Connect screen of a fresh install')
+    }
+
+    // 1. The code typed from the PC console.
+    await freshInstall()
+    let mark = host.output().length
+    host.press('p')
+    const [, typed] = await host.waitFor((o) => /Enter code\):\s+(\d{4} \d{4})/.exec(o.slice(mark)), 'a new pairing code on the PC')
+    await tapText('Enter code')
+    await until("document.activeElement?.id === 'pair-code-input'", 'the code field, focused within the tap')
+    await cdp('Input.insertText', { text: typed.replace(' ', '') })
+    await until(`document.querySelector('.pair-code-input').value === ${JSON.stringify(typed)}`, 'the code grouped as the PC shows it')
+    await screenshot('1b-enter-code.png')
+    await tapText('Pair')
+    await host.waitFor((o) => o.slice(mark).includes('(typed the pairing code)'), 'the approval prompt for a typed code')
+    if (!host.output().slice(mark).includes('Pairing request from "iPhone · Safari"')) throw new Error('the PC should see where the app runs ("iPhone · Safari")')
+    host.press('y')
+    await until(`${statusText}.startsWith('Connected')`, 'the connected state after a typed code')
+    pass(`a fresh install pairs with the 8-digit code typed from the PC console (${typed}), named "iPhone · Safari", after approval on the PC`)
+
+    // 2. A wrong code: refused, the reason shown, and Back works.
+    await freshInstall()
+    mark = host.output().length
+    host.press('p')
+    const [, current] = await host.waitFor((o) => /Enter code\):\s+(\d{4} \d{4})/.exec(o.slice(mark)), 'another pairing code on the PC')
+    const wrong = current.startsWith('0') ? '11112222' : '00001111'
+    await tapText('Enter code')
+    await cdp('Input.insertText', { text: wrong })
+    await tapText('Pair')
+    await until(`${overlayTitle} === 'That code didn’t work'`, 'the wrong-code message')
+    if (host.output().slice(mark).includes('Pairing request from')) throw new Error('a wrong code must not reach the approval prompt')
+    pass('a wrong code is refused before any approval prompt, and the app says so')
+
+    // 3. The QR code in the PC console, read by the app's own camera view (a stand-in camera shows it).
+    mark = host.output().length
+    host.press('p')
+    await host.waitFor((o) => /Enter code\):/.test(o.slice(mark)), 'a new QR code on the PC')
+    const qr = qrFromConsole(host.output().slice(mark))
+    await evaluate(`(() => {
+      const rows = ${JSON.stringify(qr)}
+      const scale = 6, quiet = 4, size = (rows.length + 2 * quiet) * scale
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = size
+      const context = canvas.getContext('2d')
+      let frame = 0
+      const draw = () => {
+        context.fillStyle = frame++ % 2 ? '#fff' : '#fefefe' // A changing pixel keeps frames coming.
+        context.fillRect(0, 0, size, size)
+        context.fillStyle = '#000'
+        rows.forEach((row, y) => [...row].forEach((dark, x) => dark === '1' && context.fillRect((x + quiet) * scale, (y + quiet) * scale, scale, scale)))
+      }
+      draw()
+      const timer = setInterval(draw, 100)
+      window.__cameraStopped = false
+      navigator.mediaDevices.getUserMedia = async (constraints) => {
+        if (!constraints.video || constraints.audio) throw new Error('video only')
+        const stream = canvas.captureStream(10)
+        for (const track of stream.getTracks()) {
+          const stop = track.stop.bind(track)
+          track.stop = () => { window.__cameraStopped = true; clearInterval(timer); stop() }
+        }
+        return stream
+      }
+    })()`)
+    await tapText('Back')
+    await tapText('Scan QR code')
+    await until("document.querySelector('.scanner video')?.srcObject !== null && document.querySelector('.scanner video')?.srcObject !== undefined", 'the camera view')
+    await screenshot('1c-scan.png')
+    await host.waitFor((o) => o.slice(mark).includes('(scanned the QR code)'), 'the approval prompt for a scanned QR code')
+    await until("document.querySelector('.scanner') === null && window.__cameraStopped === true", 'the camera to stop once the code was read')
+    host.press('y')
+    await until(`${statusText}.startsWith('Connected')`, 'the connected state after scanning')
+    pass('the app reads the QR code from the PC console with its own camera view (stand-in camera), pairs after approval, and stops the camera right after')
+
+    // 4. A QR link opened by an app that is already paired signs in and adds no device record.
+    const devicesNow = async () => {
+      const before = host.output().length
+      host.press('d')
+      await host.waitFor((o) => /Trusted devices/.test(o.slice(before)), 'the device list')
+      await sleep(200)
+      return host.output().slice(before).split(/\r?\n/).filter((line) => /^\s+\d+\. .+ paired \d{4}-\d{2}-\d{2}, last used/.test(line))
+    }
+    const listed = await devicesNow()
+    mark = host.output().length
+    host.press('p')
+    const [, , , , linkToken] = await host.waitFor((o) => /(https?):\/\/([A-Za-z0-9.-]+):(\d+)\/#pair=([A-Za-z0-9_-]+)/.exec(o.slice(mark)), 'a new pairing link')
+    await cdp('Page.navigate', { url: 'about:blank' })
+    await cdp('Page.navigate', { url: `${host.baseUrl}/#pair=${linkToken}` })
+    await until(`${statusText}.startsWith('Connected')`, 'signing in with the stored credential')
+    await sleep(500)
+    if (host.output().slice(mark).includes('Pairing request from')) throw new Error('an app that is already paired must sign in, not pair again')
+    const after = await devicesNow()
+    if (after.length !== listed.length) throw new Error(`the device list changed from ${listed.length} to ${after.length} entries`)
+    pass(`a QR link opened by an app that is already paired signs in and adds no device record (${after.length} trusted, names: ${after.map((l) => l.trim().replace(/^\d+\. /, '').split('   ')[0]).join(', ')})`)
+  }
 
   step('Reload reconnects with the stored credential')
   await cdp('Page.navigate', { url: `${host.baseUrl}/` })

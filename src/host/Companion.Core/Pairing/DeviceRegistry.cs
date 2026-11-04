@@ -6,10 +6,13 @@ namespace Companion.Core.Pairing;
 public sealed record TrustedDevice(
     string DeviceId, string Name, DateTimeOffset PairedAt, DateTimeOffset LastSeenAt, DateTimeOffset ExpiresAt, bool PairedSecurely);
 
-/// <summary>The one-time result of pairing. The secret is returned to the phone and never stored by the host.</summary>
-public sealed record DeviceCredential(TrustedDevice Device, string Secret)
+/// <summary>
+/// The one-time result of pairing. The secret is returned to the phone and never stored by the host.
+/// <paramref name="Replaced"/> is the earlier record of the same client that this one replaced, if any.
+/// </summary>
+public sealed record DeviceCredential(TrustedDevice Device, string Secret, TrustedDevice? Replaced = null)
 {
-    public override string ToString() => $"DeviceCredential {{ Device = {Device}, Secret = *** }}";
+    public override string ToString() => $"DeviceCredential {{ Device = {Device}, Secret = ***, Replaced = {Replaced} }}";
 }
 
 /// <summary>How long trust lasts and how many devices may hold it.</summary>
@@ -181,8 +184,14 @@ public sealed class DeviceRegistry
     /// <summary>
     /// Adds a device and returns its credential, or null if the registry is full or suspended. A full
     /// registry never evicts a device: the owner revokes one explicitly first.
+    /// <para>
+    /// With <paramref name="replacing"/> (a device whose credential the same client proved, see
+    /// <see cref="Verify"/>), the new device takes that one's place in one step, so pairing the same
+    /// client again leaves no orphaned record; it fits even in a full registry. If that device is gone
+    /// by now (revoked, expired), this is a plain addition.
+    /// </para>
     /// </summary>
-    public DeviceCredential? TryAdd(string name, bool pairedSecurely)
+    public DeviceCredential? TryAdd(string name, bool pairedSecurely, string? replacing = null)
     {
         var now = _time.GetUtcNow();
         var secret = SecureTokens.Create(32);
@@ -190,11 +199,24 @@ public sealed class DeviceRegistry
 
         string? failure = null;
         var added = false;
+        TrustedDevice? replaced = null;
         lock (_gate)
         {
             var changed = RemoveExpired(now);
-            if (!_suspended && _devices.Count < _policy.Capacity)
+            Entry? old = null;
+            if (replacing is not null && _devices.TryGetValue(replacing, out var found) && found.PairedSecurely == pairedSecurely)
             {
+                old = found;
+            }
+
+            if (!_suspended && _devices.Count - (old is null ? 0 : 1) < _policy.Capacity)
+            {
+                if (old is not null)
+                {
+                    _devices.Remove(old.DeviceId);
+                    replaced = old.ToDevice(_policy);
+                }
+
                 _devices[entry.DeviceId] = entry;
                 added = true;
                 failure = Save();
@@ -206,7 +228,25 @@ public sealed class DeviceRegistry
         }
 
         Notify(failure);
-        return added ? new DeviceCredential(entry.ToDevice(_policy), secret) : null;
+        return added ? new DeviceCredential(entry.ToDevice(_policy), secret, replaced) : null;
+    }
+
+    /// <summary>
+    /// Returns the device if the credential is valid and unexpired, like <see cref="Authenticate"/>, but
+    /// without recording a use: a proof that a pairing request comes from the client holding it.
+    /// </summary>
+    public TrustedDevice? Verify(string deviceId, string secret)
+    {
+        var presentedHash = SecureTokens.Hash(secret);
+        lock (_gate)
+        {
+            return !_suspended
+                && _devices.TryGetValue(deviceId, out var entry)
+                && _time.GetUtcNow() < entry.ExpiresAt(_policy)
+                && CryptographicOperations.FixedTimeEquals(entry.SecretHash, presentedHash)
+                ? entry.ToDevice(_policy)
+                : null;
+        }
     }
 
     /// <summary>

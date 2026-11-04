@@ -137,14 +137,17 @@ internal sealed class ConsoleUi
         Console.WriteLine();
     });
 
-    public void ShowPairingCode(Uri pairingUri, DateTimeOffset expiresAt) => Post(() =>
+    public void ShowPairingCode(Uri pairingUri, string typedCode, DateTimeOffset expiresAt) => Post(() =>
     {
         var expires = expiresAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
-        Console.WriteLine($"  Scan with the iPhone camera to pair (single use, valid until {expires}):");
+        Console.WriteLine($"  Pair a phone (single use, valid until {expires}): scan this QR code with the iPhone camera,");
+        Console.WriteLine("  or with Scan QR code in the Companion app:");
         Console.WriteLine();
         WriteQrCode(pairingUri.AbsoluteUri);
         Console.WriteLine();
         Console.WriteLine($"  {pairingUri.AbsoluteUri}");
+        Console.WriteLine();
+        Write(ConsoleColor.Cyan, $"  Or type this code in the app (Enter code):  {typedCode}\n");
         Console.WriteLine();
         Console.WriteLine($"  {Keys}");
         Console.WriteLine();
@@ -169,8 +172,9 @@ internal sealed class ConsoleUi
             var until = storeLocation is null
                 ? device.ExpiresAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture)
                 : device.ExpiresAt.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            var paired = device.PairedAt.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             var lastUsed = device.LastSeenAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
-            Console.WriteLine($"  {i + 1}. {device.Name}   last used {lastUsed}, trusted until {until}{active}");
+            Console.WriteLine($"  {i + 1}. {device.Name}   paired {paired}, last used {lastUsed}, trusted until {until}{active}");
         }
     });
 
@@ -454,13 +458,21 @@ internal sealed class ConsoleUi
     private static void WritePrompt(PairingAttempt attempt)
     {
         var code = $"{attempt.ConfirmationCode[..3]} {attempt.ConfirmationCode[3..]}";
+        var how = attempt.Method == PairingMethod.TypedCode ? "typed the pairing code" : "scanned the QR code";
+        var replaces = attempt.Replaces is { } old
+            ? $"\n    It pairs again and replaces its earlier entry \"{old.Name}\" (paired {old.PairedAt.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)})."
+            : string.Empty;
         Console.WriteLine();
         Write(ConsoleColor.Cyan, $"""
-              ▶ Pairing request from "{attempt.DeviceName}" at {attempt.RemoteAddress}
+              ▶ Pairing request from "{attempt.DeviceName}" at {attempt.RemoteAddress} ({how}){replaces}
                 Check that the phone shows the code {code}, then approve:  [Y] approve   [N] deny
 
             """);
     }
+
+    /// <summary>Too many wrong codes withdrew the pairing ticket.</summary>
+    public void ShowPairingWithdrawn() =>
+        Warn("  Too many wrong pairing codes were typed, so this pairing code no longer works. Press P for a new one.");
 
     private static void Write(ConsoleColor color, string text)
     {

@@ -7,10 +7,27 @@ namespace Companion.Core.Protocol;
 /// <summary>A validated client-to-host message. Instances are produced only by <see cref="ClientMessageParser"/>.</summary>
 public abstract record ClientMessage;
 
-/// <summary>First message of an unpaired phone: redeems a single-use pairing token from the QR code.</summary>
-public sealed record PairRequestMessage(string Token, string DeviceName) : ClientMessage
+/// <summary>The client's earlier credential, presented so that pairing again replaces its device record.</summary>
+public sealed record DeviceProof(string DeviceId, string Secret)
 {
-    public override string ToString() => $"PairRequest {{ DeviceName = {DeviceName}, Token = *** }}";
+    public override string ToString() => $"DeviceProof {{ DeviceId = {DeviceId}, Secret = *** }}";
+}
+
+/// <summary>
+/// First message of an unpaired phone: redeems the current single-use pairing ticket, either by its
+/// token (<paramref name="Token"/>, from the QR code) or by the code shown on the PC
+/// (<paramref name="Code"/>, typed). Exactly one of the two is set. <paramref name="Replaces"/> optionally
+/// proves the client's earlier credential, which the new one replaces on approval.
+/// </summary>
+public sealed record PairRequestMessage(string? Token, string? Code, string DeviceName, DeviceProof? Replaces = null) : ClientMessage
+{
+    public PairRequestMessage(string token, string deviceName)
+        : this(token, null, deviceName)
+    {
+    }
+
+    public override string ToString() =>
+        $"PairRequest {{ DeviceName = {DeviceName}, {(Token is null ? "Code" : "Token")} = ***{(Replaces is null ? string.Empty : ", Replaces = ***")} }}";
 }
 
 /// <summary>First message of a paired phone: presents the device credential issued at pairing.</summary>

@@ -191,6 +191,87 @@ describe('pairing and authentication', () => {
   })
 })
 
+describe('pairing from inside the app (M1.3)', () => {
+  const SESSION = { type: 'session.ready', sessionId: 's1', hostName: 'DESKTOP-1', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000, secure: true, features: [] }
+  const NEW = { deviceId: 'Nw4pQ7vN0aLm4RtY8sWc1g', secret: 'Nn7Kq2Lx9Vn4Pz8Wm1Rt5Ys3Hd6Fg0Ac2Ue9Io7Mk4Q' }
+
+  it('pairs with the typed code', () => {
+    const t = setup()
+    t.connection.pairWithCode('48210937')
+    t.socket().open()
+    expect(t.socket().sent[0]).toEqual({ v: 1, type: 'pair.request', code: '48210937', deviceName: 'iPhone' })
+    t.socket().receive({ type: 'pair.pending', code: '482913', expiresInMs: 60000 })
+    t.socket().receive({ type: 'pair.approved', ...NEW })
+    t.socket().receive(SESSION)
+    expect(t.credentials.load()).toMatchObject(NEW)
+    expect(t.status()).toMatchObject({ kind: 'ready' })
+  })
+
+  it('a QR link opened by an app that is already paired signs in, and never pairs again', () => {
+    const t = setup({ paired: true })
+    t.connection.start(TOKEN)
+    t.socket().open()
+    expect(t.socket().sent).toEqual([{ v: 1, type: 'auth.request', deviceId: CREDENTIAL.deviceId, secret: CREDENTIAL.secret }])
+    t.socket().receive(SESSION)
+    t.socket().serverClose(1001)
+    vi.advanceTimersByTime(1000)
+    t.socket().open()
+    expect(t.socket().sent[0]).toMatchObject({ type: 'auth.request' })
+  })
+
+  it('a QR link pairs once the PC no longer knows this app', () => {
+    const t = setup({ paired: true })
+    t.connection.start(TOKEN)
+    t.socket().open()
+    t.socket().serverClose(4002)
+    expect(t.credentials.load()).toBeNull()
+    expect(t.sockets).toHaveLength(2) // Right away, no backoff.
+    t.socket().open()
+    expect(t.socket().sent[0]).toEqual({ v: 1, type: 'pair.request', token: TOKEN, deviceName: 'iPhone' })
+  })
+
+  it('pairing again from an app that holds a credential presents it as the one replaced', () => {
+    const t = ready()
+    t.connection.pairWithToken(TOKEN)
+    t.socket().open()
+    expect(t.socket().sent[0]).toEqual({ v: 1, type: 'pair.request', token: TOKEN, deviceName: 'iPhone', replaces: { deviceId: CREDENTIAL.deviceId, secret: CREDENTIAL.secret } })
+    t.connection.pairWithCode('48210937')
+    t.socket().open()
+    expect(t.socket().sent[0]).toMatchObject({ code: '48210937', replaces: { deviceId: CREDENTIAL.deviceId } })
+  })
+
+  it('says whether a typed code or a QR code was refused', () => {
+    const t = setup()
+    t.connection.pairWithCode('48210937')
+    t.socket().open()
+    t.socket().serverClose(4003)
+    expect(t.status()).toEqual({ kind: 'stopped', reason: 'code_invalid' })
+    t.connection.pairWithToken(TOKEN)
+    t.socket().open()
+    t.socket().serverClose(4003)
+    expect(t.status()).toEqual({ kind: 'stopped', reason: 'pairing_invalid' })
+  })
+
+  it('never forgets a newer credential when an older one is refused', () => {
+    const t = ready()
+    t.credentials.save({ ...NEW, pairedAt: 1 }) // Another page of this app paired meanwhile.
+    t.socket().serverClose(4002)
+    expect(t.credentials.load()).toMatchObject(NEW)
+    expect(t.status()).toMatchObject({ kind: 'reconnecting' })
+    vi.advanceTimersByTime(1000)
+    t.socket().open()
+    expect(t.socket().sent[0]).toEqual({ v: 1, type: 'auth.request', ...NEW })
+  })
+
+  it('remembers the PC’s name for the next launch', () => {
+    const t = ready()
+    expect(t.credentials.load()?.hostName).toBe('DESKTOP-1')
+    expect(t.connection.getSnapshot().knownHost).toBe('DESKTOP-1')
+    const next = new HostConnection({ url: 'ws://x/ws', deviceName: 'iPhone', credentials: t.credentials, createSocket: () => new FakeSocket({ open() {}, message() {}, close() {} }) })
+    expect(next.getSnapshot().knownHost).toBe('DESKTOP-1')
+  })
+})
+
 describe('input path', () => {
   it('coalesces motion into one message per animation frame', () => {
     const t = ready()
@@ -303,12 +384,16 @@ describe('input path', () => {
     t.socket().open()
 
     const sent = t.sockets.flatMap((s) => s.sent)
-    const keysByType = new Map(fixtures.clientToHost.valid
-      .filter((c) => !('extraFields' in c))
-      .map((c) => [c.message.type, Object.keys(c.message).sort()]))
-    expect(new Set(sent.map((m) => m.type))).toEqual(new Set(keysByType.keys()))
+    // Every field set a fixture shows for a type (pair.request has a token, a code and a replacing variant).
+    const shapesByType = new Map<string, Set<string>>()
+    for (const c of fixtures.clientToHost.valid.filter((c) => !('extraFields' in c))) {
+      const shapes = shapesByType.get(c.message.type) ?? new Set<string>()
+      shapes.add(Object.keys(c.message).sort().join(','))
+      shapesByType.set(c.message.type, shapes)
+    }
+    expect(new Set(sent.map((m) => m.type))).toEqual(new Set(shapesByType.keys()))
     for (const message of sent) {
-      expect(Object.keys(message).sort()).toEqual(keysByType.get(String(message.type)))
+      expect(shapesByType.get(String(message.type))).toContain(Object.keys(message).sort().join(','))
     }
   })
 })

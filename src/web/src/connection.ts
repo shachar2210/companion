@@ -18,6 +18,8 @@ import {
 export type StopReason =
   | 'not_paired'
   | 'pairing_invalid'
+  /** The typed pairing code was wrong, expired or withdrawn after too many wrong ones. */
+  | 'code_invalid'
   | 'pairing_denied'
   | 'pairing_timeout'
   | 'auth_failed'
@@ -50,7 +52,10 @@ export interface KeyboardRefusal {
 
 export interface ConnectionSnapshot {
   status: ConnectionStatus
+  /** A credential is stored (this app has paired with the PC). */
   paired: boolean
+  /** The PC's name from the last session, for "Connecting to <PC>"; null before the first one. */
+  knownHost: string | null
   latency: LatencySummary | null
   /** The latest keyboard refusal in this session; the PC's text may no longer match what was typed. */
   keyboardRefusal: KeyboardRefusal | null
@@ -103,6 +108,17 @@ type InputMessage = Extract<ClientMessage, { seq: number }>
 type WithoutSeq<T> = T extends unknown ? Omit<T, 'seq'> : never
 
 /**
+ * A pairing to try on the next connection: the token from a QR code, or the typed code.
+ * `afterAuth`: a QR link opened while this app already holds a credential is only a fallback; the
+ * app signs in first and pairs only if the PC no longer knows it (no orphaned device records).
+ */
+interface PendingPairing {
+  token?: string
+  code?: string
+  afterAuth: boolean
+}
+
+/**
  * The phone's connection to the host. Owns the WebSocket lifecycle (pairing or authentication,
  * heartbeat, dead-link detection, reconnect with backoff) and the input path:
  *
@@ -131,7 +147,9 @@ export class HostConnection {
 
   private snapshot: ConnectionSnapshot
   private socket: SocketLike | null = null
-  private pairingToken: string | null = null
+  private pairing: PendingPairing | null = null
+  /** The device this connection presented or was given: only its own refusal may forget a credential. */
+  private deviceId: string | null = null
   private ready = false
   private features: readonly string[] = []
   private seq = 0
@@ -150,7 +168,8 @@ export class HostConnection {
     this.scheduleFrame = options.scheduleFrame ?? ((callback) => requestAnimationFrame(() => callback()))
     this.now = options.now ?? (() => performance.now())
     this.random = options.random ?? Math.random
-    this.snapshot = { status: { kind: 'connecting' }, paired: options.credentials.load() !== null, latency: null, keyboardRefusal: null }
+    const stored = options.credentials.load()
+    this.snapshot = { status: { kind: 'connecting' }, paired: stored !== null, knownHost: stored?.hostName ?? null, latency: null, keyboardRefusal: null }
     this.transfers = new TransferClient(
       { send: (message) => this.send(message), bufferedAmount: () => this.socket?.bufferedAmount ?? 0 },
       {
@@ -190,13 +209,30 @@ export class HostConnection {
     return () => this.keyboardListeners.delete(listener)
   }
 
-  /** Connects using a fresh pairing token (from the QR code) if given, otherwise the stored credential. */
+  /**
+   * Connects with the stored credential. A pairing token from a QR link (the iPhone Camera app opens
+   * it in Safari) pairs only if there is no credential, or the PC no longer accepts it.
+   */
   start(pairingToken?: string | null): void {
-    if (pairingToken) this.pairingToken = pairingToken
-    if (!this.pairingToken && !this.options.credentials.load()) {
+    if (pairingToken) this.pairing = { token: pairingToken, afterAuth: true }
+    if (!this.pairing && !this.options.credentials.load()) {
       this.stop('not_paired')
       return
     }
+    this.attempt = 0
+    this.connect()
+  }
+
+  /** Pairs now with a QR code read inside the app; a stored credential is presented as the one it replaces. */
+  pairWithToken(token: string): void {
+    this.pairing = { token, afterAuth: false }
+    this.attempt = 0
+    this.connect()
+  }
+
+  /** Pairs now with the code typed from the PC screen (digits only, see pairing.ts). */
+  pairWithCode(code: string): void {
+    this.pairing = { code, afterAuth: false }
     this.attempt = 0
     this.connect()
   }
@@ -223,8 +259,8 @@ export class HostConnection {
 
   forgetPairing(): void {
     this.options.credentials.clear()
-    this.pairingToken = null
-    this.update({ paired: false })
+    this.pairing = null
+    this.update({ paired: false, knownHost: null })
     this.stop('not_paired')
   }
 
@@ -402,9 +438,15 @@ export class HostConnection {
   private onOpen(): void {
     this.lastHeard = this.now()
     const credential = this.options.credentials.load()
-    if (this.pairingToken) {
-      this.send({ type: 'pair.request', token: this.pairingToken, deviceName: this.options.deviceName })
+    const pairing = this.pairing
+    this.deviceId = null
+    if (pairing && !(pairing.afterAuth && credential)) {
+      // Pairing again from an app that holds a credential proves it, so the PC replaces that record.
+      const replaces = credential ? { deviceId: credential.deviceId, secret: credential.secret } : undefined
+      const deviceName = this.options.deviceName
+      this.send(pairing.token !== undefined ? { type: 'pair.request', token: pairing.token, deviceName, replaces } : { type: 'pair.request', code: pairing.code!, deviceName, replaces })
     } else if (credential) {
+      this.deviceId = credential.deviceId
       this.send({ type: 'auth.request', deviceId: credential.deviceId, secret: credential.secret })
     } else {
       this.stop('not_paired')
@@ -431,7 +473,8 @@ export class HostConnection {
         break
       case 'pair.approved':
         this.options.credentials.save({ deviceId: message.deviceId, secret: message.secret, pairedAt: Date.now() })
-        this.pairingToken = null
+        this.deviceId = message.deviceId
+        this.pairing = null
         this.update({ paired: true })
         break
       case 'transfer.text':
@@ -439,16 +482,23 @@ export class HostConnection {
       case 'transfer.result':
         this.transfers.handle(message)
         break
-      case 'session.ready':
+      case 'session.ready': {
+        // Signed in with the stored credential: a QR link that came along wasn't needed.
+        if (this.pairing?.afterAuth) this.pairing = null
+        const stored = this.options.credentials.load()
+        if (stored && stored.deviceId === this.deviceId && stored.hostName !== message.hostName) {
+          this.options.credentials.save({ ...stored, hostName: message.hostName })
+        }
         this.transfers.sessionStarted(message.features, message.secure)
         this.features = message.features
-        this.update({ keyboardRefusal: null })
+        this.update({ keyboardRefusal: null, knownHost: message.hostName })
         this.ready = true
         this.attempt = 0
         this.hostHeartbeatMs = message.heartbeatIntervalMs
         this.startHeartbeat()
         this.setStatus({ kind: 'ready', hostName: message.hostName, secure: message.secure, features: message.features })
         break
+      }
       case 'input.refused':
         this.update({ keyboardRefusal: { seq: message.seq, error: message.error, at: this.now() } })
         for (const listener of this.keyboardListeners) listener({ seq: message.seq, error: message.error })
@@ -470,23 +520,37 @@ export class HostConnection {
     this.teardown()
     switch (code) {
       case CloseCode.authFailed:
-      case CloseCode.revoked:
-        this.options.credentials.clear()
-        this.update({ paired: false })
-        this.stop(code === CloseCode.revoked ? 'revoked' : 'auth_failed')
+      case CloseCode.revoked: {
+        // Forget only the credential that was refused: another page of this app may have paired since.
+        if (this.deviceId !== null) this.options.credentials.clear(this.deviceId)
+        const remaining = this.options.credentials.load()
+        this.update({ paired: remaining !== null, knownHost: remaining?.hostName ?? null })
+        if (code === CloseCode.authFailed && this.pairing?.afterAuth) {
+          // The PC no longer knows this app: the QR link it came with pairs it now.
+          this.pairing = { ...this.pairing, afterAuth: false }
+          this.attempt = 0
+          this.connect()
+        } else if (remaining) {
+          this.scheduleReconnect()
+        } else {
+          this.stop(code === CloseCode.revoked ? 'revoked' : 'auth_failed')
+        }
         return
-      case CloseCode.pairingInvalid:
-        this.pairingToken = null
+      }
+      case CloseCode.pairingInvalid: {
+        const typed = this.pairing?.code !== undefined
+        this.pairing = null
         // A stale QR code does not matter if this phone is already paired.
         if (this.options.credentials.load()) this.scheduleReconnect()
-        else this.stop('pairing_invalid')
+        else this.stop(typed ? 'code_invalid' : 'pairing_invalid')
         return
+      }
       case CloseCode.pairingDenied:
-        this.pairingToken = null
+        this.pairing = null
         this.stop('pairing_denied')
         return
       case CloseCode.pairingTimeout:
-        this.pairingToken = null
+        this.pairing = null
         this.stop('pairing_timeout')
         return
       case CloseCode.sessionReplaced:

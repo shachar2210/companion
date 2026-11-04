@@ -4,7 +4,7 @@ import { App } from './App'
 import { HostConnection } from './connection'
 import { createCredentialStore } from './credentials'
 import { Diagnostics } from './diagnostics'
-import { deviceNameFromUserAgent, takePairingToken } from './environment'
+import { deviceName, isStandalone, takePairingToken } from './environment'
 import './styles.css'
 
 // Take the single-use pairing token out of the URL before anything else runs.
@@ -20,7 +20,7 @@ const lab = labParam === null ? undefined : labParam === 'layout' ? 'layout' : '
 const diagnostics = new Diagnostics()
 const connection = new HostConnection({
   url: `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/ws`,
-  deviceName: deviceNameFromUserAgent(navigator.userAgent, navigator.maxTouchPoints),
+  deviceName: deviceName(navigator.userAgent, navigator.maxTouchPoints, isStandalone(window)),
   credentials: createCredentialStore(),
   diagnostics,
 })

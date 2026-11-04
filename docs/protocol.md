@@ -49,7 +49,7 @@ Input is accepted only after `session.ready`. Pings are allowed in any state aft
 
 | type | fields | delivery |
 |---|---|---|
-| `pair.request` | `token` (base64url, 16-64), `deviceName` (1-64 printable chars) | first message only |
+| `pair.request` | Exactly one of `token` (base64url, 16-64, from the QR code) or `code` (8 ASCII digits typed from the PC screen); `deviceName` (1-64 printable chars); `replaces` (optional): `{deviceId, secret}` of this client's earlier credential | first message only |
 | `auth.request` | `deviceId` (base64url, 16-64), `secret` (base64url, 32-128) | first message only |
 | `ping` | `t`: client timestamp (ms, opaque to the host) | heartbeat |
 | `input.pointer.move` | `seq`, `dx`, `dy`: pointer units | lossy |
@@ -113,6 +113,37 @@ unassigned characters, because it is shown in the PC's approval prompt.
 - **Head-of-line blocking.** All messages share one TCP connection, so a large frame delays the ones
   behind it. Transfers are therefore stop-and-wait in both directions (below): at most one part of
   about 16 KB is ever queued ahead of pointer input or a pong.
+
+## Pairing inside the app (M1.3)
+
+A Home Screen web app has its own storage, so it pairs by itself, without Safari.
+- **Two ways, one ticket.** The PC shows one single-use ticket at a time (at startup and on P), valid
+  for 5 minutes, in two forms:
+  - a QR code (`https://<this PC>:<port>/#pair=<token>`, 128 random bits);
+  - an 8-digit code to type.
+
+  `pair.request` carries one of them, and redeeming either uses up both. The PC user still approves
+  every request with Y, after comparing the 6-digit confirmation code. Limits are in the fixtures'
+  `pairing` section.
+- **Guessing.** A wrong code closes with `4003`, like a stale QR code. After 5 wrong codes the ticket is
+  withdrawn until the PC shows a new one, whoever sent them. That allows at most 5 guesses out of 10⁸
+  per ticket, and the approval on the PC still stands after that. Wrong QR tokens don't count: an old
+  QR code isn't an attack.
+- **The QR code inside the app.** The app's own camera view decodes the code on the phone. It accepts
+  only a link to its own origin: the same scheme, host and port, the root path, no query, and a
+  well-formed token. Only the PC knows whether the token is still valid.
+- **Pairing again replaces.** `replaces` proves the client's current credential. The host checks it
+  against the stored hash without counting it as a use. On approval it swaps the two records in one
+  step, so a client that pairs again leaves no orphaned record.
+  - A proof that doesn't verify is ignored and never reported.
+  - A denied or abandoned request leaves the old record untouched.
+  - The new device gets a new id, so nobody takes over an identity.
+- **Client rules:**
+  - A client that opens a QR link while holding a credential signs in first. It pairs only if the
+    PC refuses that credential (`4002`), so scanning again with the iPhone camera no longer adds a
+    record.
+  - A client forgets a credential only when the PC refuses that same device. A newer credential,
+    saved by another page of the same app, survives.
 
 ## Text transfer (M1.1)
 

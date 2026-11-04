@@ -435,7 +435,12 @@ public sealed class ControlConnection : ITransferChannel
 
     private async Task BeginPairingAsync(PairRequestMessage request)
     {
-        var attempt = _pairing.TryRedeem(request.Token, request.DeviceName, RemoteAddress);
+        // A client pairing again proves its earlier credential, so the new device replaces that record
+        // instead of orphaning it. A proof that doesn't verify is ignored: this is then a new device.
+        var replaces = request.Replaces is { } proof ? _devices.Verify(proof.DeviceId, proof.Secret) : null;
+        var attempt = request.Token is { } token
+            ? _pairing.TryRedeem(token, request.DeviceName, RemoteAddress, replaces)
+            : _pairing.TryRedeemCode(request.Code!, request.DeviceName, RemoteAddress, replaces);
         if (attempt is null)
         {
             RequestClose(CloseCodes.PairingInvalid, "pairing code is invalid, expired or already used");
@@ -482,7 +487,7 @@ public sealed class ControlConnection : ITransferChannel
                     }
 
                     // Only a device paired over TLS counts as paired securely (and is ever saved).
-                    var credential = _devices.TryAdd(attempt.DeviceName, pairedSecurely: _options.Tls is not null);
+                    var credential = _devices.TryAdd(attempt.DeviceName, pairedSecurely: _options.Tls is not null, replacing: attempt.Replaces?.DeviceId);
                     if (credential is null)
                     {
                         RequestClose(CloseCodes.PairingDenied, _devices.IsSuspended

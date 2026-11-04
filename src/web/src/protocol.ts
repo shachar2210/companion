@@ -20,6 +20,16 @@ export const MAX_TYPE_CHARS = 2000
 export const MAX_TRANSFER_ID_LENGTH = 32
 export const TRANSFER_IDLE_TIMEOUT_MS = 30000
 
+/** Pairing (fixtures, `pairing`): the code typed from the PC screen, and how many wrong ones withdraw it. */
+export const PAIRING_CODE_DIGITS = 8
+export const MAX_PAIRING_CODE_ATTEMPTS = 5
+
+/** A client's earlier credential, proving that pairing again replaces its own device record. */
+export interface DeviceProof {
+  deviceId: string
+  secret: string
+}
+
 export const CloseCode = {
   protocolError: 4000,
   unsupportedVersion: 4001,
@@ -37,7 +47,8 @@ export type MouseButton = 'left' | 'right' | 'middle'
 export type ButtonState = 'down' | 'up'
 
 export type ClientMessage =
-  | { type: 'pair.request'; token: string; deviceName: string }
+  | { type: 'pair.request'; token: string; deviceName: string; replaces?: DeviceProof }
+  | { type: 'pair.request'; code: string; deviceName: string; replaces?: DeviceProof }
   | { type: 'auth.request'; deviceId: string; secret: string }
   | { type: 'ping'; t: number }
   | { type: 'input.pointer.move'; seq: number; dx: number; dy: number }

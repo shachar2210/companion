@@ -23,6 +23,23 @@ export function transport(protocol: string): { secure: boolean; badge: string; d
       }
 }
 
+/** Running as an installed Home Screen app (standalone), not in a browser tab. */
+export function isStandalone(win: Pick<Window, 'matchMedia'> & { navigator: Navigator & { standalone?: boolean } }): boolean {
+  return win.navigator.standalone === true || win.matchMedia?.('(display-mode: standalone)').matches === true
+}
+
+/**
+ * The name the PC shows for this app in its approval prompt and device list: the device, and where the
+ * app runs, because Safari and the Home Screen app keep separate storage and so pair separately
+ * ("iPhone · Home Screen", "iPhone · Safari"). No fingerprinting: only what the user agent says.
+ */
+export function deviceName(userAgent: string, maxTouchPoints: number, standalone: boolean): string {
+  const device = deviceNameFromUserAgent(userAgent, maxTouchPoints)
+  if (standalone) return `${device} · Home Screen`
+  const browser = /CriOS|Chrome\//.test(userAgent) ? 'Chrome' : /FxiOS|Firefox\//.test(userAgent) ? 'Firefox' : /Safari\//.test(userAgent) ? 'Safari' : 'browser'
+  return `${device} · ${browser}`
+}
+
 /** A readable default name for the PC's approval prompt. iPadOS reports itself as a Mac; touch support tells them apart. */
 export function deviceNameFromUserAgent(userAgent: string, maxTouchPoints = 0): string {
   if (/iPhone/.test(userAgent)) return 'iPhone'

@@ -52,6 +52,12 @@ public static class ProtocolConstants
 
     /// <summary>A transfer waiting this long for its next part or acknowledgement is abandoned.</summary>
     public const int TransferIdleTimeoutMs = 30_000;
+
+    /// <summary>The pairing code typed from the PC screen: this many ASCII digits.</summary>
+    public const int PairingCodeDigits = 8;
+
+    /// <summary>After this many wrong pairing codes, the ticket is withdrawn until the PC shows a new one.</summary>
+    public const int MaxPairingCodeAttempts = 5;
 }
 
 /// <summary>Application-defined WebSocket close codes (RFC 6455 private range 4000-4999).</summary>

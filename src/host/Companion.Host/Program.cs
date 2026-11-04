@@ -239,6 +239,7 @@ server.TransferFinished += report =>
 // Pasted or typed text can land in this console if it has the focus: it must not act as commands.
 server.TextInjecting += () => ui.PauseCommands(TimeSpan.FromSeconds(3));
 server.Pairing.AttemptStarted += ui.OnPairingRequested;
+server.Pairing.TicketWithdrawn += ui.ShowPairingWithdrawn;
 server.Sessions.Activated += c => ui.Success($"  Controller connected: \"{c.Device?.Name}\" from {c.RemoteAddress}");
 server.Sessions.Ended += c => ui.Info($"  Controller disconnected: \"{c.Device?.Name}\" ({c.EndReason}); its buttons were released.");
 
@@ -371,7 +372,7 @@ void ShowNewPairingCode()
         return;
     }
 
-    ui.ShowPairingCode(server.PairingUri(ticket), ticket.ExpiresAt);
+    ui.ShowPairingCode(server.PairingUri(ticket), ticket.DisplayCode, ticket.ExpiresAt);
 }
 
 // A revocation is reported as done only when it is saved (SEC-1). Otherwise the console says what

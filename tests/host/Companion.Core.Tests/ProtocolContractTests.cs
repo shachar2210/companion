@@ -286,6 +286,19 @@ public sealed class ProtocolContractTests
         Assert.DoesNotContain("super-secret", auth.ToString());
         Assert.DoesNotContain("super-secret", new PairApprovedMessage("id", "super-secret-value").ToString());
         Assert.DoesNotContain("tok", new PairRequestMessage("tok-tok-tok-tok-tok", "iPhone").ToString());
+        var typed = new PairRequestMessage(null, "48210937", "iPhone", new DeviceProof("Xk2pQ7vN0aLm4RtY8sWc1g", "super-secret-value-that-must-not-leak"));
+        Assert.DoesNotContain("48210937", typed.ToString());
+        Assert.DoesNotContain("super-secret", typed.ToString());
+        Assert.DoesNotContain("super-secret", typed.Replaces!.ToString());
+    }
+
+    [Fact]
+    public void Pairing_limits_match_the_fixtures()
+    {
+        var pairing = Fixtures.GetProperty("pairing");
+
+        Assert.Equal(ProtocolConstants.PairingCodeDigits, pairing.GetProperty("codeDigits").GetInt32());
+        Assert.Equal(ProtocolConstants.MaxPairingCodeAttempts, pairing.GetProperty("maxCodeAttempts").GetInt32());
     }
 
     private static void AssertMatches(JsonElement expected, ClientMessage actual)
@@ -293,8 +306,19 @@ public sealed class ProtocolContractTests
         switch (actual)
         {
             case PairRequestMessage pair:
-                Assert.Equal(expected.GetProperty("token").GetString(), pair.Token);
+                Assert.Equal(expected.TryGetProperty("token", out var token) ? token.GetString() : null, pair.Token);
+                Assert.Equal(expected.TryGetProperty("code", out var code) ? code.GetString() : null, pair.Code);
                 Assert.Equal(expected.GetProperty("deviceName").GetString(), pair.DeviceName);
+                if (expected.TryGetProperty("replaces", out var replaces))
+                {
+                    Assert.Equal(replaces.GetProperty("deviceId").GetString(), pair.Replaces?.DeviceId);
+                    Assert.Equal(replaces.GetProperty("secret").GetString(), pair.Replaces?.Secret);
+                }
+                else
+                {
+                    Assert.Null(pair.Replaces);
+                }
+
                 break;
             case AuthRequestMessage auth:
                 Assert.Equal(expected.GetProperty("deviceId").GetString(), auth.DeviceId);
