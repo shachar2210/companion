@@ -1,7 +1,7 @@
 # Companion: notes for Claude Code
 
 Phone-to-PC companion: a Windows host (C#/.NET 10) plus a phone web client (React/TS/Vite) talking over
-one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: `docs/m0-report.md`, `docs/m0.5-report.md`, then `docs/m1.0a-report.md`, `docs/m1.1-report.md`, `docs/m1.2-keyboard.md`, `docs/m1.3-report.md` and `docs/m1.4-report.md` (plan: `docs/m1-plan.md`; next: `docs/m1.5-profiles-proposal.md`, not approved yet).
+one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: `docs/m0-report.md`, `docs/m0.5-report.md`, then `docs/m1.0a-report.md`, `docs/m1.1-report.md`, `docs/m1.2-keyboard.md`, `docs/m1.3-report.md`, `docs/m1.4-report.md` and `docs/m1.5-report.md` (plan: `docs/m1-plan.md`; later phases: `docs/m1.5-profiles-proposal.md`).
 
 ## Commands (run from the repo root)
 
@@ -138,6 +138,24 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
     security, Try again, Pair again, Forget this PC), Developer.
   - **Panels:** Actions and Transfer stay under about half the screen, so the pad stays usable.
   - **Landscape:** the rows get slimmer.
+- Contextual profiles (M1.5, `docs/protocol.md#the-app-in-front-m15`, `docs/m1.5-report.md`):
+  - **Detection:** the host identifies apps by the program's file name only (`KnownApps`), never a
+    window title, document, path or URL. Windows uses an out-of-context WinEvent hook, never polling.
+    Detection stays separate from input and UI (`IForegroundApps`); the dry run uses a fake (A).
+  - **Disclosure:** `context.app` (an app id, plus Ableton Live's major version) goes only to the
+    session in control with the `context` feature. That feature is granted like `keyboard`, and only
+    by hosts that can tell the app in front. App names are never logged.
+  - **App actions:** `action.run` with `app` needs `context`. The host checks the live foreground under
+    the input lock right before pressing, and `wrong_app` presses nothing. A locked profile never
+    bypasses this, and a shortcut meant for one app never goes to another.
+  - **The phone:**
+    - the row runs on a tap (click) and never changes under a finger;
+    - actions are never queued, and the app in front is forgotten when a session ends;
+    - preferences (`companion.workspace.v1`) stay on the phone and are sanitized on load;
+    - labels and profile names are never sent.
+  - **Shortcuts:** app entries in `catalog-v1.json` follow the vendors' documentation, and the report
+    lists which still need the owner's versions. Never treat one as verified before that, and never
+    press real shortcuts into the owner's apps from a test.
 - Text transfer (M1.1): only on an explicit tap (no clipboard listener, no polling); every transfer
   message needs the `clipboard` feature; nothing is delivered until a transfer is complete; every
   session end path aborts the `TransferSession` before the lease is disposed. Clipboard work and

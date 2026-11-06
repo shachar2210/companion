@@ -440,6 +440,71 @@ the last section.
 - [ ] Unchanged: pointer feel, taps, tap-and-drag, scrolling, pinch, the keyboard (a tap on the pad
       keeps it open), Transfer.
 
+## 8j. The action row and app profiles (M1.5)
+
+Run the host with the certificate (HTTPS), **without** `--dry-run`, and use the **Home Screen app**.
+The console says `Profiles    the phone's action row follows the app in front …`. Each app item below
+presses real shortcuts in that app: use a scratch file, a spare browser tab and an empty Live Set.
+Nothing here needs real typing.
+
+Open questions from M1.4 (§8i) that are still open are worth a pass too: the pairing answers, Can't
+reach, Access revoked while closed, and the DNS case.
+
+**Following the app in front**
+- [ ] On the main screen, above the bottom bar: a slim row with **General · Auto** on the left and Copy,
+      Paste, Undo, Switch app, Desktop. The touchpad is still large (*Note:* does it feel smaller?).
+- [ ] Click into VS Code on the PC: within about half a second the row shows **VS Code · Auto**:
+      Terminal, Commands, Go to file, Source, Debug.
+- [ ] **Terminal** toggles VS Code's terminal (Ctrl+`). *Note:* your PC's keyboard layout, and whether
+      it worked; on some layouts Ctrl+` is another key.
+- [ ] **Commands** opens the Command Palette, **Go to file** opens Quick Open, **Source** shows Source
+      Control. **Debug** starts debugging (F5); in a folder without a launch configuration VS Code asks
+      which debugger to use, which is still right.
+- [ ] Click into Chrome: **Chrome · Auto** with ← → ↻, Next tab, New tab, Close tab, Address, Find. The
+      row scrolls sideways for the last ones. Try each in a spare window.
+- [ ] Alt+Tab quickly through several windows on the PC: the row doesn't flicker, and ends on the app
+      you stop at.
+- [ ] The desktop (Win+D), File Explorer, Notepad: the row goes back to **General**.
+- [ ] An app running as administrator in front: General; its actions are refused as before.
+
+**Ableton Live** (your version: *Note* it)
+- [ ] Click into Live: **Live · Auto** with Play/Stop, Record, Metronome, Undo, Redo, View.
+- [ ] **Play/Stop** (Space) and **Record** (F9, Arrangement record) do what their names say.
+- [ ] **Metronome**:
+  - Live 12: it toggles the metronome (Live 12's O). *Note:* does it work with Live's Computer MIDI
+    Keyboard on (M)? If not, set Shift+O or your own key (below) and note what worked.
+  - Live 11 or older: the button is dashed and tapping it opens the key setup. Map a key in Live (Ctrl+K,
+    click the metronome, press the key, Ctrl+K), pick the same key in Companion, then try it.
+- [ ] **View** (Tab) switches Session and Arrangement. *Note:* if Live's "Use Tab to Move Focus" is on,
+      Tab moves the focus instead.
+- [ ] Optional: add **Tap** (tap tempo, no default key) and set it up the same way.
+
+**Locking a profile**
+- [ ] Tap the row's profile name: the sheet shows **Automatic** (with what is in front now) and the
+      profiles. Pick **Ableton Live**, then Done: the row shows **Live · Locked**.
+- [ ] With Chrome in front, the locked Live buttons are dimmed. Tap **Play/Stop**: the phone says
+      **Ableton Live isn't in front on the PC, so nothing was pressed**, and Chrome receives nothing
+      (no space typed or page scroll).
+- [ ] Bring Live to the front: the same buttons work, still locked.
+- [ ] Back to **Automatic** in the sheet: the row follows the PC again.
+
+**Customizing**
+- [ ] In the sheet, under Buttons, pick **VS Code**: move Debug up (↑), remove Go to file (−), add
+      **Stop** (+ Stop) and a general action (+ Copy). The row shows the new order at once.
+- [ ] **Reset VS Code to its defaults** (tap twice): the default row comes back.
+- [ ] Swipe the app away and open it again; restart the iPhone: the row, its order, the lock and your
+      Live keys are all kept.
+- [ ] Settings › Controls › **Actions row** off: the row disappears and the touchpad grows; on again.
+
+**Nothing else changed**
+- [ ] With a panel open (Keyboard, Transfer, Actions) the row steps aside; it is back when the panel
+      closes. Actions opens on the app's page (VS Code, Chrome or Ableton Live) when one is in front.
+- [ ] Touchpad feel, taps, scrolling, pinch, drag lock, keyboard mode (a tap on the pad keeps it open),
+      Transfer, pairing: as before.
+- [ ] Press a row button and, while your finger is still down, switch apps on the PC with the mouse:
+      the row doesn't change under your finger, and the action goes only to its own app.
+- [ ] Landscape: the row gets slimmer with the rest of the layout.
+
 ## 9. Known limits (expected, not failures)
 
 Development transport: unencrypted HTTP, pairing lost when the host restarts, no text transfer and no

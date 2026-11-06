@@ -61,7 +61,7 @@ Input is accepted only after `session.ready`. Pings are allowed in any state aft
 | `input.text` | `seq`, `ctx` (1 to 2³¹−1): the phone's edit context (below); `back` (0-64, optional, default 0): Backspaces first; `text` (0-256 UTF-16 units, well-formed, no control characters except LF and TAB; empty only with `back` > 0) | reliable; keyboard; needs `keyboard` |
 | `input.key` | `seq`, `key`: a key name (below), `mods` (optional): distinct `ctrl`\|`alt`\|`shift`\|`win`, `repeat` (1-32, optional, default 1) | reliable; keyboard; needs `keyboard` |
 | `input.key_hold` | `seq`, `key`: `ctrl`\|`alt`\|`shift`\|`win`, `state`: `down`\|`up` | reliable; keyboard; needs `keyboard` |
-| `action.run` | `seq`, `action`: `{"kind":"keys","chords":[[mod…, key?], …]}` (1-4 chords) | reliable; keyboard; needs `keyboard` |
+| `action.run` | `seq`, `action`: `{"kind":"keys","chords":[[mod…, key?], …]}` (1-4 chords); `app` (optional, M1.5): `vscode`\|`chrome`\|`ableton`, pressed only while that app is in front | reliable; keyboard; needs `keyboard` (and `context` with `app`) |
 | `transfer.text` | `id` (1-32 of `[A-Za-z0-9_-]`, unique per session), `deliver`: `clipboard`\|`paste`\|`type`\|`lab`, `part`, `parts` (1-128), `text`: one part (no NUL, well-formed, ≤ 16 KB) | transfer; needs `clipboard` |
 | `transfer.ack` | `id`, `part`: the phone received this part of the PC clipboard | transfer; needs `clipboard` |
 | `transfer.cancel` | `id`: abandon a transfer in either direction | transfer; needs `clipboard` |
@@ -76,13 +76,14 @@ unassigned characters, because it is shown in the PC's approval prompt.
 |---|---|
 | `pair.pending` | `code`: six digits, also shown on the PC; `expiresInMs` |
 | `pair.approved` | `deviceId`, `secret`: the device credential, sent exactly once |
-| `session.ready` | `sessionId`, `hostName`, `heartbeatIntervalMs`, `idleTimeoutMs`; `secure`: true over TLS (HTTPS/WSS); `features`: the optional features the host granted: `clipboard` (M1.1) and `keyboard` (M1.2) over HTTPS, empty over the development transport |
+| `session.ready` | `sessionId`, `hostName`, `heartbeatIntervalMs`, `idleTimeoutMs`; `secure`: true over TLS (HTTPS/WSS); `features`: the optional features the host granted: `clipboard` (M1.1), `keyboard` (M1.2) and `context` (M1.5, on hosts that can tell the app in front) over HTTPS, empty over the development transport |
 | `pong` | `t`: echoed from the ping; host timing for [diagnostics](diagnostics.md): `receivedAt`, `sentAt` (host monotonic ms; only differences matter), `maxGapMs` (longest silence from this client), `maxStallMs` (longest host stall), `maxInputMs` (slowest SendInput call), all since the previous pong |
 | `transfer.text` | `id` (of the `clipboard.get`), `source`: `clipboard`, `part`, `parts`, `text` |
 | `transfer.ack` | `id`, `part`: the host received this part from the phone |
 | `transfer.result` | `id`, `ok`; `error`: a code (below); `warning`: on a successful Paste in PC app, why Ctrl+V was not pressed; `bytes`: the refused size for `too_large` |
 | `input.ack` | `seq` of keyboard input the PC applied |
-| `input.refused` | `seq` of keyboard input the PC did not apply; `error`: `modifier_held`, `elevated_target`, `no_target`, `input_failed` or `context_changed`. Never the text or key |
+| `input.refused` | `seq` of keyboard input the PC did not apply; `error`: `modifier_held`, `elevated_target`, `no_target`, `input_failed`, `context_changed` or `wrong_app` (M1.5). Never the text or key |
+| `context.app` | M1.5, with `context` only: `app`: `vscode`\|`chrome`\|`ableton` or null (no known app in front); `version`: Ableton Live's major version, when its program name says it |
 
 ## Semantics
 
@@ -293,6 +294,32 @@ fixtures' `keyboard` section. How the phone turns the iPhone keyboard into these
 - **Never logged.** Message records redact text and key names in `ToString`; the console and the
   dry run print counts only.
 
+## The app in front (M1.5)
+
+The phone's action row follows the app in front on the PC. The PC says which known app that is, and
+nothing more.
+- **Identity.** The host identifies a program by its file name only: `Code.exe` and `Code - Insiders.exe`
+  (VS Code), `chrome.exe` (Chrome), `Ableton Live <major> <edition>.exe` (Ableton Live, with its major
+  version). It never reads a window title, so no document name, path or URL can leave the PC. Any
+  other program, the desktop, the lock screen and processes it can't open count as no known app
+  (`null`). The fixtures' `context.images` are the examples both sides test.
+- **Detection.** Windows: an out-of-context WinEvent hook (`EVENT_SYSTEM_FOREGROUND`, minimize start
+  and end) on a thread of its own; no polling, no code injected into other processes. A change counts
+  once the same app has stayed in front for 350 ms, so Alt+Tab and minimize animations don't flicker
+  the phone's row.
+- **Who hears it.** Only the session in control, with the `context` feature (granted like `keyboard`:
+  TLS, a device paired over TLS, an approved network; and only by a host that can tell the app in
+  front). It gets `context.app` once after `session.ready`, then on every settled change. Nothing is
+  sent before sign-in, over the development transport, or to a replaced session.
+- **App actions.** `action.run` with `app` needs `context` too (else `4009`). The host checks the window
+  in front at that moment, under the input lock, right before pressing: not the debounced app the
+  phone was told about. When another app is in front it presses nothing, answers `input.refused`
+  `wrong_app`, and then sends `context.app` with the app really in front. A shortcut meant for one app
+  never reaches another, even when the phone's row is locked to a profile or a switch is under way.
+- **Nothing held, nothing queued.** An action is one atomic batch, so a profile change can't leave a key
+  down; the phone never queues or replays an action, and forgets the app in front when a session ends.
+- **Never logged.** The host doesn't print the app in front; the dry run prints its own fake one.
+
 ## Keyboard lab (S2, development only)
 
 `transfer.text` with `deliver`: `lab` saves a keyboard-lab recording from the phone's `?lab` page as a
@@ -330,5 +357,8 @@ Additive changes stay in v1 while host and client ship together: new fields (rec
 unknown fields) and new client message types, because a page always comes from a host at least as new
 as itself, and a stale page only sends types its host already knows. M0.5 added `input.zoom`,
 `input.drag_start` and the pong timing fields this way; M1.0a added `secure`, `features`, `4009` and
-the per-type limits; M1.1 added the transfer messages. A bump becomes necessary once clients can be newer than hosts (e.g. a
+the per-type limits; M1.1 added the transfer messages. M1.5 added the host message `context.app` (to sessions
+granted `context`). A page from before M1.5 stops on it as an unknown type (left open across
+the update, it says "Update needed" from M1.5 on); the service worker's marked offline copy reloads into
+the PC's current page once the PC answers. A bump becomes necessary once clients can be newer than hosts (e.g. a
 separately hosted client, see [https-trusted-origin.md](https-trusted-origin.md)).

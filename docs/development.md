@@ -57,7 +57,9 @@ In PowerShell with the default execution policy, type `npm.cmd` instead of `npm`
 
 Console keys: **Y/N** approve or deny a pairing request · **P** new pairing QR · **D** list devices
 (numbered) · **X** then a number: revoke that device · **R** revoke all · **F** forget approved networks ·
-**Q** quit (releases all buttons).
+**Q** quit (releases all buttons) · **A** (`--dry-run` with HTTPS only, M1.5): pretend the next app is in
+front (none → VS Code → Chrome → Ableton Live 12), for the phone's action row; the dry run never reads
+the real desktop. Like every command key, it is ignored for 3 s after the phone types or presses keys.
 
 **Approved networks (M1.0a).** On the LAN, the host first checks that Windows identifies the
 network and that you approved it; if not, it asks "Allow phones on *network*…? [Y/N]". **N**, or a
