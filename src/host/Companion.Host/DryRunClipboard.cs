@@ -7,7 +7,7 @@ namespace Companion.Host;
 /// clipboard while testing. "Get PC clipboard" returns what "Copy to PC" last stored (initially
 /// nothing). Prints sizes only, never text.
 /// </summary>
-internal sealed class DryRunClipboard(ConsoleUi ui) : IClipboard
+internal sealed class DryRunClipboard(Action<string> info) : IClipboard
 {
     private readonly Lock _gate = new();
     private string? _text;
@@ -17,7 +17,7 @@ internal sealed class DryRunClipboard(ConsoleUi ui) : IClipboard
         cancellationToken.ThrowIfCancellationRequested();
         lock (_gate)
         {
-            ui.Info($"[dry-run] PC clipboard read ({_text?.Length ?? 0} characters)");
+            info($"[dry-run] PC clipboard read ({_text?.Length ?? 0} characters)");
             return Task.FromResult(string.IsNullOrEmpty(_text)
                 ? ClipboardReadResult.Of(ClipboardReadStatus.Empty)
                 : new ClipboardReadResult(ClipboardReadStatus.Text, _text));
@@ -32,7 +32,7 @@ internal sealed class DryRunClipboard(ConsoleUi ui) : IClipboard
             _text = text;
         }
 
-        ui.Info($"[dry-run] PC clipboard set ({text.Length} characters)");
+        info($"[dry-run] PC clipboard set ({text.Length} characters)");
         return Task.FromResult(ClipboardWriteStatus.Written);
     }
 }

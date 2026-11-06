@@ -1,0 +1,831 @@
+using System.Net;
+using System.Net.Sockets;
+using Companion.Core;
+using Companion.Core.Clipboard;
+using Companion.Core.Context;
+using Companion.Core.Input;
+using Companion.Core.Networking;
+using Companion.Core.Pairing;
+using Companion.Core.Transfers;
+using Companion.Windows.Clipboard;
+using Companion.Windows.Context;
+using Companion.Windows.Input;
+using Companion.Windows.Networking;
+using Companion.Windows.Storage;
+using Microsoft.Extensions.Logging;
+
+namespace Companion.Host;
+
+/// <summary>How a host is started: from the command line (<see cref="HostCommandLine"/>) or the desktop app's settings.</summary>
+internal sealed record HostRuntimeOptions
+{
+    /// <summary>HTTPS: the certificate chain and key (PEM). Both or neither.</summary>
+    public string? CertificatePath { get; init; }
+
+    public string? KeyPath { get; init; }
+
+    /// <summary>The unencrypted development transport, explicitly chosen. Never a fallback for a missing certificate.</summary>
+    public bool InsecureDevHttp { get; init; }
+
+    public IPAddress? Address { get; init; }
+
+    public int Port { get; init; } = CompanionServerOptions.DefaultPort;
+
+    public string? WebRoot { get; init; }
+
+    public required string StateDirectory { get; init; }
+
+    public bool DryRun { get; init; }
+
+    public bool Diagnostics { get; init; }
+
+    public string? KeyboardLab { get; init; }
+
+    public bool NoDnsUpdate { get; init; }
+
+    public string DnsTokenPath { get; init; } = HostCommandLine.DnsTokenPath;
+
+    public bool UsesTls => CertificatePath is not null;
+
+    public static HostRuntimeOptions From(HostCommandLine commandLine) => new()
+    {
+        CertificatePath = commandLine.TlsCertificate,
+        KeyPath = commandLine.TlsKey,
+        InsecureDevHttp = commandLine.InsecureDevHttp,
+        Address = commandLine.Address,
+        Port = commandLine.Port,
+        WebRoot = commandLine.WebRoot,
+        StateDirectory = commandLine.ResolvedStateDirectory,
+        DryRun = commandLine.DryRun,
+        Diagnostics = commandLine.Diagnostics,
+        KeyboardLab = commandLine.KeyboardLab,
+        NoDnsUpdate = commandLine.NoDnsUpdate,
+    };
+}
+
+/// <summary>
+/// What the runtime touches on this PC. The defaults are the real ones; tests swap in fakes so they never
+/// read the real network profile, write the owner's stores or inject input.
+/// </summary>
+internal sealed record HostPlatform
+{
+    public Func<IReadOnlyList<NetworkCandidate>> EnumerateNetworks { get; init; } = NetworkSetup.Enumerate;
+
+    public Func<string, NetworkProfile?> ProbeNetwork { get; init; } = NetworkProfileProbe.TryGet;
+
+    public Func<string, NetworkIdentity?> IdentifyNetwork { get; init; } = NetworkProfileProbe.TryGetIdentity;
+
+    public Func<string, IApprovedNetworkStore> ApprovedNetworkStore { get; init; } = dir => new DpapiApprovedNetworkStore(dir);
+
+    public Func<string, IDeviceStore> DeviceStore { get; init; } = dir => new DpapiDeviceStore(dir);
+
+    /// <summary>Firewall rules for the running program (null: unknown, e.g. started as <c>dotnet x.dll</c>).</summary>
+    public Func<FirewallRules?> FirewallRules { get; init; } = ReadFirewallRules;
+
+    /// <summary>The app in front (M1.5). Null: the real Windows watcher, or the dry run's fake.</summary>
+    public Func<IForegroundApps?>? Foreground { get; init; }
+
+    public Action<ILoggingBuilder>? ConfigureLogging { get; init; }
+
+    public TimeSpan LanPollInterval { get; init; } = TimeSpan.FromSeconds(5);
+
+    private static FirewallRules? ReadFirewallRules() =>
+        Environment.ProcessPath is { } exe && Path.GetExtension(exe).Equals(".exe", StringComparison.OrdinalIgnoreCase)
+            && !Path.GetFileName(exe).Equals("dotnet.exe", StringComparison.OrdinalIgnoreCase)
+            ? FirewallProbe.TryGetRules(exe)
+            : null;
+}
+
+internal enum NoticeLevel
+{
+    Info,
+    Success,
+    Warning,
+    Error,
+    Diagnostic,
+}
+
+/// <summary>A line for the owner: what happened and what to do. Never a secret, a typed code or transferred text.</summary>
+internal sealed record HostNotice(NoticeLevel Level, string Text);
+
+/// <summary>Why a host didn't start; each says what to do.</summary>
+internal enum HostStartFailure
+{
+    /// <summary>Neither HTTPS nor the explicit development transport was chosen.</summary>
+    NoTransport,
+
+    /// <summary>The certificate or key is missing, unreadable, expired or not for TLS servers.</summary>
+    Certificate,
+
+    /// <summary>No private LAN address to listen on (or the requested one isn't this PC's).</summary>
+    Network,
+
+    /// <summary>The port is taken: most likely another Companion host (the console one) is running.</summary>
+    PortInUse,
+}
+
+internal sealed record HostStartResult(HostStartFailure? Failure, string? Message)
+{
+    public static HostStartResult Started { get; } = new(null, null);
+
+    public bool IsStarted => Failure is null;
+}
+
+/// <summary>A network the owner hasn't approved yet: the host asks before phones on it may connect.</summary>
+internal sealed record NetworkApprovalRequest(string NetworkName, string InterfaceName);
+
+internal enum HostPhase
+{
+    NotStarted,
+    Starting,
+    Running,
+    Stopped,
+    Failed,
+}
+
+/// <summary>A snapshot of the host for a front end (the console, the tray). Only public details.</summary>
+internal sealed record HostStatus(
+    HostPhase Phase,
+    HostStartFailure? Failure,
+    string? Problem,
+    Uri? BaseUri,
+    string? CertificateName,
+    DateTimeOffset? CertificateExpires,
+    bool LoopbackOnly,
+    string? NetworkName,
+    bool NetworkNeedsApproval,
+    LanAccessState? Lan,
+    string? ConnectedDevice,
+    int TrustedDevices,
+    bool PairingPaused,
+    bool DryRun);
+
+/// <summary>A change of LAN access while the host runs, with how many phones it disconnected.</summary>
+internal sealed record LanChange(LanAccessState State, int Disconnected, LanEndpoint Endpoint, bool DnsKept);
+
+internal enum PairingCodeProblem
+{
+    None,
+
+    /// <summary>Trusted devices could not be saved after a revocation: pairing waits until a save works (SEC-1).</summary>
+    Paused,
+
+    /// <summary>The PC trusts the most devices it allows; one must be revoked first.</summary>
+    DeviceLimit,
+}
+
+/// <summary>A pairing code to show: the QR link and the typed code. Only on the PC's own screen, never logged.</summary>
+internal sealed record PairingCode(Uri Link, string TypedCode, DateTimeOffset ExpiresAt)
+{
+    public override string ToString() => $"PairingCode {{ ExpiresAt = {ExpiresAt:O}, Link = ***, TypedCode = *** }}";
+}
+
+/// <summary>
+/// One Companion host: certificate, network approval, LAN monitoring, the server, DNS upkeep, pairing and
+/// trusted devices, behind one boundary. The console (<c>Companion.Host.exe</c>) and the desktop tray app
+/// (<c>Companion.exe</c>) are front ends over it; neither starts a server of its own (M1.6).
+/// <para>
+/// Front ends subscribe to the events before <see cref="StartAsync"/>, then use the commands. Events
+/// come from any thread. Pairing requests are only ever decided by the front end, by the owner:
+/// nothing here approves one.
+/// </para>
+/// </summary>
+internal sealed class HostRuntime : IAsyncDisposable
+{
+    private readonly HostRuntimeOptions _options;
+    private readonly HostPlatform _platform;
+    private readonly Func<NetworkApprovalRequest, CancellationToken, Task<bool>> _approveNetwork;
+    private readonly CancellationTokenSource _stop = new();
+    private readonly List<IDisposable> _owned = [];
+    private readonly Lock _gate = new();
+    private HostPhase _phase = HostPhase.NotStarted;
+    private HostStartResult? _failure;
+    private TlsCertificate? _tls;
+
+    // The certificate's public details, kept for the status after the certificate itself is let go.
+    private string? _certificateName;
+    private DateTimeOffset? _certificateExpires;
+    private LanEndpoint? _endpoint;
+    private ApprovedNetworks? _approvals;
+    private NetworkProfile? _profile;
+    private string? _approvedNetworkName;
+    private bool _networkNeedsApproval;
+    private LanAccessMonitor? _lanMonitor;
+    private CompanionServer? _server;
+    private DnsAddressKeeper? _dnsKeeper;
+    private FakeForegroundApps? _fakeApps;
+    private bool _disposed;
+
+    /// <param name="approveNetwork">
+    /// Asks the owner whether phones on a network they haven't approved may connect. False (or a cancelled
+    /// question) listens on this PC only.
+    /// </param>
+    public HostRuntime(HostRuntimeOptions options, Func<NetworkApprovalRequest, CancellationToken, Task<bool>> approveNetwork, HostPlatform? platform = null)
+    {
+        _options = options;
+        _approveNetwork = approveNetwork;
+        _platform = platform ?? new HostPlatform();
+    }
+
+    public event Action<HostNotice>? Notice;
+
+    public event Action? StatusChanged;
+
+    public event Action<PairingAttempt>? PairingRequested;
+
+    public event Action<PairingAttempt, PairingDecision>? PairingDecided;
+
+    public event Action? PairingWithdrawn;
+
+    public event Action<PairingRefusal, PairingMethod>? PairingRefused;
+
+    public event Action<ControlConnection>? SessionStarted;
+
+    public event Action<ControlConnection>? SessionEnded;
+
+    public event Action<LanChange>? LanChanged;
+
+    public event Action<DnsSyncReport>? DnsReported;
+
+    public event Action<TransferReport>? TransferFinished;
+
+    /// <summary>Text or keys are about to be injected into the focused window, which may be the console.</summary>
+    public event Action? TextInjecting;
+
+    /// <summary>The running server (null before a successful start). For the console's own wiring and tests.</summary>
+    public CompanionServer? Server => _server;
+
+    public TlsCertificate? Tls => _tls;
+
+    public LanEndpoint? Endpoint => _endpoint;
+
+    /// <summary>Startup lines worth showing (network, firewall, certificate, DNS, transfer, profiles, trust).</summary>
+    public IReadOnlyList<AdviceLine> StartupNotes { get; private set; } = [];
+
+    /// <summary>The dry run's pretend app in front (A in the console); null outside a dry run with HTTPS.</summary>
+    public FakeForegroundApps? FakeApps => _fakeApps;
+
+    public bool IsDryRun => _options.DryRun;
+
+    /// <summary>Starts everything. Returns why it couldn't, with what to do; it never falls back to HTTP.</summary>
+    public async Task<HostStartResult> StartAsync()
+    {
+        lock (_gate)
+        {
+            if (_phase != HostPhase.NotStarted)
+            {
+                throw new InvalidOperationException("A runtime starts once; create a new one to start again.");
+            }
+
+            _phase = HostPhase.Starting;
+        }
+
+        RaiseStatus();
+        try
+        {
+            var result = await StartCoreAsync();
+            lock (_gate)
+            {
+                _phase = result.IsStarted ? HostPhase.Running : HostPhase.Failed;
+                _failure = result.IsStarted ? null : result;
+            }
+
+            RaiseStatus();
+            return result;
+        }
+        catch
+        {
+            lock (_gate)
+            {
+                _phase = HostPhase.Failed;
+            }
+
+            RaiseStatus();
+            throw;
+        }
+    }
+
+    private async Task<HostStartResult> StartCoreAsync()
+    {
+        if (!_options.UsesTls && !_options.InsecureDevHttp)
+        {
+            return new(HostStartFailure.NoTransport, "Refusing to start without a transport choice: HTTPS needs a certificate and its key.");
+        }
+
+        if (_options.UsesTls)
+        {
+            if (_options.KeyPath is null)
+            {
+                return new(HostStartFailure.Certificate, "HTTPS certificate: the key file is missing from the settings.");
+            }
+
+            try
+            {
+                // Disposing the certificate at exit also deletes the temporary key Windows' TLS stack used.
+                _tls = TlsCertificate.Load(_options.CertificatePath!, _options.KeyPath, DateTimeOffset.UtcNow);
+                _certificateName = _tls.HostName;
+                _certificateExpires = _tls.NotAfter;
+            }
+            catch (InvalidOperationException ex)
+            {
+                return new(HostStartFailure.Certificate, $"HTTPS certificate: {ex.Message}");
+            }
+        }
+
+        var endpoint = NetworkSetup.Resolve(_options.Address, _platform.EnumerateNetworks(), out var networkError);
+        if (endpoint is null)
+        {
+            return new(HostStartFailure.Network, networkError!);
+        }
+
+        endpoint = await DecideNetworkAsync(endpoint);
+        _endpoint = endpoint;
+
+        // Keeps verifying the network while the host runs, and closes LAN access the moment it cannot.
+        if (!endpoint.IsLoopback && _approvals is not null)
+        {
+            _lanMonitor = Own(new LanAccessMonitor(endpoint, _platform.EnumerateNetworks, _platform.IdentifyNetwork, _approvals.IsApproved, TimeProvider.System, _platform.LanPollInterval));
+        }
+
+        IInputController input;
+        IClipboard clipboard;
+        if (_options.DryRun)
+        {
+            input = Own(new DryRunInputController(text => Raise(NoticeLevel.Info, text)));
+            clipboard = new DryRunClipboard(text => Raise(NoticeLevel.Info, text));
+        }
+        else
+        {
+            input = new Win32InputController();
+
+            // The real clipboard is touched only on an explicit request from a phone with the clipboard feature (HTTPS).
+            clipboard = Own(new Win32Clipboard());
+        }
+
+        // M1.5: which known app is in front, for the phone's action row. Only HTTPS sessions can get it (the
+        // context feature), so without a certificate nothing watches the foreground at all. The dry run uses a
+        // fake that A cycles, and never looks at the real desktop.
+        IForegroundApps? foreground = null;
+        if (_tls is not null)
+        {
+            if (_platform.Foreground is { } custom)
+            {
+                foreground = custom();
+            }
+            else if (_options.DryRun)
+            {
+                foreground = _fakeApps = new FakeForegroundApps();
+            }
+            else
+            {
+                foreground = Own(new Win32ForegroundApps());
+            }
+        }
+
+        var options = new CompanionServerOptions
+        {
+            Endpoint = endpoint,
+            Port = _options.Port,
+            WebRootPath = _options.WebRoot ?? WebRootLocator.Locate(),
+            Tls = _tls,
+            DeviceStore = _tls is null ? null : _platform.DeviceStore(_options.StateDirectory),
+            LanGate = _lanMonitor,
+            Clipboard = clipboard,
+            KeyboardLabDirectory = _options.KeyboardLab is { } lab ? Path.GetFullPath(lab) : null,
+            Foreground = foreground,
+        };
+
+        var server = CompanionServer.Create(options, input, configureLogging: _platform.ConfigureLogging);
+        try
+        {
+            await server.StartAsync();
+        }
+        catch (IOException ex)
+        {
+            await server.DisposeAsync();
+            return new(HostStartFailure.PortInUse, $"Could not listen on port {options.Port}: {ex.Message}");
+        }
+
+        _server = server;
+        WireServer(server);
+
+        if (server.Devices.LoadProblem is { } trustProblem)
+        {
+            Raise(NoticeLevel.Warning, $"Trusted devices: {trustProblem}. No device is trusted; phones must pair again.");
+        }
+
+        if (server.Devices.StoreFailureNote is { } trustNote)
+        {
+            Raise(NoticeLevel.Error, $"Trusted devices: {trustNote}.");
+        }
+
+        SetUpDns(endpoint);
+        WireLanMonitor(endpoint, server);
+
+        if (_options.Diagnostics)
+        {
+            // Host-side causes only; the phone's Settings › Diagnostics panel correlates them with network and browser data.
+            server.StallMonitor.Stalled += stall => Raise(NoticeLevel.Diagnostic, $"host stalled {stall.TotalMilliseconds:F0} ms (GC pause or CPU/thread-pool starvation)");
+            server.Input.SlowCall += call => Raise(NoticeLevel.Diagnostic, $"Windows input call took {call.TotalMilliseconds:F0} ms (SendInput)");
+        }
+
+        StartupNotes = await DescribeStartupAsync(endpoint, server);
+        if (_dnsKeeper is not null)
+        {
+            _ = _dnsKeeper.RunAsync(_dnsFirst, _stop.Token).ContinueWith(_ => { }, TaskScheduler.Default);
+        }
+
+        return HostStartResult.Started;
+    }
+
+    /// <summary>
+    /// Phones may connect over the LAN only on a network the owner approved, recognized by the network ID
+    /// Windows assigns it (not by its name or its Public/Private category). Anything else: this PC only.
+    /// </summary>
+    private async Task<LanEndpoint> DecideNetworkAsync(LanEndpoint endpoint)
+    {
+        if (endpoint.IsLoopback || endpoint.InterfaceId is null)
+        {
+            return endpoint;
+        }
+
+        _profile = _platform.ProbeNetwork(endpoint.InterfaceId);
+        _approvals = new ApprovedNetworks(_platform.ApprovedNetworkStore(_options.StateDirectory), TimeProvider.System);
+        if (_approvals.LoadProblem is { } approvalProblem)
+        {
+            Raise(NoticeLevel.Warning, $"Approved networks: {approvalProblem}. No network is approved until you allow it again.");
+        }
+
+        var shownName = DisplayText.Sanitize(_profile?.Name, 64);
+        if (_profile is null || _profile.NetworkId == Guid.Empty)
+        {
+            Raise(NoticeLevel.Warning, $"Windows cannot identify the network on {endpoint.InterfaceName}, so it cannot be approved. Listening on this PC only.");
+            return LanEndpoint.LoopbackOnly;
+        }
+
+        if (_approvals.IsApproved(_profile.NetworkId))
+        {
+            _approvedNetworkName = shownName;
+            return endpoint;
+        }
+
+        bool approved;
+        try
+        {
+            approved = await _approveNetwork(new NetworkApprovalRequest(shownName, endpoint.InterfaceName), _stop.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            approved = false;
+        }
+
+        if (!approved)
+        {
+            _networkNeedsApproval = true;
+            Raise(NoticeLevel.Info, "  Not approved: listening on this PC only. Restart the host to be asked again.");
+            return LanEndpoint.LoopbackOnly;
+        }
+
+        if (_approvals.Approve(new NetworkIdentity(_profile.NetworkId, _profile.Name)) is { } saveError)
+        {
+            Raise(NoticeLevel.Error, $"  Approved for this run only: {saveError}.");
+        }
+
+        _approvedNetworkName = shownName;
+        return endpoint;
+    }
+
+    private void WireServer(CompanionServer server)
+    {
+        server.Devices.StoreFailed += message =>
+        {
+            Raise(NoticeLevel.Error, $"  Trusted devices: {message}. Recent pairings or last-use times may be lost after a restart.");
+            RaiseStatus();
+        };
+        server.Devices.Resumed += () =>
+        {
+            Raise(NoticeLevel.Success, "  Trusted devices saved again: the revocation is now durable, and phones can connect again.");
+            RaiseStatus();
+        };
+        server.TransferFinished += report => TransferFinished?.Invoke(report);
+        server.TextInjecting += () => TextInjecting?.Invoke();
+        server.Pairing.AttemptStarted += attempt =>
+        {
+            attempt.Decision.ContinueWith(
+                t =>
+                {
+                    PairingDecided?.Invoke(attempt, t.Result);
+                    RaiseStatus();
+                },
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnRanToCompletion,
+                TaskScheduler.Default);
+            PairingRequested?.Invoke(attempt);
+        };
+        server.Pairing.TicketWithdrawn += () => PairingWithdrawn?.Invoke();
+        server.Pairing.Refused += (refusal, method) => PairingRefused?.Invoke(refusal, method);
+        server.Sessions.Activated += c =>
+        {
+            SessionStarted?.Invoke(c);
+            RaiseStatus();
+        };
+        server.Sessions.Ended += c =>
+        {
+            SessionEnded?.Invoke(c);
+            RaiseStatus();
+        };
+    }
+
+    private DnsSyncReport? _dnsFirst;
+    private AdviceLine? _dnsNote;
+
+    /// <summary>
+    /// Keeps the HTTPS hostname's A record on this PC's LAN address (M1.0b; docs/s1-https.md), only while
+    /// the network is verified as approved, with the token Save-Dynv6Token.ps1 encrypted for this user.
+    /// </summary>
+    private void SetUpDns(LanEndpoint endpoint)
+    {
+        if (_tls is null || _lanMonitor is null || !_tls.HostName.EndsWith(".dynv6.net", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var lanMonitor = _lanMonitor;
+        if (_options.NoDnsUpdate)
+        {
+            _dnsNote = new(false, "DNS update  off (--no-dns-update): if this PC's address changes, update the A record by hand (docs/s1-https.md)");
+        }
+        else if (_options.DryRun)
+        {
+            _dnsNote = new(false, "DNS update  off in --dry-run");
+        }
+        else if (PowerShellSecretFile.Read(_options.DnsTokenPath) is { Secret: { } token })
+        {
+            var http = Own(new HttpClient { Timeout = TimeSpan.FromSeconds(15) });
+            var provider = new Dynv6Provider(http, _tls.HostName, token);
+            _dnsKeeper = new DnsAddressKeeper(_tls.HostName, endpoint.Address, provider, ResolveIPv4Async, () => lanMonitor.IsOpen, Task.Delay);
+            _dnsKeeper.Reported += report => DnsReported?.Invoke(report);
+        }
+        else
+        {
+            var problem = PowerShellSecretFile.Read(_options.DnsTokenPath).Problem;
+            _dnsNote = new(true, $"DNS update  off: the dynv6 token can't be used ({problem}). Save it with Save-Dynv6Token.ps1 (docs/s1-https.md)");
+        }
+    }
+
+    private void WireLanMonitor(LanEndpoint endpoint, CompanionServer server)
+    {
+        if (_lanMonitor is not { } lanMonitor)
+        {
+            return;
+        }
+
+        lanMonitor.Changed += state =>
+        {
+            if (state == LanAccessState.Open)
+            {
+                _dnsKeeper?.Trigger();
+                LanChanged?.Invoke(new LanChange(state, 0, endpoint, _dnsKeeper is not null));
+            }
+            else
+            {
+                var closed = server.CloseLanSessions("the PC's network changed");
+                LanChanged?.Invoke(new LanChange(state, closed, endpoint, _dnsKeeper is not null));
+            }
+
+            RaiseStatus();
+        };
+        lanMonitor.Start();
+    }
+
+    private async Task<IReadOnlyList<AdviceLine>> DescribeStartupAsync(LanEndpoint endpoint, CompanionServer server)
+    {
+        IReadOnlyList<AdviceLine> notes = [];
+        if (!endpoint.IsLoopback && endpoint.InterfaceId is not null)
+        {
+            notes = NetworkAdvice.Describe(_profile, _platform.FirewallRules());
+            if (_approvedNetworkName is not null)
+            {
+                notes = [.. notes, new(false, $"Phones      allowed on the approved network \"{_approvedNetworkName}\"; LAN access closes if the network changes.")];
+            }
+        }
+
+        if (_tls is not null && _dnsKeeper is not null)
+        {
+            // The keeper checks the name itself (and fixes it if needed), so its outcome replaces the plain check.
+            _dnsFirst = await _dnsKeeper.SyncAsync(_stop.Token);
+            notes = [.. notes, .. TlsAdvice.Describe(_tls.HostName, _tls.NotAfter, null, DateTimeOffset.UtcNow, null),
+                new(_dnsFirst.Status is DnsSyncStatus.Failed or DnsSyncStatus.Skipped or DnsSyncStatus.Filtered, $"DNS         {_dnsFirst.Message}")];
+        }
+        else if (_tls is not null)
+        {
+            var resolved = endpoint.IsLoopback ? null : await ResolveIPv4Async(_tls.HostName, CancellationToken.None);
+            notes = [.. notes, .. TlsAdvice.Describe(_tls.HostName, _tls.NotAfter, endpoint.IsLoopback ? null : endpoint.Address, DateTimeOffset.UtcNow, resolved)];
+        }
+
+        if (_dnsNote is not null)
+        {
+            notes = [.. notes, _dnsNote];
+        }
+
+        notes = [.. notes, new(false, _tls is not null
+            ? "Transfer    text both ways with paired phones, only when the phone asks; the clipboard is never read otherwise"
+            : "Transfer    off: text transfer needs HTTPS (--tls-cert)")];
+
+        notes = [.. notes, new(false, _tls is null
+            ? "Profiles    off: the phone's action row needs HTTPS (--tls-cert)"
+            : _options.DryRun
+                ? "Profiles    dry run: press A to pretend VS Code, Chrome or Ableton Live is in front"
+                : "Profiles    the phone's action row follows the app in front (VS Code, Chrome, Ableton Live); only which of these it is is sent, never window titles")];
+
+        if (_options.KeyboardLab is { } lab)
+        {
+            notes = [.. notes, new(_tls is null, _tls is not null
+                ? $"Lab         keyboard lab (S2): open {new Uri(server.BaseUri, "/?lab")} on the phone, layout test (S2b): {new Uri(server.BaseUri, "/?lab=layout")}; recordings are saved in {Path.GetFullPath(lab)}"
+                : "Lab         keyboard lab recordings need HTTPS (--tls-cert); they can't be saved over this transport")];
+        }
+
+        notes = [.. notes, new(false, server.Devices.IsPersistent
+            ? $"Trust       {server.Devices.Count} trusted device(s), kept encrypted for this Windows user in {server.Devices.StoreLocation}"
+            : "Trust       in memory only (development transport): restarting the host means pairing again")];
+        return notes;
+    }
+
+    // ---- Status
+
+    public HostStatus GetStatus()
+    {
+        HostPhase phase;
+        HostStartResult? failure;
+        lock (_gate)
+        {
+            phase = _phase;
+            failure = _failure;
+        }
+
+        var server = _server;
+        var endpoint = _endpoint;
+        var connected = server?.Sessions.Active?.Device?.Name;
+        return new HostStatus(
+            phase,
+            failure?.Failure,
+            failure?.Message,
+            server?.BaseUri,
+            _certificateName,
+            _certificateExpires,
+            endpoint?.IsLoopback ?? false,
+            _approvedNetworkName,
+            _networkNeedsApproval,
+            _lanMonitor?.State,
+            connected,
+            server?.Devices.Count ?? 0,
+            server?.Devices.IsSuspended ?? false,
+            _options.DryRun);
+    }
+
+    // ---- Pairing (the owner decides every request; nothing here approves one)
+
+    /// <summary>Shows a new single-use code (QR link and typed code), replacing the previous one.</summary>
+    public PairingCodeProblem NewPairingCode(out PairingCode? code)
+    {
+        code = null;
+        var server = RequireServer();
+        if (!server.TryIssuePairingTicket(out var ticket))
+        {
+            return server.Devices.IsSuspended ? PairingCodeProblem.Paused : PairingCodeProblem.DeviceLimit;
+        }
+
+        code = new PairingCode(server.PairingUri(ticket), ticket.DisplayCode, ticket.ExpiresAt);
+        return PairingCodeProblem.None;
+    }
+
+    /// <summary>Requests waiting for the owner's decision, oldest first.</summary>
+    public IReadOnlyList<PairingAttempt> PendingPairings => _server?.Pairing.PendingAttempts ?? [];
+
+    /// <summary>Approves a request of this host. False when it was already decided (timed out, cancelled) or isn't this host's.</summary>
+    public bool Approve(PairingAttempt attempt) => Owns(attempt) && attempt.Approve();
+
+    public bool Deny(PairingAttempt attempt) => Owns(attempt) && attempt.Deny();
+
+    private bool Owns(PairingAttempt attempt) => _server?.Pairing.PendingAttempts.Contains(attempt) == true;
+
+    // ---- Trusted devices
+
+    public IReadOnlyList<TrustedDevice> ListDevices() => _server?.Devices.List() ?? [];
+
+    public string? ActiveDeviceId => _server?.Sessions.Active?.Device?.DeviceId;
+
+    public string? DeviceStoreLocation => _server?.Devices.StoreLocation;
+
+    public int DeviceCapacity => _server?.Devices.Capacity ?? 0;
+
+    /// <summary>Revokes one device (and disconnects it). Report it as done only if the result is saved (SEC-1).</summary>
+    public RevocationResult Revoke(string deviceId)
+    {
+        var result = RequireServer().RevokeDevice(deviceId);
+        RaiseStatus();
+        return result;
+    }
+
+    public RevocationResult RevokeAll()
+    {
+        var result = RequireServer().RevokeAllDevices();
+        RaiseStatus();
+        return result;
+    }
+
+    /// <summary>A revocation couldn't be made durable: quitting now would let the revoked device back after a restart.</summary>
+    public bool RevocationNotDurable => _server?.Devices.RevocationNotDurable == true;
+
+    // ---- Networks
+
+    /// <summary>Forgets every approved network; LAN access closes until a restart approves one again.</summary>
+    public int ForgetNetworks(out string? error)
+    {
+        _approvals ??= new ApprovedNetworks(_platform.ApprovedNetworkStore(_options.StateDirectory), TimeProvider.System);
+        var count = _approvals.ForgetAll(out error);
+        _lanMonitor?.Check();
+        RaiseStatus();
+        return count;
+    }
+
+    /// <summary>Re-checks the network now (after resume from sleep, or a network change).</summary>
+    public void CheckNetwork()
+    {
+        _lanMonitor?.Check();
+        _dnsKeeper?.Trigger();
+    }
+
+    // ---- Lifecycle
+
+    /// <summary>Stops the server; <see cref="WaitForShutdownAsync"/> completes once it has.</summary>
+    public void RequestStop() => _server?.RequestStop();
+
+    public Task WaitForShutdownAsync() => _server?.WaitForShutdownAsync() ?? Task.CompletedTask;
+
+    /// <summary>Stops everything: sessions close, every held button and modifier is released, the stores and certificate are let go.</summary>
+    public async ValueTask DisposeAsync()
+    {
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+        }
+
+        await _stop.CancelAsync();
+        if (_server is { } server)
+        {
+            server.Input.ReleaseAll();
+            await server.DisposeAsync();
+        }
+
+        for (var i = _owned.Count - 1; i >= 0; i--)
+        {
+            _owned[i].Dispose();
+        }
+
+        _tls?.Dispose();
+        _stop.Dispose();
+        lock (_gate)
+        {
+            if (_phase is HostPhase.Running or HostPhase.Starting)
+            {
+                _phase = HostPhase.Stopped;
+            }
+        }
+
+        RaiseStatus();
+    }
+
+    private CompanionServer RequireServer() => _server ?? throw new InvalidOperationException("The host isn't running.");
+
+    private T Own<T>(T disposable)
+        where T : IDisposable
+    {
+        _owned.Add(disposable);
+        return disposable;
+    }
+
+    private void Raise(NoticeLevel level, string text) => Notice?.Invoke(new HostNotice(level, text));
+
+    private void RaiseStatus() => StatusChanged?.Invoke();
+
+    /// <summary>The system resolver's IPv4 answer for a name, or null when the lookup fails or takes over 3 s.</summary>
+    internal static async Task<IReadOnlyList<IPAddress>?> ResolveIPv4Async(string name, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(3));
+            return await Dns.GetHostAddressesAsync(name, AddressFamily.InterNetwork, timeout.Token);
+        }
+        catch (Exception ex) when (ex is SocketException or OperationCanceledException)
+        {
+            return null;
+        }
+    }
+}

@@ -81,6 +81,7 @@ export async function startDryRunHost({ tls, keyboardLab = false } = {}) {
     stateDir,
     labDir,
     kill: () => child.kill(),
+    pid: child.pid,
   }
   const [, scheme, hostName, port, token] = await host.waitFor(
     (o) => /(https?):\/\/([A-Za-z0-9.-]+):(\d+)\/#pair=([A-Za-z0-9_-]+)/.exec(o),

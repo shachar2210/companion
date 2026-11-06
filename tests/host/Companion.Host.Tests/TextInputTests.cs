@@ -105,10 +105,10 @@ public sealed class DryRunTextTests
         Console.SetOut(writer);
         try
         {
-            var clipboard = new DryRunClipboard(ui);
+            var clipboard = new DryRunClipboard(ui.Info);
             await clipboard.WriteTextAsync(Secret, TestContext.Current.CancellationToken);
             var read = await clipboard.ReadTextAsync(TestContext.Current.CancellationToken);
-            using var input = new DryRunInputController(ui);
+            using var input = new DryRunInputController(ui.Info);
             input.TypeText(Secret);
             input.Paste();
             ui.Flush();

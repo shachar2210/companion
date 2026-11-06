@@ -14,6 +14,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Companion.Host.Tests" />
+    <InternalsVisibleTo Include="Companion" />
   </ItemGroup>
 
   <!-- The web client is built by Vite into wwwroot/ (see src/web). Debug builds remember where that is
