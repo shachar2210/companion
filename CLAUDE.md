@@ -1,16 +1,19 @@
 # Companion: notes for Claude Code
 
 Phone-to-PC companion: a Windows host (C#/.NET 10) plus a phone web client (React/TS/Vite) talking over
-one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: `docs/m0-report.md`, `docs/m0.5-report.md`, then `docs/m1.0a-report.md`, `docs/m1.1-report.md`, `docs/m1.2-keyboard.md`, `docs/m1.3-report.md`, `docs/m1.4-report.md`, `docs/m1.5-report.md` and `docs/m1.6-report.md` (plan: `docs/m1-plan.md`; later phases: `docs/m1.5-profiles-proposal.md`; the desktop app: `docs/desktop.md`).
+one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: `docs/m0-report.md`, `docs/m0.5-report.md`, then `docs/m1.0a-report.md`, `docs/m1.1-report.md`, `docs/m1.2-keyboard.md`, `docs/m1.3-report.md`, `docs/m1.4-report.md`, `docs/m1.5-report.md`, `docs/m1.6-report.md` and `docs/m1.7-report.md` (plan: `docs/m1-plan.md`; later phases: `docs/m1.5-profiles-proposal.md`; the desktop app: `docs/desktop.md`; HTTPS for new users: `docs/https-setup.md`; publishing: `docs/release-checklist.md`).
 
 ## Commands (run from the repo root)
 
 - In PowerShell the default execution policy blocks `npm.ps1`: use `npm.cmd` (or run from Bash).
 - `npm install`: once (npm workspaces; `src/web` is the only workspace).
-- `npm test`: all tests (.NET via `scripts/dotnet.mjs`, then web typecheck + oxlint + vitest).
+- `npm test`: all tests (.NET via `scripts/dotnet.mjs`, then web typecheck + oxlint + vitest, then
+  `node --test scripts/*.test.mjs`).
 - `npm run smoke` / `npm run check:browser`: end-to-end checks of the real host (dry run, loopback).
 - `npm run publish:desktop`: the portable desktop app (`dist/companion/Companion.exe`, self-contained);
   `npm run measure:idle` checks it and measures idle CPU and memory (dry run, loopback, temp state).
+- `npm run package:release`: the release ZIP for other PCs (`dist/release/Companion-<version>-win-x64.zip`
+  and `.sha256`); it fails if `scripts/release-check.mjs` finds keys, settings, logs or personal details.
 - `npm run dev -- --dry-run --address 127.0.0.1`: run locally without moving the real mouse or binding the LAN.
 - `npm run dev -- --tls-cert <fullchain.pem> --tls-key <key.pem>`: HTTPS/WSS instead (`docs/s1-https.md`);
   `npm run check:browser -- --tls-cert … --tls-key …` runs the browser check over HTTPS.
@@ -45,9 +48,11 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   closed. Never change firewall rules, router settings or network profiles from code.
 - DNS (M1.0b, `DnsAddressKeeper`): the host sets only its `*.dynv6.net` A record to its private LAN
   IPv4, only while LAN access is open on an approved network, with the DPAPI token from
-  `Save-Dynv6Token.ps1`. It never writes AAAA or a public address, makes no API call when the name
-  already resolves here, and never puts the token in a URL, argument, log or error. Tests use fakes:
-  never a live DNS update from a test.
+  `Save-Dynv6Token.ps1` (or, M1.7, the managed store). It never writes AAAA or a public address, makes no
+  API call when the name already resolves here, and never puts the token in a URL, argument, log or error.
+  M1.7 adds only: creating a `*.dynv6.net` name (body: the name alone), and the `_acme-challenge` TXT
+  record during a certificate request, removed afterwards (also after a failure). Tests use fakes: never a
+  live DNS update from a test.
 - Never commit certificates, private keys or DNS tokens. S1 material lives in
   `%LOCALAPPDATA%\Companion\S1` and WSL `~/companion-s1`.
 - Never log pointer trajectories, message contents, transferred text or secrets. Transfer results
@@ -180,6 +185,30 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   - **Errors:** unexpected errors go to Activity and `desktop-errors.log` (type, message, stack), never
     secrets.
 
+- Companion's own HTTPS (M1.7, `docs/https-setup.md`, `src/host/Companion.Host/Https`): Let's Encrypt via
+  DNS-01 for the owner's dynv6 name, with the owner's token.
+  - **Storage:** certificate+key, ACME account key and dynv6 token are DPAPI files in
+    `%LOCALAPPDATA%\Companion\https`; `renewal.json` holds timing only. Never a key or token in plain text,
+    a URL, a log or an error.
+  - **Rate limits (`RenewalPolicy`):** one attempt at a time; backoff 1/3/6/12/24 h; Retry-After honored;
+    a rate limit holds even a manual retry; at most 4 certificates per name per week; "Renew now" renews
+    only when due or after a failure. The CA is asked to validate only once dynv6's name servers show the
+    proof. ARI renewals name the certificate they replace.
+  - **Never HTTP:** no certificate means no start. A renewal is swapped in only for the same name.
+  - **Tests:** `FakeAcmeAndDynv6` only. Never Let's Encrypt (production or staging) or dynv6 from a test or
+    a check; the owner runs the first real issuance (`--acme-staging` exists for that).
+- First-run setup (M1.7, `SetupFlow`): existing installations (a `desktop.json`, the S1 certificate files or
+  trusted devices) never see it. Progress is checked against what really exists, so an interrupted setup
+  resumes safely. The network is allowed only by the owner's click, Start with Windows stays unticked unless
+  the owner ticks it, and the user's words avoid jargon (ACME, DPAPI, DNS-01 stay out of the main screens).
+- Desktop UI (M1.7): dark theme from the phone's palette; high contrast uses system colors; dates in English
+  (`InvariantCulture`), whatever the PC's region. The window reads and asks through `IDesktopHost` only.
+  Devices show names and dates, never ids or paths. UI tests build windows without showing them; only the
+  opt-in snapshot test (`COMPANION_UI_SNAPSHOTS`) shows one, off-screen and never activated.
+- Release (M1.7): the version is `<Version>` in `Directory.Build.props`. Packages go to `dist/release`, never
+  `dist/companion`. Never commit or ship personal details (the owner's dynv6 name or zone id, user paths,
+  e-mail); `docs/release-checklist.md` lists what the owner still decides (license, commit e-mail).
+
 ## Testing on this machine
 
 - Don't run the host on the LAN address yourself: it triggers a Windows Firewall prompt and moves the
@@ -192,8 +221,11 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   (outside the repository) for `npm test`, the smoke test and the browser check. They then build into
   that folder and serve the web client from it, leaving `bin/`, `obj/` and `wwwroot` alone.
 - Never run the published `Companion.exe` against the LAN or port 47615 yourself: use
-  `npm run measure:idle` (loopback, dry run, a temp state folder; it ends only the process it started), and
-  never register a real Start with Windows entry.
+  `npm run measure:idle -- --app <folder> --skip-handoff` (loopback, dry run, a temp state folder; it ends
+  only the process it started; without `--skip-handoff` it opens the running copy's window on the owner's
+  desktop), and never register a real Start with Windows entry.
+- The owner runs `dist\companion\Companion.exe` (with Start with Windows pointing there): never publish into
+  `dist/companion` or stop that process; build releases into `dist/release`.
 - **Never touch the user's clipboard.** Tests use `FakeClipboard`; the real `Win32Clipboard` is tested
   only inside the non-interactive window station of `IsolatedClipboardStation` (its guards skip the
   tests rather than write anywhere else); `--dry-run` uses an in-memory clipboard; the browser check

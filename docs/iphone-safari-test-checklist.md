@@ -544,6 +544,69 @@ Build it with `npm.cmd run publish:desktop` and quit any console host first (bot
       the icon disappears.
 - [ ] Optional, for an hour: Task Manager › Details › `Companion.exe` CPU and memory. *Note* them.
 
+## 8l. First run, the new window and the release ZIP (M1.7)
+
+Build with `npm.cmd run package:release` (→ `dist\release\Companion-0.1.0-alpha.1-win-x64.zip`). Your running
+`dist\companion` copy isn't touched by the build.
+
+**A. Your existing installation (keep it as it is)**
+- [ ] Quit the running Companion. Start the new `Companion.exe` from the release folder (or publish it to
+      `dist\companion`): no setup appears. The window opens on Overview, and your iPhone connects with its
+      existing pairing (no new pairing).
+- [ ] Overview: Running · your network · your phone · "Secure connection: Valid until … (expires …)" for the S1
+      files · Start with Windows as you left it.
+- [ ] Devices: each phone with its full name, Connected now / Not connected, dates. Revoke a test entry: it
+      asks first.
+- [ ] Settings: Start with Windows unchanged. If it points to `dist\companion` and you run another folder,
+      it says so; nothing changes unless you tick the box.
+- [ ] Activity: readable; no typed text, codes or tokens.
+- [ ] The window: dark title bar, dark controls, text readable at your display scale. Resize it small: text
+      wraps, nothing is cut off. *Note* anything that looks wrong (a screenshot helps).
+
+**B. A genuinely fresh PC** (another PC, a VM, or at least a new Windows user account: no Node, .NET or repo)
+- [ ] Copy the ZIP there. Unblock it, extract it, and start `Companion.exe`. *Note* exactly what SmartScreen
+      shows.
+- [ ] The setup opens on Welcome. Network: "Allow “<your Wi-Fi>”" (check the name).
+- [ ] Secure connection, with a new dynv6 account (or your existing one with a new token):
+  - [ ] Open dynv6.com, sign up, confirm the e-mail;
+  - [ ] Keys › add an HTTP token, paste it, Connect;
+  - [ ] "Create a new private name";
+  - [ ] tick the agreement, Get certificate.
+  - *Note:* how long each step took. This is the first real Let's Encrypt issuance by Companion's own client.
+- [ ] Optional first: run `Companion.exe --acme-staging` to see the flow against the staging CA (its
+      certificate isn't trusted, so stop after this step, then delete `%LOCALAPPDATA%\Companion\https`).
+- [ ] Getting ready: Running, valid until …, phones on “…” can connect, "The name points to this PC" (may
+      take a minute). Windows Firewall asks once: allow Private.
+- [ ] Pair: scan with the iPhone Camera, open in Safari, codes match, Approve: the setup moves to "You're all
+      set" when the phone connects.
+- [ ] Quit Companion during the setup (after the certificate) and start it again: it resumes at Getting ready or
+      Pair, and doesn't ask for the token again.
+- [ ] Finish without ticking Start with Windows. Sign out and in: Companion doesn't start.
+- [ ] `%LOCALAPPDATA%\Companion`: `desktop.json` (no token), `https\*.dpapi`, `renewal.json`. Nothing new in the
+      app's folder.
+
+**C. iPhone Safari and the Home Screen app** (on the fresh PC's new name)
+- [ ] Safari opens `https://pc-….dynv6.net:47615` with no certificate warning; Add to Home Screen; the app
+      opens full screen and reconnects after closing it.
+- [ ] Touchpad, keyboard, Transfer and the action row work as before.
+
+**D. Network changes and the firewall**
+- [ ] Turn Wi-Fi off and on: the icon goes amber and back; the iPhone reconnects.
+- [ ] If you can: join another network (hotspot) → "Waiting: on a network you haven't allowed"; no question pops
+      up by itself; back home it reopens.
+- [ ] Windows Security › Firewall › Allow an app: "Companion" is allowed on Private only.
+
+**E. Start with Windows**
+- [ ] Tick it in Settings; sign out and in: only the icon, no window; Overview says On. Untick it.
+
+**F. Certificate renewal and recovery** (can be done later)
+- [ ] Settings › Secure connection shows "renewed automatically around …". **Renew now** says "Nothing to do yet"
+      when it isn't due.
+- [ ] Unplug the internet, Renew now: a clear failure, with when it retries; Overview shows it with "Renew
+      now"; plug back in and Renew now works (within Let's Encrypt's limits: don't repeat it many times).
+- [ ] Around the renewal date (about two months): the certificate renews by itself while the iPhone stays
+      connected (Activity: "New certificate … Phones keep their connection").
+
 ## 9. Known limits (expected, not failures)
 
 Development transport: unencrypted HTTP, pairing lost when the host restarts, no text transfer and no

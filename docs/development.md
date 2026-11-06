@@ -33,9 +33,11 @@ npm run dev                     # build web client, run host on the LAN (insecur
 npm run dev -- --dry-run        # same, but print input instead of moving the mouse
 npm run dev -- --diagnostics    # also print host stalls / slow input calls (docs/diagnostics.md)
 npm run dev -- --tls-cert <fullchain.pem> --tls-key <key.pem>   # HTTPS/WSS instead (docs/s1-https.md)
-npm test                        # .NET unit + integration tests, web typecheck + lint + unit tests
+npm test                        # .NET unit + integration tests, web typecheck + lint + unit tests, release-script tests
 npm run smoke                   # end-to-end test of the real host process (dry run, loopback)
 npm run check:browser           # real UI in headless Chrome/Edge with touch emulation (dry run)
+npm run publish:desktop         # the Windows app for this PC (dist\companion; docs/desktop.md)
+npm run package:release         # the release ZIP for other PCs (dist\release; docs/release-checklist.md)
 ```
 
 In PowerShell with the default execution policy, type `npm.cmd` instead of `npm` (see above).
