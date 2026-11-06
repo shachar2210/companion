@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\host\Companion.Host\Companion.Host.csproj" />
+    <ProjectReference Include="..\..\..\src\host\Companion.Desktop\Companion.Desktop.csproj" />
   </ItemGroup>
 
 </Project>

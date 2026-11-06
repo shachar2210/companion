@@ -2,6 +2,7 @@
   <Folder Name="/src/" />
   <Folder Name="/src/host/">
     <Project Path="src/host/Companion.Core/Companion.Core.csproj" />
+    <Project Path="src/host/Companion.Desktop/Companion.Desktop.csproj" />
     <Project Path="src/host/Companion.Host/Companion.Host.csproj" />
     <Project Path="src/host/Companion.Windows/Companion.Windows.csproj" />
   </Folder>

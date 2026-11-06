@@ -27,3 +27,6 @@ src/host/Companion.Host/wwwroot/
 Thumbs.db
 .idea/
 *.swp
+
+# Portable desktop build (npm run publish:desktop)
+dist/

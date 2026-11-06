@@ -1,0 +1,145 @@
+using System.Net;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Companion.Host;
+
+namespace Companion.Desktop;
+
+/// <summary>
+/// The desktop app's settings (M1.6), in <c>%LOCALAPPDATA%\Companion\desktop.json</c>: where the HTTPS
+/// certificate and key are, the port and (optionally) the address. Paths only, never a secret. Without the
+/// file, the certificate is the one the S1 scripts keep in <c>%LOCALAPPDATA%\Companion\S1\cert</c>, so a PC
+/// set up for the console host needs no configuration. Start with Windows lives in the registry
+/// (<see cref="StartupRegistration"/>), not here.
+/// </summary>
+internal sealed record DesktopSettings
+{
+    public const string FileName = "desktop.json";
+
+    public static string DefaultStateDirectory =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Companion");
+
+    public static string DefaultCertificateFolder => Path.Combine(DefaultStateDirectory, "S1", "cert");
+
+    public string CertificatePath { get; init; } = Path.Combine(DefaultCertificateFolder, "fullchain.pem");
+
+    public string KeyPath { get; init; } = Path.Combine(DefaultCertificateFolder, "key.pem");
+
+    public int Port { get; init; } = CompanionServerOptions.DefaultPort;
+
+    /// <summary>The LAN address to listen on; null picks the private LAN address automatically.</summary>
+    public string? Address { get; init; }
+
+    /// <summary>Reads the settings; a missing file gives the defaults, a broken one the defaults and a problem to show.</summary>
+    public static DesktopSettings Load(string directory, out string? problem)
+    {
+        problem = null;
+        var path = Path.Combine(directory, FileName);
+        try
+        {
+            if (!File.Exists(path))
+            {
+                return new DesktopSettings();
+            }
+
+            var loaded = JsonSerializer.Deserialize(File.ReadAllText(path), DesktopSettingsJson.Default.DesktopSettings) ?? new DesktopSettings();
+            var defaults = new DesktopSettings();
+            var port = loaded.Port is > 0 and <= 65535 ? loaded.Port : defaults.Port;
+            var address = loaded.Address is { } a && IPAddress.TryParse(a, out _) ? a : null;
+            if (loaded.Port != port || loaded.Address != address)
+            {
+                problem = $"{path}: an invalid port or address was ignored";
+            }
+
+            return loaded with
+            {
+                CertificatePath = string.IsNullOrWhiteSpace(loaded.CertificatePath) ? defaults.CertificatePath : loaded.CertificatePath,
+                KeyPath = string.IsNullOrWhiteSpace(loaded.KeyPath) ? defaults.KeyPath : loaded.KeyPath,
+                Port = port,
+                Address = address,
+            };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            problem = $"{path} couldn't be read ({ex.GetType().Name}); using the defaults";
+            return new DesktopSettings();
+        }
+    }
+
+    /// <summary>Saves the settings; returns a problem to show, or null.</summary>
+    public string? Save(string directory)
+    {
+        try
+        {
+            Directory.CreateDirectory(directory);
+            var path = Path.Combine(directory, FileName);
+            var temporary = path + ".tmp";
+            File.WriteAllText(temporary, JsonSerializer.Serialize(this, DesktopSettingsJson.Default.DesktopSettings));
+            File.Move(temporary, path, overwrite: true);
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return $"the settings couldn't be saved ({ex.GetType().Name})";
+        }
+    }
+}
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, WriteIndented = true)]
+[JsonSerializable(typeof(DesktopSettings))]
+internal sealed partial class DesktopSettingsJson : JsonSerializerContext;
+
+/// <summary>
+/// How Companion.exe was started. With no options it uses <see cref="DesktopSettings"/>. Developers can pass
+/// the console host's options (<c>--dry-run</c>, <c>--state-dir</c>, <c>--port</c>, <c>--tls-cert</c>…), which
+/// override the settings; <c>--background</c> (Start with Windows) starts without showing the window.
+/// </summary>
+internal sealed record DesktopLaunch(bool Background, HostCommandLine? Overrides)
+{
+    public const string BackgroundFlag = "--background";
+
+    public static bool TryParse(IReadOnlyList<string> args, out DesktopLaunch launch, out string? error)
+    {
+        var background = args.Contains(BackgroundFlag, StringComparer.OrdinalIgnoreCase);
+        var rest = args.Where(a => !a.Equals(BackgroundFlag, StringComparison.OrdinalIgnoreCase)).ToList();
+        launch = new DesktopLaunch(background, null);
+        error = null;
+        if (rest.Count == 0)
+        {
+            return true;
+        }
+
+        if (!HostCommandLine.TryParse(rest, out var overrides, out error))
+        {
+            return false;
+        }
+
+        launch = launch with { Overrides = overrides };
+        return true;
+    }
+
+    /// <summary>
+    /// The runtime's options: the settings, with any developer overrides on top. The desktop app always uses
+    /// HTTPS unless <c>--insecure-dev-http</c> is passed explicitly; a missing certificate is an error to
+    /// show, never a reason to fall back to HTTP.
+    /// </summary>
+    public HostRuntimeOptions RuntimeOptions(DesktopSettings settings, string defaultStateDirectory)
+    {
+        var o = Overrides;
+        var insecure = o?.InsecureDevHttp == true && o.TlsCertificate is null;
+        return new HostRuntimeOptions
+        {
+            CertificatePath = insecure ? null : o?.TlsCertificate ?? settings.CertificatePath,
+            KeyPath = insecure ? null : o?.TlsKey ?? settings.KeyPath,
+            InsecureDevHttp = insecure,
+            Address = o?.Address ?? (settings.Address is { } a ? IPAddress.Parse(a) : null),
+            Port = o is not null && o.Port != CompanionServerOptions.DefaultPort ? o.Port : settings.Port,
+            WebRoot = o?.WebRoot,
+            StateDirectory = o?.StateDirectory is not null ? o.ResolvedStateDirectory : defaultStateDirectory,
+            DryRun = o?.DryRun == true,
+            Diagnostics = o?.Diagnostics == true,
+            KeyboardLab = o?.KeyboardLab,
+            NoDnsUpdate = o?.NoDnsUpdate == true,
+        };
+    }
+}

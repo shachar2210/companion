@@ -1,0 +1,441 @@
+using System.Net;
+using System.Net.NetworkInformation;
+using Companion.Core.Networking;
+using Companion.Core.Pairing;
+using Companion.Desktop;
+using Companion.Windows.Networking;
+using Microsoft.Win32;
+
+namespace Companion.Host.Tests;
+
+/// <summary>
+/// M1.6: the desktop app's own parts, without its windows: one instance per session, Start with Windows
+/// (on a registry key of the test's own, never the real Run key), settings, launch options, the tray's
+/// words for each state, and the controller that starts and stops the shared host.
+/// </summary>
+public sealed class SingleInstanceTests
+{
+    [Fact]
+    public void The_first_copy_holds_the_session_and_a_second_one_asks_it_to_show_itself()
+    {
+        var name = $"Companion.Tests.{Guid.NewGuid():N}";
+        using var shown = new ManualResetEventSlim();
+        using var first = SingleInstance.Claim(name, shown.Set);
+        Assert.True(first.IsFirst);
+
+        // Another launch is another process: a mutex is re-entrant on the thread that owns it, so claim elsewhere.
+        var secondWasFirst = true;
+        var launch = new Thread(() =>
+        {
+            using var second = SingleInstance.Claim(name);
+            secondWasFirst = second.IsFirst;
+            second.SignalFirst();
+        });
+        launch.Start();
+        launch.Join();
+
+        Assert.False(secondWasFirst);
+
+        Assert.True(shown.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken), "the first copy should hear the second launch");
+    }
+
+    [Fact]
+    public void After_the_first_copy_quits_the_next_launch_is_first()
+    {
+        var name = $"Companion.Tests.{Guid.NewGuid():N}";
+        SingleInstance.Claim(name).Dispose();
+
+        using var next = SingleInstance.Claim(name);
+
+        Assert.True(next.IsFirst);
+    }
+
+    [Fact]
+    public void A_copy_that_crashed_leaves_no_stale_lock()
+    {
+        var name = $"Companion.Tests.{Guid.NewGuid():N}";
+        SingleInstance? crashed = null;
+        var thread = new Thread(() => crashed = SingleInstance.Claim(name)); // Owns the mutex, then its thread ends without releasing it.
+        thread.Start();
+        thread.Join();
+        Assert.True(crashed!.IsFirst);
+
+        using var next = SingleInstance.Claim(name);
+
+        Assert.True(next.IsFirst); // The abandoned mutex counts as free.
+    }
+}
+
+public sealed class StartupRegistrationTests : IDisposable
+{
+    // A key of this test's own: the real Run key is never read or written by a test.
+    private readonly string _key = $@"Software\Companion.Tests\{Guid.NewGuid():N}";
+    private readonly StartupRegistration _startup;
+
+    public StartupRegistrationTests() => _startup = new StartupRegistration(_key, "Companion");
+
+    public void Dispose() => Registry.CurrentUser.DeleteSubKeyTree(_key, throwOnMissingSubKey: false);
+
+    [Fact]
+    public void Off_by_default_then_on_for_this_exe_in_the_background_then_off_again()
+    {
+        const string exe = @"C:\Users\Someone\Apps\Companion Portable\Companion.exe";
+        Assert.Equal(StartupState.Off, _startup.State(exe));
+
+        Assert.Null(_startup.Enable(exe));
+        Assert.Equal(StartupState.On, _startup.State(exe));
+        using (var key = Registry.CurrentUser.OpenSubKey(_key)!)
+        {
+            Assert.Equal($"\"{exe}\" --background", key.GetValue("Companion"));
+        }
+
+        Assert.Null(_startup.Disable());
+        Assert.Equal(StartupState.Off, _startup.State(exe));
+        Assert.Null(_startup.Disable()); // Nothing to remove: fine.
+    }
+
+    [Fact]
+    public void An_entry_for_a_copy_that_moved_is_reported_and_enabling_replaces_it()
+    {
+        Assert.Null(_startup.Enable(@"D:\Old\Companion.exe"));
+        const string exe = @"C:\New\Companion.exe";
+
+        Assert.Equal(StartupState.OtherLocation, _startup.State(exe));
+        Assert.Equal(@"D:\Old\Companion.exe", _startup.RegisteredExecutable());
+
+        _startup.Enable(exe);
+        Assert.Equal(StartupState.On, _startup.State(exe));
+    }
+
+    [Theory]
+    [InlineData("\"C:\\A B\\Companion.exe\" --background", @"C:\A B\Companion.exe")]
+    [InlineData(@"C:\Apps\Companion.exe --background", @"C:\Apps\Companion.exe")]
+    [InlineData(@"C:\Apps\Companion.exe", @"C:\Apps\Companion.exe")]
+    public void The_registered_program_is_read_from_the_command(string command, string exe) =>
+        Assert.Equal(exe, StartupRegistration.ExecutableOf(command));
+}
+
+public sealed class DesktopSettingsTests : IDisposable
+{
+    private readonly string _dir = Directory.CreateTempSubdirectory("companion-desktop-").FullName;
+
+    public void Dispose() => Directory.Delete(_dir, recursive: true);
+
+    [Fact]
+    public void Without_a_file_the_S1_certificate_and_the_usual_port_are_used()
+    {
+        var settings = DesktopSettings.Load(_dir, out var problem);
+
+        Assert.Null(problem);
+        Assert.EndsWith(Path.Combine("Companion", "S1", "cert", "fullchain.pem"), settings.CertificatePath, StringComparison.OrdinalIgnoreCase);
+        Assert.EndsWith(Path.Combine("Companion", "S1", "cert", "key.pem"), settings.KeyPath, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(CompanionServerOptions.DefaultPort, settings.Port);
+        Assert.False(File.Exists(Path.Combine(_dir, DesktopSettings.FileName))); // Loading never writes.
+    }
+
+    [Fact]
+    public void Saved_paths_come_back_and_the_file_holds_paths_only()
+    {
+        var saved = new DesktopSettings { CertificatePath = @"D:\certs\chain.pem", KeyPath = @"D:\certs\key.pem", Port = 47616 };
+
+        Assert.Null(saved.Save(_dir));
+        var loaded = DesktopSettings.Load(_dir, out var problem);
+
+        Assert.Null(problem);
+        Assert.Equal(saved, loaded);
+        var json = File.ReadAllText(Path.Combine(_dir, DesktopSettings.FileName));
+        Assert.DoesNotContain("BEGIN", json, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("{not json")]
+    [InlineData("{\"port\": 99999, \"address\": \"not an address\"}")]
+    public void A_broken_file_falls_back_to_the_defaults_and_says_so(string json)
+    {
+        File.WriteAllText(Path.Combine(_dir, DesktopSettings.FileName), json);
+
+        var settings = DesktopSettings.Load(_dir, out var problem);
+
+        Assert.NotNull(problem);
+        Assert.Equal(CompanionServerOptions.DefaultPort, settings.Port);
+        Assert.Null(settings.Address);
+    }
+}
+
+public sealed class DesktopLaunchTests
+{
+    private static readonly DesktopSettings Settings = new() { CertificatePath = @"C:\s1\fullchain.pem", KeyPath = @"C:\s1\key.pem", Port = 47615 };
+
+    [Fact]
+    public void A_double_click_uses_the_settings_over_HTTPS()
+    {
+        Assert.True(DesktopLaunch.TryParse([], out var launch, out _));
+
+        var options = launch.RuntimeOptions(Settings, @"C:\state");
+
+        Assert.False(launch.Background);
+        Assert.Equal((@"C:\s1\fullchain.pem", @"C:\s1\key.pem", false, false), (options.CertificatePath, options.KeyPath, options.InsecureDevHttp, options.DryRun));
+        Assert.True(options.UsesTls);
+        Assert.Equal(@"C:\state", options.StateDirectory);
+    }
+
+    [Fact]
+    public void Start_with_Windows_starts_in_the_background()
+    {
+        Assert.True(DesktopLaunch.TryParse(["--background"], out var launch, out _));
+        Assert.True(launch.Background);
+        Assert.Null(launch.Overrides);
+    }
+
+    [Fact]
+    public void Developers_can_override_with_the_console_hosts_options()
+    {
+        Assert.True(DesktopLaunch.TryParse(["--dry-run", "--port", "47699", "--state-dir", @"C:\temp\companion-dev"], out var launch, out _));
+
+        var options = launch.RuntimeOptions(Settings, @"C:\state");
+
+        Assert.True(options.DryRun);
+        Assert.Equal(47699, options.Port);
+        Assert.Equal(@"C:\temp\companion-dev", options.StateDirectory);
+        Assert.True(options.UsesTls); // Still the settings' certificate.
+    }
+
+    [Fact]
+    public void Plain_HTTP_only_when_asked_for_explicitly_never_as_a_fallback()
+    {
+        Assert.True(DesktopLaunch.TryParse(["--insecure-dev-http"], out var dev, out _));
+        Assert.True(dev.RuntimeOptions(Settings, @"C:\state").InsecureDevHttp);
+
+        var missing = Settings with { CertificatePath = @"C:\nowhere\fullchain.pem" };
+        Assert.True(DesktopLaunch.TryParse([], out var normal, out _));
+        var options = normal.RuntimeOptions(missing, @"C:\state");
+        Assert.False(options.InsecureDevHttp);
+        Assert.True(options.UsesTls);
+    }
+
+    [Fact]
+    public void Unknown_options_are_refused()
+    {
+        Assert.False(DesktopLaunch.TryParse(["--open-firewall"], out _, out var error));
+        Assert.NotNull(error);
+    }
+}
+
+public sealed class TrayPresenterTests
+{
+    private static HostStatus Status(HostPhase phase = HostPhase.Running) =>
+        new(phase, null, null, new Uri("https://companion.test:47615/"), "companion.test", DateTimeOffset.UtcNow.AddDays(60), false, "Home Wi-Fi", false, LanAccessState.Open, null, 1, false, false);
+
+    [Fact]
+    public void Each_state_gets_its_own_look_and_plain_words()
+    {
+        Assert.Equal((TrayLook.Ready, "Running on \"Home Wi-Fi\""), Look(Status()));
+        Assert.Equal((TrayLook.Connected, "Running on \"Home Wi-Fi\""), Look(Status() with { ConnectedDevice = "iPhone · Home Screen" }));
+        Assert.Equal((TrayLook.Waiting, "Waiting: this network isn't allowed yet"), Look(Status() with { NetworkNeedsApproval = true, LoopbackOnly = true, Lan = null }));
+        Assert.Equal((TrayLook.Waiting, "Waiting: the network changed"), Look(Status() with { Lan = LanAccessState.AddressGone }));
+        Assert.Equal((TrayLook.Waiting, "Pairing paused: trusted devices couldn't be saved"), Look(Status() with { PairingPaused = true }));
+        Assert.Equal((TrayLook.Idle, "Starting…"), Look(Status(HostPhase.Starting)));
+        Assert.Equal((TrayLook.Error, "Not running: the HTTPS certificate needs attention"), Look(Status(HostPhase.Failed) with { Failure = HostStartFailure.Certificate }));
+        Assert.Equal((TrayLook.Error, "Not running: another Companion is using the port"), Look(Status(HostPhase.Failed) with { Failure = HostStartFailure.PortInUse }));
+    }
+
+    [Fact]
+    public void The_menu_says_who_is_connected_and_offers_what_helps()
+    {
+        var connected = TrayPresenter.Describe(Status() with { ConnectedDevice = "iPhone" });
+        Assert.Equal("Connected: iPhone", connected.PhoneLine);
+        Assert.False(connected.OfferRetry);
+        Assert.True(TrayPresenter.Describe(Status() with { NetworkNeedsApproval = true }).OfferAllowNetwork);
+        Assert.True(TrayPresenter.Describe(Status(HostPhase.Failed)).OfferRetry);
+        Assert.Equal("Phones can't connect", TrayPresenter.Describe(Status(HostPhase.Failed)).PhoneLine);
+    }
+
+    [Fact]
+    public void Tooltips_fit_Windows_limit()
+    {
+        var view = TrayPresenter.Describe(Status() with { NetworkName = new string('N', 200), ConnectedDevice = new string('D', 64) });
+        Assert.True(view.Tooltip.Length <= TrayPresenter.TooltipLimit);
+    }
+
+    [Fact]
+    public void Failures_say_what_to_do_without_offering_insecure_shortcuts()
+    {
+        Assert.Contains("never falls back to unencrypted HTTP", TrayPresenter.Recovery(HostStartFailure.Certificate), StringComparison.Ordinal);
+        Assert.Contains("press Q in its window", TrayPresenter.Recovery(HostStartFailure.PortInUse), StringComparison.Ordinal);
+        Assert.Contains("doesn't stop other programs", TrayPresenter.Recovery(HostStartFailure.PortInUse), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_pairing_request_shows_who_how_and_the_code_to_compare()
+    {
+        var pairing = new PairingService(TimeProvider.System, TimeSpan.FromMinutes(5));
+        var attempt = pairing.TryRedeemCode(pairing.IssueTicket().Code, "iPhone · Home Screen", "192.168.1.23")!;
+
+        var text = TrayPresenter.DescribeRequest(attempt);
+
+        Assert.Contains("\"iPhone · Home Screen\" at 192.168.1.23 typed the pairing code.", text, StringComparison.Ordinal);
+        Assert.Contains($"{attempt.ConfirmationCode[..3]} {attempt.ConfirmationCode[3..]}", text, StringComparison.Ordinal);
+        Assert.Equal("Pairing denied. Choose New code to pair a phone.", TrayPresenter.DescribeDecision(attempt, PairingDecision.Denied));
+    }
+
+    [Fact]
+    public void A_revocation_is_called_done_only_when_saved()
+    {
+        var device = new TrustedDevice("Xk2pQ7vN0aLm4RtY8sWc1g", "iPhone", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(90), PairedSecurely: true);
+        Assert.False(TrayPresenter.DescribeRevocation(new RevocationResult([device], RevocationPersistence.Saved, null), "\"iPhone\"", null).Serious);
+        var (text, serious) = TrayPresenter.DescribeRevocation(new RevocationResult([device], RevocationPersistence.NotDurable, "disk full"), "\"iPhone\"", @"C:\state\trusted-devices.dat");
+        Assert.True(serious);
+        Assert.StartsWith("REVOCATION NOT DURABLE", text, StringComparison.Ordinal);
+        Assert.Contains(@"C:\state\trusted-devices.dat", text, StringComparison.Ordinal);
+    }
+
+    private static (TrayLook, string) Look(HostStatus status)
+    {
+        var view = TrayPresenter.Describe(status);
+        return (view.Look, view.StatusLine);
+    }
+}
+
+public sealed class HostControllerTests : IDisposable
+{
+    private const string Name = "companion.test";
+    private readonly TestCertificateFiles _files = TestCertificateFiles.Create([Name]);
+    private readonly string _state = Directory.CreateTempSubdirectory("companion-controller-").FullName;
+
+    public void Dispose()
+    {
+        _files.Dispose();
+        Directory.Delete(_state, recursive: true);
+    }
+
+    [Fact]
+    public async Task Starts_restarts_and_stops_the_shared_host_and_reports_each_change()
+    {
+        var created = 0;
+        var changes = 0;
+        await using var controller = Create();
+        controller.RuntimeCreated += _ => created++;
+        controller.Changed += () => Interlocked.Increment(ref changes);
+
+        Assert.True((await controller.StartAsync(mayAsk: true)).IsStarted);
+        var first = controller.Runtime!;
+        Assert.Equal(HostPhase.Running, controller.Status.Phase);
+
+        Assert.True((await controller.StartAsync(mayAsk: true)).IsStarted); // Restart.
+        Assert.NotSame(first, controller.Runtime);
+        Assert.Equal(HostPhase.Stopped, first.GetStatus().Phase); // The old one let everything go.
+
+        await controller.StopAsync();
+        Assert.Null(controller.Runtime);
+        Assert.Equal(HostPhase.Stopped, controller.Status.Phase);
+        Assert.Equal(2, created);
+        Assert.True(changes >= 3);
+    }
+
+    [Fact]
+    public async Task A_failed_start_keeps_why_and_holds_nothing_open()
+    {
+        await using var controller = Create(o => o with { CertificatePath = Path.Combine(_state, "none.pem") });
+
+        var result = await controller.StartAsync(mayAsk: true);
+
+        Assert.Equal(HostStartFailure.Certificate, result.Failure);
+        Assert.Null(controller.Runtime);
+        Assert.Equal((HostPhase.Failed, HostStartFailure.Certificate), (controller.Status.Phase, controller.Status.Failure));
+        Assert.Contains("could not read the certificate", controller.Status.Problem, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Starting_on_its_own_never_asks_about_a_network_and_waits_instead()
+    {
+        var asked = 0;
+        var approvals = new MemoryApprovedNetworkStore();
+        await using var controller = Create(o => o with { Address = null }, (_, _) => Task.FromResult(++asked > 0), new HostPlatform
+        {
+            EnumerateNetworks = () => [new NetworkCandidate("wifi-0", "Wi-Fi", NetworkInterfaceType.Wireless80211, IPAddress.Parse("192.168.77.5"), 24, true)],
+            ProbeNetwork = _ => new NetworkProfile("Café", NetworkCategory.Public, Guid.NewGuid()),
+            ApprovedNetworkStore = _ => approvals,
+            DeviceStore = _ => new MemoryDeviceStore(),
+            Foreground = () => new FakeForegroundApps(),
+            FirewallRules = () => null,
+        });
+
+        Assert.True((await controller.StartAsync(mayAsk: false)).IsStarted);
+
+        Assert.Equal(0, asked);
+        Assert.True(controller.Status.NetworkNeedsApproval);
+        Assert.True(TrayPresenter.Describe(controller.Status).OfferAllowNetwork);
+    }
+
+    [Fact]
+    public void Only_a_lost_address_or_a_missing_network_restarts_after_a_network_change()
+    {
+        var running = new HostStatus(HostPhase.Running, null, null, null, Name, null, false, "Home", false, LanAccessState.Open, null, 0, false, false);
+
+        Assert.False(HostController.NeedsRestart(running));
+        Assert.True(HostController.NeedsRestart(running with { Lan = LanAccessState.AddressGone }));
+        Assert.False(HostController.NeedsRestart(running with { Lan = LanAccessState.NetworkNotApproved })); // Waits for the approved network to return.
+        Assert.True(HostController.NeedsRestart(running with { Phase = HostPhase.Failed, Failure = HostStartFailure.Network }));
+        Assert.False(HostController.NeedsRestart(running with { Phase = HostPhase.Failed, Failure = HostStartFailure.Certificate })); // No retry loop.
+        Assert.False(HostController.NeedsRestart(running with { Phase = HostPhase.Failed, Failure = HostStartFailure.PortInUse }));
+    }
+
+    [Fact]
+    public async Task A_network_change_restarts_a_host_that_found_no_network_once_it_settles()
+    {
+        var networks = new List<NetworkCandidate>();
+        await using var controller = Create(o => o with { Address = null }, platform: new HostPlatform
+        {
+            EnumerateNetworks = () => [.. networks],
+            DeviceStore = _ => new MemoryDeviceStore(),
+            Foreground = () => new FakeForegroundApps(),
+            FirewallRules = () => null,
+        }, networkSettle: TimeSpan.FromMilliseconds(50));
+        Assert.Equal(HostStartFailure.Network, (await controller.StartAsync(mayAsk: false)).Failure);
+        var created = 0;
+        controller.RuntimeCreated += _ => Interlocked.Increment(ref created);
+
+        controller.OnNetworkChanged();
+        controller.OnNetworkChanged(); // Several events, one restart.
+        await Eventually.TrueAsync(() => created == 1, "one restart after the change settled");
+        await Task.Delay(200, TestContext.Current.CancellationToken);
+        Assert.Equal(1, created);
+    }
+
+    [Fact]
+    public async Task Disposing_stops_the_host_and_twice_is_harmless()
+    {
+        var controller = Create();
+        await controller.StartAsync(mayAsk: true);
+        var runtime = controller.Runtime!;
+
+        await controller.DisposeAsync();
+        await controller.DisposeAsync();
+
+        Assert.Equal(HostPhase.Stopped, runtime.GetStatus().Phase);
+        await Assert.ThrowsAsync<ObjectDisposedException>(() => controller.StartAsync(mayAsk: true));
+    }
+
+    private HostController Create(
+        Func<HostRuntimeOptions, HostRuntimeOptions>? configure = null,
+        Func<NetworkApprovalRequest, CancellationToken, Task<bool>>? ask = null,
+        HostPlatform? platform = null,
+        TimeSpan? networkSettle = null)
+    {
+        var options = new HostRuntimeOptions
+        {
+            CertificatePath = _files.CertificatePath,
+            KeyPath = _files.KeyPath,
+            Address = IPAddress.Loopback,
+            Port = 0,
+            StateDirectory = _state,
+            DryRun = true,
+            NoDnsUpdate = true,
+        };
+        return new HostController(
+            () => configure?.Invoke(options) ?? options,
+            ask ?? ((_, _) => throw new InvalidOperationException("no network question expected")),
+            platform ?? new HostPlatform { DeviceStore = _ => new MemoryDeviceStore(), Foreground = () => new FakeForegroundApps(), FirewallRules = () => null },
+            networkSettle);
+    }
+}
