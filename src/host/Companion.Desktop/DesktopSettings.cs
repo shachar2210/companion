@@ -30,6 +30,27 @@ internal sealed record DesktopSettings
     /// <summary>The LAN address to listen on; null picks the private LAN address automatically.</summary>
     public string? Address { get; init; }
 
+    /// <summary>
+    /// M1.7: <c>"managed"</c> when Companion keeps its own certificate (Let's Encrypt for <see cref="HostName"/>,
+    /// renewed automatically, in <c>%LOCALAPPDATA%\Companion\https</c>); otherwise (absent, as in M1.6) the
+    /// certificate and key files above.
+    /// </summary>
+    public string? Https { get; init; }
+
+    /// <summary>M1.7: the managed certificate's name, e.g. <c>pc-abcdefghjk.dynv6.net</c>.</summary>
+    public string? HostName { get; init; }
+
+    /// <summary>M1.7: the first-run setup's progress; absent for installations set up before it existed.</summary>
+    public SetupProgress? Setup { get; init; }
+
+    public const string ManagedHttps = "managed";
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool UsesManagedHttps => Https == ManagedHttps && !string.IsNullOrWhiteSpace(HostName);
+
+    /// <summary>Whether a settings file exists in <paramref name="directory"/> (an M1.6 or later installation).</summary>
+    public static bool Exists(string directory) => File.Exists(Path.Combine(directory, FileName));
+
     /// <summary>Reads the settings; a missing file gives the defaults, a broken one the defaults and a problem to show.</summary>
     public static DesktopSettings Load(string directory, out string? problem)
     {
@@ -85,7 +106,10 @@ internal sealed record DesktopSettings
     }
 }
 
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, WriteIndented = true)]
+/// <summary>The first-run setup (M1.7): started, and finished or not. Every step's own state is checked separately.</summary>
+internal sealed record SetupProgress(bool Completed, DateTimeOffset Started);
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(DesktopSettings))]
 internal sealed partial class DesktopSettingsJson : JsonSerializerContext;
 
@@ -94,15 +118,19 @@ internal sealed partial class DesktopSettingsJson : JsonSerializerContext;
 /// the console host's options (<c>--dry-run</c>, <c>--state-dir</c>, <c>--port</c>, <c>--tls-cert</c>…), which
 /// override the settings; <c>--background</c> (Start with Windows) starts without showing the window.
 /// </summary>
-internal sealed record DesktopLaunch(bool Background, HostCommandLine? Overrides)
+internal sealed record DesktopLaunch(bool Background, HostCommandLine? Overrides, bool AcmeStaging = false)
 {
     public const string BackgroundFlag = "--background";
+
+    /// <summary>Developers: get certificates from Let's Encrypt's staging CA (not trusted by phones) to test the setup.</summary>
+    public const string StagingFlag = "--acme-staging";
 
     public static bool TryParse(IReadOnlyList<string> args, out DesktopLaunch launch, out string? error)
     {
         var background = args.Contains(BackgroundFlag, StringComparer.OrdinalIgnoreCase);
-        var rest = args.Where(a => !a.Equals(BackgroundFlag, StringComparison.OrdinalIgnoreCase)).ToList();
-        launch = new DesktopLaunch(background, null);
+        var staging = args.Contains(StagingFlag, StringComparer.OrdinalIgnoreCase);
+        var rest = args.Where(a => !a.Equals(BackgroundFlag, StringComparison.OrdinalIgnoreCase) && !a.Equals(StagingFlag, StringComparison.OrdinalIgnoreCase)).ToList();
+        launch = new DesktopLaunch(background, null, staging);
         error = null;
         if (rest.Count == 0)
         {
@@ -127,15 +155,25 @@ internal sealed record DesktopLaunch(bool Background, HostCommandLine? Overrides
     {
         var o = Overrides;
         var insecure = o?.InsecureDevHttp == true && o.TlsCertificate is null;
+        var stateDirectory = o?.StateDirectory is not null ? o.ResolvedStateDirectory : defaultStateDirectory;
+
+        // Companion's own certificate (M1.7), unless a developer passed certificate files or the HTTP transport.
+        var managed = !insecure && o?.TlsCertificate is null && settings.UsesManagedHttps
+            ? new Host.Https.ManagedHttpsOptions(Host.Https.ManagedHttpsOptions.DefaultDirectory(stateDirectory), settings.HostName!)
+            {
+                CertificateAuthority = AcmeStaging ? Host.Https.AcmeClient.LetsEncryptStaging : Host.Https.AcmeClient.LetsEncrypt,
+            }
+            : null;
         return new HostRuntimeOptions
         {
-            CertificatePath = insecure ? null : o?.TlsCertificate ?? settings.CertificatePath,
-            KeyPath = insecure ? null : o?.TlsKey ?? settings.KeyPath,
+            Managed = managed,
+            CertificatePath = insecure || managed is not null ? null : o?.TlsCertificate ?? settings.CertificatePath,
+            KeyPath = insecure || managed is not null ? null : o?.TlsKey ?? settings.KeyPath,
             InsecureDevHttp = insecure,
             Address = o?.Address ?? (settings.Address is { } a ? IPAddress.Parse(a) : null),
             Port = o is not null && o.Port != CompanionServerOptions.DefaultPort ? o.Port : settings.Port,
             WebRoot = o?.WebRoot,
-            StateDirectory = o?.StateDirectory is not null ? o.ResolvedStateDirectory : defaultStateDirectory,
+            StateDirectory = stateDirectory,
             DryRun = o?.DryRun == true,
             Diagnostics = o?.Diagnostics == true,
             KeyboardLab = o?.KeyboardLab,

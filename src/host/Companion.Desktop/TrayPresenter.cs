@@ -87,7 +87,7 @@ internal static class TrayPresenter
     public static string Recovery(HostStartFailure? failure) => failure switch
     {
         HostStartFailure.Certificate =>
-            "Companion needs the HTTPS certificate set up for this PC (docs/s1-https.md). Check that both files exist, renew the certificate if it expired, or choose the files in Settings. Companion never falls back to unencrypted HTTP.",
+            "Companion needs a valid HTTPS certificate. If Companion manages it, choose Renew now in Settings › Secure connection; if you use your own certificate files, renew them or choose them again there. Companion never falls back to unencrypted HTTP.",
         HostStartFailure.PortInUse =>
             "Another Companion host is probably running: most likely the console one (Companion.Host). Quit it (press Q in its window), then choose Try again. Companion doesn't stop other programs.",
         HostStartFailure.Network =>

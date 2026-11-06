@@ -14,6 +14,14 @@ internal static class Program
     public static int Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
+
+        // M1.7: Windows' own dark controls (title bars, scroll bars, text boxes) under Companion's dark theme. High
+        // contrast keeps the system's colors.
+        if (!SystemInformation.HighContrast)
+        {
+            Application.SetColorMode(SystemColorMode.Dark);
+        }
+
         if (!DesktopLaunch.TryParse(args, out var launch, out var error))
         {
             MessageBox.Show($"{error}\n\nCompanion accepts {DesktopLaunch.BackgroundFlag} and the console host's options:\n\n{HostCommandLine.Usage}", "Companion", MessageBoxButtons.OK, MessageBoxIcon.Error);

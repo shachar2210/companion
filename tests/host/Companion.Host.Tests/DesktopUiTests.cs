@@ -1,0 +1,356 @@
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Windows.Forms;
+using Companion.Core.Networking;
+using Companion.Core.Pairing;
+using Companion.Desktop;
+using Companion.Host.Https;
+
+namespace Companion.Host.Tests;
+
+/// <summary>
+/// A stand-in for the tray app behind the window (M1.7): canned status, devices and setup answers, and a record of
+/// what the window asked for. No host, network, registry or certificate is touched.
+/// </summary>
+internal sealed class FakeDesktopHost : IDesktopHost
+{
+    public HostStatus Status { get; set; } = DesktopUiTests.Running();
+
+    public StartupState Startup { get; set; } = StartupState.Off;
+
+    public string? StartupOtherPath { get; set; }
+
+    public string Version => "0.1.0-alpha.1";
+
+    public List<ActivityEntry> Log { get; } = [];
+
+    public IReadOnlyList<ActivityEntry> Activity => Log;
+
+    public List<TrustedDevice> TrustedDevices { get; } = [];
+
+    public IReadOnlyList<TrustedDevice> Devices => TrustedDevices;
+
+    public string? ActiveDeviceId { get; set; }
+
+    public int DeviceCapacity => 4;
+
+    public List<PairingAttempt> Pending { get; } = [];
+
+    public IReadOnlyList<PairingAttempt> PendingPairings => Pending;
+
+    public List<string> Calls { get; } = [];
+
+    public PairingCode? Code { get; set; } = new(new Uri("https://pc-k7m2x9qa4t.dynv6.net:47615/#pair=example"), "12345678", DateTimeOffset.UtcNow.AddMinutes(5));
+
+    public PairingCodeProblem NewPairingCode(out PairingCode? code)
+    {
+        Calls.Add("NewPairingCode");
+        code = Code;
+        return code is null ? PairingCodeProblem.DeviceLimit : PairingCodeProblem.None;
+    }
+
+    public bool Decide(PairingAttempt attempt, bool approve)
+    {
+        Calls.Add(approve ? "Approve" : "Deny");
+        return approve ? attempt.Approve() : attempt.Deny();
+    }
+
+    public (string Text, bool Serious)? Revoke(TrustedDevice device)
+    {
+        Calls.Add($"Revoke {device.DeviceId}");
+        return ("Revoked.", false);
+    }
+
+    public (string Text, bool Serious)? RevokeAll()
+    {
+        Calls.Add("RevokeAll");
+        return ("Revoked all.", false);
+    }
+
+    public void Retry() => Calls.Add("Retry");
+
+    public void AllowNetwork() => Calls.Add("AllowNetwork");
+
+    public void Restart() => Calls.Add("Restart");
+
+    public void SetStartWithWindows(bool on) => Calls.Add($"StartWithWindows {on}");
+
+    public string ForgetNetworks() => "Forgot.";
+
+    public void OpenDataFolder() => Calls.Add("OpenDataFolder");
+
+    public Task<string> RenewCertificateAsync()
+    {
+        Calls.Add("Renew");
+        return Task.FromResult("Renewed.");
+    }
+
+    public string? ChooseCertificateFiles(IWin32Window owner) => null;
+
+    public void OpenCertificateFolder() => Calls.Add("OpenCertificateFolder");
+
+    public InstallState Install { get; set; } = InstallState.Ready;
+
+    public CurrentNetwork Network { get; set; } = new("Home Wi-Fi", "Wi-Fi", Approved: false, Identified: true, null, Companion.Windows.Networking.FirewallProfiles.Private);
+
+    public CurrentNetwork DescribeNetwork() => Network;
+
+    public string? AllowCurrentNetwork()
+    {
+        Calls.Add("AllowCurrentNetwork");
+        Network = Network with { Approved = true };
+        return null;
+    }
+
+    public FirewallView DescribeFirewall() => new(Tone.Neutral, "When your iPhone first connects, Windows may ask whether Companion may use the network. Choose Allow (private networks).");
+
+    public IReadOnlyList<Dynv6Zone> Zones { get; set; } = [];
+
+    public Task<IReadOnlyList<Dynv6Zone>> ConnectDynv6Async(string token, CancellationToken cancellationToken)
+    {
+        Calls.Add("ConnectDynv6");
+        return Task.FromResult(Zones);
+    }
+
+    public Task<Dynv6Zone> CreateNameAsync(CancellationToken cancellationToken) => Task.FromResult(new Dynv6Zone(1, "pc-k7m2x9qa4t.dynv6.net", null));
+
+    public Task<Uri?> TermsOfServiceAsync(CancellationToken cancellationToken) => Task.FromResult<Uri?>(new Uri("https://letsencrypt.org/repository/"));
+
+    public Task<RenewalOutcome> GetCertificateAsync(string hostName, IProgress<IssueStep> progress, CancellationToken cancellationToken)
+    {
+        Calls.Add($"GetCertificate {hostName}");
+        return Task.FromResult(new RenewalOutcome(RenewalResult.Issued, "New certificate."));
+    }
+
+    public Task<HostStartResult> StartHostAsync()
+    {
+        Calls.Add("StartHost");
+        return Task.FromResult(HostStartResult.Started);
+    }
+
+    public DnsSyncReport? LastDns { get; set; } = new(DnsSyncStatus.InSync, "points to this PC");
+
+    public void BeginSetup() => Calls.Add("BeginSetup");
+
+    public void FinishSetup(bool startWithWindows) => Calls.Add($"FinishSetup {startWithWindows}");
+
+    public void OpenWebPage(Uri page) => Calls.Add($"Open {page}");
+}
+
+/// <summary>
+/// M1.7: the desktop window over a fake host, built but never shown (no window appears on the desktop). Checks the
+/// pages build and behave; an opt-in test renders every page to PNG for review (COMPANION_UI_SNAPSHOTS=&lt;folder&gt;).
+/// </summary>
+public sealed class DesktopUiTests
+{
+    private static readonly DateTimeOffset Now = DateTimeOffset.UtcNow;
+
+    internal static HostStatus Running(string? phone = null) => new(
+        HostPhase.Running, null, null, new Uri("https://pc-k7m2x9qa4t.dynv6.net:47615/"), "pc-k7m2x9qa4t.dynv6.net", Now.AddDays(80),
+        false, "Home Wi-Fi", false, LanAccessState.Open, phone, 2, false, false,
+        new HttpsHealth("pc-k7m2x9qa4t.dynv6.net", Now.AddDays(80), Managed: true, Now.AddDays(50)));
+
+    private static FakeDesktopHost HostWithDevices()
+    {
+        var host = new FakeDesktopHost { Status = Running("iPhone · Home Screen"), ActiveDeviceId = "a" };
+        host.TrustedDevices.Add(new TrustedDevice("a", "iPhone · Home Screen", Now.AddDays(-3), Now, Now.AddDays(90), true));
+        host.TrustedDevices.Add(new TrustedDevice("b", "iPad · Safari", Now.AddDays(-40), Now.AddDays(-12), Now.AddDays(78), true));
+        host.Log.Add(new ActivityEntry(Now.AddMinutes(-9), Tone.Good, "Paired “iPhone · Home Screen”."));
+        host.Log.Add(new ActivityEntry(Now.AddMinutes(-8), Tone.Good, "Connected: “iPhone · Home Screen” from 192.168.1.23."));
+        host.Log.Add(new ActivityEntry(Now.AddMinutes(-2), Tone.Neutral, "DNS: pc-k7m2x9qa4t.dynv6.net points to this PC (192.168.1.20)."));
+        host.Log.Add(new ActivityEntry(Now, Tone.Warning, "The PC's address changed (1 phone(s) disconnected). Companion restarts on the new one once the network settles."));
+        return host;
+    }
+
+    internal static void OnSta(Action action)
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure is not null)
+        {
+            throw new InvalidOperationException("UI test failed on the STA thread.", failure);
+        }
+    }
+
+    private static MainWindow Build(FakeDesktopHost host, bool render = false)
+    {
+        var window = new MainWindow(host, TrayIcons.LoadMark(new Size(32, 32)));
+        if (render)
+        {
+            // Painted for real, but far off-screen, never activated and not in the taskbar.
+            window.RenderOnly = true;
+            window.ShowInTaskbar = false;
+            window.StartPosition = FormStartPosition.Manual;
+            window.Location = new Point(-20000, -20000);
+            window.Show();
+        }
+
+        _ = window.Handle; // Create the handles; the other tests never show anything.
+        window.Navigate(PageKind.Overview);
+        return window;
+    }
+
+    [Fact]
+    public void Every_page_builds_and_navigates_without_showing_a_window()
+    {
+        OnSta(() =>
+        {
+            var host = HostWithDevices();
+            using var window = Build(host);
+            foreach (var page in Enum.GetValues<PageKind>())
+            {
+                window.Navigate(page);
+                Assert.Equal(page, window.CurrentPage);
+            }
+
+            Assert.False(window.Visible);
+            Assert.Contains("NewPairingCode", host.Calls); // Opening Pair a phone shows a fresh code.
+        });
+    }
+
+    [Fact]
+    public void Devices_show_names_and_state_but_no_ids()
+    {
+        OnSta(() =>
+        {
+            var host = HostWithDevices();
+            using var window = Build(host);
+            window.Navigate(PageKind.Devices);
+            var texts = AllText(window);
+            Assert.Contains("iPhone · Home Screen", texts);
+            Assert.Contains("Connected now", texts);
+            Assert.Contains("Not connected", texts);
+            Assert.DoesNotContain(texts, t => t.Contains("trusted-devices", StringComparison.OrdinalIgnoreCase) || t == "a" || t == "b");
+        });
+    }
+
+    [Fact]
+    public void A_pairing_request_is_decided_only_by_a_click()
+    {
+        OnSta(() =>
+        {
+            var host = HostWithDevices();
+            var pairing = new PairingService(TimeProvider.System, TimeSpan.FromMinutes(5));
+            var attempt = pairing.TryRedeemCode(pairing.IssueTicket().Code, "iPhone · Safari", "192.168.1.23")!;
+            host.Pending.Add(attempt);
+            using var window = Build(host);
+
+            window.OnPairingRequested(attempt);
+
+            Assert.Equal(PageKind.Pair, window.CurrentPage);
+            Assert.True(attempt.IsPending);
+            Assert.DoesNotContain("Approve", host.Calls);
+            Assert.DoesNotContain("Deny", host.Calls);
+            Click(window, "Deny");
+            Assert.Equal(["Deny"], host.Calls.Where(c => c is "Approve" or "Deny"));
+            Assert.False(attempt.IsPending);
+        });
+    }
+
+    [Fact]
+    public void The_setup_resumes_where_it_stopped_and_finishes_without_start_with_windows_by_default()
+    {
+        OnSta(() =>
+        {
+            var host = new FakeDesktopHost { Install = InstallState.SetupInProgress };
+            using var window = Build(host);
+            window.ShowSetup(SetupStep.Network);
+            Assert.True(window.InSetup);
+            Click(window, "Allow “Home Wi-Fi”");
+            Assert.Contains("AllowCurrentNetwork", host.Calls);
+            Click(window, "Continue");
+            Assert.Contains(AllText(window), t => t.Contains("Paste the token here", StringComparison.Ordinal));
+
+            window.ShowSetup(SetupStep.Done);
+            Click(window, "Finish");
+            Assert.Contains("FinishSetup False", host.Calls); // Start with Windows stays off unless ticked.
+            Assert.False(window.InSetup);
+        });
+    }
+
+    [Fact]
+    public void Snapshots_of_every_page_for_review()
+    {
+        var folder = Environment.GetEnvironmentVariable("COMPANION_UI_SNAPSHOTS");
+        Assert.SkipWhen(string.IsNullOrEmpty(folder), "Set COMPANION_UI_SNAPSHOTS=<folder> to render the window's pages to PNG files.");
+        Directory.CreateDirectory(folder!);
+        OnSta(() =>
+        {
+            var host = HostWithDevices();
+            using var window = Build(host, render: true);
+            foreach (var page in Enum.GetValues<PageKind>())
+            {
+                window.Navigate(page);
+                Save(window, Path.Combine(folder!, $"{(int)page + 1}-{page}.png".ToLowerInvariant()));
+            }
+
+            var pairing = new PairingService(TimeProvider.System, TimeSpan.FromMinutes(5));
+            var attempt = pairing.TryRedeemCode(pairing.IssueTicket().Code, "iPhone · Safari", "192.168.1.23")!;
+            host.Pending.Add(attempt);
+            window.OnPairingRequested(attempt);
+            Save(window, Path.Combine(folder!, "2b-pair-request.png"));
+
+            host.Status = new HostStatus(HostPhase.Failed, HostStartFailure.Certificate, "HTTPS certificate: the certificate for pc-k7m2x9qa4t.dynv6.net is not valid now. Renew it.", null, null, null, false, null, false, null, null, 0, false, false);
+            window.Navigate(PageKind.Overview);
+            Save(window, Path.Combine(folder!, "1b-overview-failed.png"));
+
+            host.Status = Running() with { NetworkNeedsApproval = true, NetworkName = null, LoopbackOnly = true, Https = new HttpsHealth("pc-k7m2x9qa4t.dynv6.net", Now.AddDays(5), true, Now.AddDays(-25), "Let's Encrypt: too many failed authorizations recently.", Now.AddHours(3)) };
+            window.Navigate(PageKind.Overview);
+            Save(window, Path.Combine(folder!, "1c-overview-attention.png"));
+
+            var setupHost = new FakeDesktopHost { Install = InstallState.Fresh, Status = Running() with { TrustedDevices = 0 } };
+            using var setup = Build(setupHost, render: true);
+            foreach (var step in Enum.GetValues<SetupStep>())
+            {
+                setup.ShowSetup(step);
+                Save(setup, Path.Combine(folder!, $"setup-{(int)step + 1}-{step}.png".ToLowerInvariant()));
+            }
+
+            setupHost.Zones = [new Dynv6Zone(7, "my-old-name.dynv6.net", null)];
+            setup.ShowSetup(SetupStep.SecureConnection);
+            Descendants(setup).OfType<TextBox>().Single().Text = "token-for-the-snapshot";
+            Click(setup, "Connect");
+            Application.DoEvents();
+            Save(setup, Path.Combine(folder!, "setup-3b-choose-name.png"));
+        });
+    }
+
+    private static void Save(Form window, string path)
+    {
+        window.PerformLayout();
+        Application.DoEvents();
+        using var bitmap = new Bitmap(window.Width, window.Height);
+        window.DrawToBitmap(bitmap, new Rectangle(Point.Empty, window.Size));
+        bitmap.Save(path, ImageFormat.Png);
+    }
+
+    private static void Click(Control root, string text) =>
+        Descendants(root).OfType<FlatButton>().First(b => b.Text == text).Press();
+
+    private static IEnumerable<Control> Descendants(Control root)
+    {
+        foreach (Control child in root.Controls)
+        {
+            yield return child;
+            foreach (var grandchild in Descendants(child))
+            {
+                yield return grandchild;
+            }
+        }
+    }
+
+    private static List<string> AllText(Control root) => [.. Descendants(root).Where(c => c is Label or ButtonBase).Select(c => c.Text)];
+}

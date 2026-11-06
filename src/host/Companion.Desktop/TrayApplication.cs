@@ -1,19 +1,23 @@
+using System.Diagnostics;
 using System.Drawing;
 using System.Net.NetworkInformation;
+using System.Reflection;
 using System.Windows.Forms;
 using Companion.Core.Networking;
 using Companion.Core.Pairing;
 using Companion.Host;
+using Companion.Host.Https;
+using Companion.Windows.Networking;
 using Microsoft.Win32;
 
 namespace Companion.Desktop;
 
 /// <summary>
-/// The desktop app (M1.6): a notification-area icon with a short menu, a small window on demand, and the
-/// shared host running behind them (<see cref="HostController"/> over <see cref="HostRuntime"/>). No console,
-/// no main window by default. Every host event is marshalled to the UI thread; nothing here polls.
+/// The desktop app (M1.6, M1.7): a notification-area icon with a short menu, a window on demand (with the first-run
+/// setup on a new PC), and the shared host behind them (<see cref="HostController"/> over <see cref="HostRuntime"/>).
+/// No console. Every host event is marshalled to the UI thread; nothing here polls.
 /// </summary>
-internal sealed class TrayApplication : ApplicationContext, IWindowActions
+internal sealed class TrayApplication : ApplicationContext, IDesktopHost
 {
     private readonly DesktopLaunch _launch;
     private readonly string _stateDirectory;
@@ -25,10 +29,13 @@ internal sealed class TrayApplication : ApplicationContext, IWindowActions
     private readonly NotifyIcon _tray = new();
     private readonly ToolStripMenuItem _statusItem = new() { Enabled = false };
     private readonly ToolStripMenuItem _phoneItem = new() { Enabled = false };
+    private readonly ToolStripMenuItem _setupItem = new("Finish setting up Companion…") { Visible = false };
     private readonly ToolStripMenuItem _allowItem = new("Allow phones on this network…") { Visible = false };
     private readonly ToolStripMenuItem _retryItem = new("Try again") { Visible = false };
     private readonly HostController _controller;
     private readonly ErrorLog _errors;
+    private readonly List<ActivityEntry> _activity = [];
+    private readonly Lazy<HttpClient> _http;
     private DesktopSettings _settings;
     private MainWindow? _window;
     private TrayLook? _shownLook;
@@ -43,22 +50,42 @@ internal sealed class TrayApplication : ApplicationContext, IWindowActions
         _errors = new ErrorLog(Path.Combine(_stateDirectory, "desktop-errors.log"));
         _settings = DesktopSettings.Load(_stateDirectory, out var settingsProblem);
         _windowIcon = TrayIcons.LoadMark(new Size(32, 32));
+        _http = new Lazy<HttpClient>(() =>
+        {
+            var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd($"Companion/{Version.Split(' ')[0]}");
+            return http;
+        });
         _ui.CreateControl(); // A window handle on this thread: host events are posted to it.
+
+        Install = launch.Overrides is { TlsCertificate: not null } or { InsecureDevHttp: true }
+            ? InstallState.Ready
+            : SetupFlow.Classify(
+                _settings,
+                DesktopSettings.Exists(_stateDirectory),
+                File.Exists(_settings.CertificatePath) && File.Exists(_settings.KeyPath),
+                File.Exists(Path.Combine(_stateDirectory, "trusted-devices.dpapi")));
 
         _controller = new HostController(() => _launch.RuntimeOptions(_settings, _stateDirectory), AskAboutNetworkAsync);
         _controller.Changed += () => Post(UpdateStatus);
         _controller.RuntimeCreated += Subscribe;
 
-        var menu = new ContextMenuStrip();
-        var pair = new ToolStripMenuItem("Pair a new device…", null, (_, _) => OpenWindow(pair: true));
-        var open = new ToolStripMenuItem("Settings and devices…", null, (_, _) => OpenWindow(pair: false));
+        var menu = new ContextMenuStrip { Renderer = Theme.MenuRenderer(), BackColor = Theme.Surface, ForeColor = Theme.Text, Font = Theme.Body };
+        var pair = new ToolStripMenuItem("Pair a new phone…", null, (_, _) => OpenWindow(PageKind.Pair));
+        var open = new ToolStripMenuItem("Open Companion", null, (_, _) => OpenWindow(PageKind.Overview)) { Font = Theme.Strong };
         var quit = new ToolStripMenuItem("Quit Companion", null, (_, _) => Quit());
+        _setupItem.Click += (_, _) => OpenWindow(PageKind.Overview);
         _allowItem.Click += (_, _) => AllowNetwork();
         _retryItem.Click += (_, _) => Retry();
-        menu.Items.AddRange([_statusItem, _phoneItem, new ToolStripSeparator(), pair, _allowItem, _retryItem, open, new ToolStripSeparator(), quit]);
+        menu.Items.AddRange([_statusItem, _phoneItem, new ToolStripSeparator(), open, _setupItem, pair, _allowItem, _retryItem, new ToolStripSeparator(), quit]);
+        foreach (ToolStripItem item in menu.Items)
+        {
+            item.ForeColor = Theme.Text;
+        }
+
         _tray.ContextMenuStrip = menu;
-        _tray.DoubleClick += (_, _) => OpenWindow(pair: false);
-        _tray.BalloonTipClicked += (_, _) => OpenWindow(pair: false);
+        _tray.DoubleClick += (_, _) => OpenWindow(PageKind.Overview);
+        _tray.BalloonTipClicked += (_, _) => OpenWindow(PageKind.Overview);
         UpdateStatus();
         _tray.Visible = true;
 
@@ -67,23 +94,49 @@ internal sealed class TrayApplication : ApplicationContext, IWindowActions
         Application.ApplicationExit += (_, _) => Shutdown();
         if (settingsProblem is not null)
         {
-            Log($"Settings: {settingsProblem}.");
+            Log(Tone.Warning, $"Settings: {settingsProblem}.");
         }
 
-        Post(() => _ = StartAsync(mayAsk: !_launch.Background, firstStart: true));
+        Post(() => _ = LaunchAsync());
     }
 
     /// <summary>A second launch of Companion asked this one to show itself (any thread).</summary>
-    public void ShowFromOtherLaunch() => Post(() => OpenWindow(pair: false));
+    public void ShowFromOtherLaunch() => Post(() => OpenWindow(PageKind.Overview));
 
-    // ---- Host lifecycle
+    // ---- Launch and the host lifecycle
+
+    private async Task LaunchAsync()
+    {
+        if (Install != InstallState.Ready)
+        {
+            // A new PC (or a setup that was interrupted): the setup decides when the host starts. With a certificate
+            // already in place, the host starts now so the setup can go on with pairing.
+            if (CertificateReady())
+            {
+                await _controller.StartAsync(mayAsk: false);
+            }
+
+            if (_launch.Background)
+            {
+                Balloon("Finish setting up Companion", "Click here to continue the setup.", ToolTipIcon.Info);
+            }
+            else
+            {
+                OpenWindow(PageKind.Overview);
+            }
+
+            return;
+        }
+
+        await StartAsync(mayAsk: !_launch.Background, firstStart: true);
+    }
 
     private async Task StartAsync(bool mayAsk, bool firstStart = false)
     {
         var result = await _controller.StartAsync(mayAsk);
         if (!result.IsStarted)
         {
-            Log(result.Message ?? "Companion couldn't start.");
+            Log(Tone.Bad, result.Message ?? "Companion couldn't start.");
             Balloon(TrayPresenter.FailureLine(result.Failure), TrayPresenter.Recovery(result.Failure), ToolTipIcon.Error);
             return;
         }
@@ -92,11 +145,11 @@ internal sealed class TrayApplication : ApplicationContext, IWindowActions
         {
             if (_controller.Runtime?.ListDevices().Count == 0)
             {
-                OpenWindow(pair: true); // Nothing paired yet: the one thing to do is pair.
+                OpenWindow(PageKind.Pair); // Nothing paired yet: the one thing to do is pair.
             }
             else
             {
-                Balloon("Companion is running", "It's in the notification area. Double-click its icon to pair a phone or manage devices.", ToolTipIcon.Info);
+                Balloon("Companion is running", "It's in the notification area. Double-click its icon to open it.", ToolTipIcon.Info);
             }
         }
     }
@@ -114,11 +167,13 @@ internal sealed class TrayApplication : ApplicationContext, IWindowActions
         var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         Post(() =>
         {
-            var text = $"This PC is on the network \"{request.NetworkName}\" ({request.InterfaceName}), which you haven't allowed for Companion.\n\n" +
-                       "Allow it only if it is your own trusted network (home, not a café or hotel). Windows recognizes it by its network ID, not its name.\n\n" +
-                       $"Allow phones on \"{request.NetworkName}\" to pair with and control this PC?";
-            var result = MessageBox.Show(_window is { Visible: true } ? _window : null, text, "Companion: allow this network?", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
-            answer.TrySetResult(result == DialogResult.Yes);
+            var allowed = ThemedDialog.Confirm(
+                _window is { Visible: true } ? _window : null,
+                $"Allow phones on “{request.NetworkName}”?",
+                $"This PC is on “{request.NetworkName}”, which you haven't allowed for Companion. Allow it only if it is your own home network, not a café, hotel or office. Windows recognizes it by its network ID, not its name.",
+                "Allow",
+                danger: false);
+            answer.TrySetResult(allowed);
         });
         cancellationToken.Register(() => answer.TrySetResult(false));
         return answer.Task;
@@ -130,39 +185,55 @@ internal sealed class TrayApplication : ApplicationContext, IWindowActions
         {
             if (notice.Level != NoticeLevel.Diagnostic && !notice.Text.StartsWith("[dry-run]", StringComparison.Ordinal))
             {
-                Post(() => Log(notice.Text.Trim()));
+                var tone = notice.Level switch
+                {
+                    NoticeLevel.Success => Tone.Good,
+                    NoticeLevel.Warning => Tone.Warning,
+                    NoticeLevel.Error => Tone.Bad,
+                    _ => Tone.Neutral,
+                };
+                Post(() => Log(tone, notice.Text.Trim()));
             }
         };
         runtime.PairingRequested += attempt => Post(() =>
         {
-            OpenWindow(pair: false);
+            OpenWindow(null);
             _window!.OnPairingRequested(attempt);
-            Balloon("Pairing request", $"\"{attempt.DeviceName}\" wants to pair. Approve or deny it in the Companion window.", ToolTipIcon.Info);
+            Balloon("Pairing request", $"“{attempt.DeviceName}” wants to pair. Approve or deny it in the Companion window.", ToolTipIcon.Info);
         });
         runtime.PairingDecided += (attempt, decision) => Post(() =>
         {
-            Log(TrayPresenter.DescribeDecision(attempt, decision));
+            Log(decision == PairingDecision.Approved ? Tone.Good : Tone.Neutral, TrayPresenter.DescribeDecision(attempt, decision));
             _window?.OnPairingDecided(attempt, decision);
         });
         runtime.PairingRefused += (refusal, _) => Post(() =>
         {
             if (TrayPresenter.DescribeRefusal(refusal) is { } text)
             {
-                Log(text);
+                Log(Tone.Warning, text);
                 _window?.OnPairingMessage(text);
             }
         });
-        runtime.PairingWithdrawn += () => Post(() => Log(TrayPresenter.DescribeRefusal(PairingRefusal.Withdrawn)!));
-        runtime.SessionStarted += c => Post(() => Log($"Connected: \"{c.Device?.Name}\" from {c.RemoteAddress}."));
-        runtime.SessionEnded += c => Post(() => Log($"Disconnected: \"{c.Device?.Name}\" ({c.EndReason}); its buttons and keys were released."));
-        runtime.LanChanged += change => Post(() => Log(change.State switch
+        runtime.PairingWithdrawn += () => Post(() => Log(Tone.Warning, TrayPresenter.DescribeRefusal(PairingRefusal.Withdrawn)!));
+        runtime.SessionStarted += c => Post(() =>
+        {
+            Log(Tone.Good, $"Connected: “{c.Device?.Name}” from {c.RemoteAddress}.");
+            _window?.OnSessionStarted();
+        });
+        runtime.SessionEnded += c => Post(() => Log(Tone.Neutral, $"Disconnected: “{c.Device?.Name}” ({c.EndReason}); its buttons and keys were released."));
+        runtime.LanChanged += change => Post(() => Log(change.State == LanAccessState.Open ? Tone.Good : Tone.Warning, change.State switch
         {
             LanAccessState.Open => "Network verified again: phones on the LAN can connect.",
             LanAccessState.AddressGone => $"The PC's address changed ({change.Disconnected} phone(s) disconnected). Companion restarts on the new one once the network settles.",
             LanAccessState.NetworkNotApproved => $"The PC moved to a network you haven't allowed ({change.Disconnected} phone(s) disconnected). It reopens on an allowed network.",
             _ => $"Windows can't identify the network right now ({change.Disconnected} phone(s) disconnected).",
         }));
-        runtime.DnsReported += report => Post(() => Log($"DNS: {report.Message}"));
+        runtime.DnsReported += report => Post(() =>
+        {
+            LastDns = report;
+            Log(report.Status is DnsSyncStatus.Failed or DnsSyncStatus.Filtered ? Tone.Warning : Tone.Neutral, $"DNS: {report.Message}");
+            _window?.ShowStatus();
+        });
     }
 
     private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
@@ -181,6 +252,11 @@ internal sealed class TrayApplication : ApplicationContext, IWindowActions
     {
         var status = _controller.Status;
         var view = TrayPresenter.Describe(status);
+        if (Install != InstallState.Ready && status.Phase != HostPhase.Running)
+        {
+            view = view with { Look = TrayLook.Waiting, StatusLine = "Setup not finished", Tooltip = "Companion · Setup not finished", PhoneLine = "Phones can't connect yet", OfferRetry = false };
+        }
+
         if (_shownLook != view.Look)
         {
             _tray.Icon = _icons[view.Look];
@@ -190,31 +266,22 @@ internal sealed class TrayApplication : ApplicationContext, IWindowActions
         _tray.Text = view.Tooltip;
         _statusItem.Text = view.StatusLine;
         _phoneItem.Text = view.PhoneLine;
+        _setupItem.Visible = Install != InstallState.Ready;
         _allowItem.Visible = view.OfferAllowNetwork;
-        _retryItem.Visible = view.OfferRetry;
-        _window?.ShowStatus(status);
+        _retryItem.Visible = view.OfferRetry && Install == InstallState.Ready;
+        _window?.ShowStatus();
     }
 
-    private void OpenWindow(bool pair)
+    /// <param name="page">The page to show; null keeps the current one.</param>
+    private void OpenWindow(PageKind? page)
     {
         if (_quitting)
         {
             return;
         }
 
-        if (_window is null)
-        {
-            _window = new MainWindow(_controller, this, _windowIcon);
-            _window.ShowStatus(_controller.Status);
-            _window.ShowStartup(_startup.State(_exePath), _startup.RegisteredExecutable());
-            foreach (var line in _pendingLog)
-            {
-                _window.AddActivity(line);
-            }
-
-            _pendingLog.Clear();
-        }
-
+        var created = _window is null;
+        _window ??= new MainWindow(this, _windowIcon);
         if (!_window.Visible)
         {
             _window.Show();
@@ -226,28 +293,42 @@ internal sealed class TrayApplication : ApplicationContext, IWindowActions
         }
 
         _window.Activate();
-        if (pair)
+        if (Install != InstallState.Ready)
         {
-            _window.ShowPairTab(newCode: true);
-        }
-    }
-
-    private readonly List<string> _pendingLog = [];
-
-    private void Log(string line)
-    {
-        if (_window is null)
-        {
-            _pendingLog.Add(line);
-            if (_pendingLog.Count > 200)
+            if (created || !_window.InSetup)
             {
-                _pendingLog.RemoveAt(0);
+                _window.ShowSetup(SetupFlow.ResumeAt(SetupFacts()));
             }
         }
-        else
+        else if (page is { } kind)
         {
-            _window.AddActivity(line);
+            _window.Navigate(kind);
         }
+        else if (created)
+        {
+            _window.Navigate(PageKind.Overview);
+        }
+
+        _window.ShowStatus();
+    }
+
+    private SetupFacts SetupFacts()
+    {
+        var network = DescribeNetwork();
+        var status = _controller.Status;
+        return new SetupFacts(network.Approved, CertificateReady(), status.Phase == HostPhase.Running && !status.LoopbackOnly, Devices.Count);
+    }
+
+    private void Log(Tone tone, string line)
+    {
+        var entry = new ActivityEntry(DateTimeOffset.UtcNow, tone, line);
+        _activity.Add(entry);
+        if (_activity.Count > 200)
+        {
+            _activity.RemoveAt(0);
+        }
+
+        _window?.AddActivity(entry);
     }
 
     private void Balloon(string title, string text, ToolTipIcon icon)
@@ -260,21 +341,140 @@ internal sealed class TrayApplication : ApplicationContext, IWindowActions
         _tray.ShowBalloonTip(5000, title, text, icon);
     }
 
-    // ---- Settings
+    // ---- IDesktopHost: status
+
+    public HostStatus Status => _controller.Status;
+
+    public StartupState Startup => _startup.State(_exePath);
+
+    public string? StartupOtherPath => _startup.RegisteredExecutable();
+
+    public string Version { get; } = ShortVersion(typeof(TrayApplication).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion);
+
+    /// <summary>"0.1.0-alpha.1+&lt;commit&gt;" as "0.1.0-alpha.1 (abc1234)".</summary>
+    internal static string ShortVersion(string? informational) => informational?.Split('+') switch
+    {
+        [var version, var commit] when commit.Length >= 7 => $"{version} ({commit[..7]})",
+        [var version, ..] => version,
+        _ => "dev",
+    };
+
+    public IReadOnlyList<ActivityEntry> Activity => _activity;
+
+    public InstallState Install { get; private set; }
+
+    public DnsSyncReport? LastDns { get; private set; }
+
+    // ---- IDesktopHost: pairing and devices
+
+    public IReadOnlyList<TrustedDevice> Devices => _controller.Runtime?.ListDevices() ?? [];
+
+    public string? ActiveDeviceId => _controller.Runtime?.ActiveDeviceId;
+
+    public int DeviceCapacity => _controller.Runtime?.DeviceCapacity is { } capacity and > 0 ? capacity : 4;
+
+    public IReadOnlyList<PairingAttempt> PendingPairings => _controller.Runtime?.PendingPairings ?? [];
+
+    public PairingCodeProblem NewPairingCode(out PairingCode? code)
+    {
+        code = null;
+        return _controller.Runtime?.NewPairingCode(out code) ?? PairingCodeProblem.Paused;
+    }
+
+    public bool Decide(PairingAttempt attempt, bool approve) =>
+        _controller.Runtime is { } runtime && (approve ? runtime.Approve(attempt) : runtime.Deny(attempt));
+
+    public (string Text, bool Serious)? Revoke(TrustedDevice device) =>
+        _controller.Runtime is { } runtime ? Report(runtime.Revoke(device.DeviceId), $"“{device.Name}”", runtime) : null;
+
+    public (string Text, bool Serious)? RevokeAll() =>
+        _controller.Runtime is { } runtime ? Report(runtime.RevokeAll(), "all phones", runtime) : null;
+
+    private (string Text, bool Serious) Report(RevocationResult result, string what, HostRuntime runtime)
+    {
+        var outcome = TrayPresenter.DescribeRevocation(result, what, runtime.DeviceStoreLocation);
+        Log(outcome.Serious ? Tone.Bad : Tone.Neutral, outcome.Text);
+        return outcome;
+    }
+
+    // ---- IDesktopHost: settings
 
     public void SetStartWithWindows(bool on)
     {
         var problem = on ? _startup.Enable(_exePath) : _startup.Disable();
         if (problem is not null)
         {
-            MessageBox.Show(_window, problem, "Start with Windows", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            ThemedDialog.Inform(_window, "Start with Windows", problem);
         }
 
-        Log(on ? "Start with Windows: on." : "Start with Windows: off.");
-        _window?.ShowStartup(_startup.State(_exePath), _startup.RegisteredExecutable());
+        Log(Tone.Neutral, on ? "Start with Windows: on." : "Start with Windows: off.");
+        _window?.ShowStatus();
     }
 
-    public void ChooseCertificate()
+    public string ForgetNetworks()
+    {
+        if (_controller.Runtime is not { } runtime)
+        {
+            return "Companion isn't running; start it first.";
+        }
+
+        var count = runtime.ForgetNetworks(out var error);
+        var text = error is null ? $"Forgot {count} allowed network(s). Choose Allow this network when you want phones to connect again." : $"Allowed networks: {error}.";
+        Log(Tone.Neutral, text);
+        return text;
+    }
+
+    public void OpenDataFolder() => MainWindow.OpenFolder(_stateDirectory);
+
+    public void OpenCertificateFolder() => MainWindow.OpenFolder(Path.GetDirectoryName(_settings.CertificatePath) ?? DesktopSettings.DefaultCertificateFolder);
+
+    public async Task<string> RenewCertificateAsync()
+    {
+        if (_controller.Runtime is { } runtime && await runtime.RenewCertificateAsync(userAsked: true, progress: null) is { } outcome)
+        {
+            return outcome.Result == RenewalResult.NotDue ? $"Nothing to do yet. {outcome.Message}" : outcome.Message;
+        }
+
+        if (!_settings.UsesManagedHttps)
+        {
+            return "This certificate is managed outside Companion; renew it there, then restart Companion.";
+        }
+
+        // Not running (e.g. the certificate expired while the PC was off): renew if it is due (the same rules as
+        // when running: a valid certificate that isn't due is left alone), then start.
+        var managed = new ManagedHttps(ManagedOptions(_settings.HostName!), _http.Value);
+        TlsCertificate? current = null;
+        try
+        {
+            current = managed.LoadCertificate();
+        }
+        catch (InvalidOperationException)
+        {
+            // Missing, damaged or expired: a new one is needed.
+        }
+
+        RenewalOutcome result;
+        using (current)
+        {
+            result = await managed.RenewIfDueAsync(current, userAsked: true, null, CancellationToken.None);
+        }
+
+        result.Certificate?.Dispose();
+        if (result.Result == RenewalResult.NotDue)
+        {
+            Restart();
+            return $"The certificate is fine. {result.Message} Restarting Companion.";
+        }
+        if (result.Result == RenewalResult.Issued)
+        {
+            Restart();
+        }
+
+        Log(result.Result == RenewalResult.Issued ? Tone.Good : Tone.Warning, $"HTTPS: {result.Message}");
+        return result.Message;
+    }
+
+    public string? ChooseCertificateFiles(IWin32Window owner)
     {
         using var certificate = new OpenFileDialog
         {
@@ -282,9 +482,9 @@ internal sealed class TrayApplication : ApplicationContext, IWindowActions
             Filter = "PEM certificate (*.pem;*.crt)|*.pem;*.crt|All files|*.*",
             InitialDirectory = Path.GetDirectoryName(_settings.CertificatePath),
         };
-        if (certificate.ShowDialog(_window) != DialogResult.OK)
+        if (certificate.ShowDialog(owner) != DialogResult.OK)
         {
-            return;
+            return null;
         }
 
         using var key = new OpenFileDialog
@@ -293,40 +493,169 @@ internal sealed class TrayApplication : ApplicationContext, IWindowActions
             Filter = "PEM key (*.pem;*.key)|*.pem;*.key|All files|*.*",
             InitialDirectory = Path.GetDirectoryName(certificate.FileName),
         };
-        if (key.ShowDialog(_window) != DialogResult.OK)
+        if (key.ShowDialog(owner) != DialogResult.OK)
+        {
+            return null;
+        }
+
+        // Checked before it is saved, so a wrong pair never replaces a working one. Only the paths are saved; the
+        // key stays where it is and is never copied or shown.
+        try
+        {
+            using var check = TlsCertificate.Load(certificate.FileName, key.FileName, DateTimeOffset.UtcNow);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return $"These files can't be used: {ex.Message}";
+        }
+
+        _settings = _settings with { CertificatePath = certificate.FileName, KeyPath = key.FileName, Https = null, HostName = null };
+        if (_settings.Save(_stateDirectory) is { } problem)
+        {
+            return problem;
+        }
+
+        Log(Tone.Neutral, "HTTPS: using the chosen certificate files.");
+        if (Install == InstallState.Ready)
+        {
+            Restart();
+        }
+
+        return string.Empty;
+    }
+
+    // ---- IDesktopHost: first-run setup
+
+    private HostRuntimeOptions CurrentOptions() => _launch.RuntimeOptions(_settings, _stateDirectory);
+
+    private ManagedHttpsOptions ManagedOptions(string hostName) =>
+        new(ManagedHttpsOptions.DefaultDirectory(_stateDirectory), hostName)
+        {
+            CertificateAuthority = _launch.AcmeStaging ? AcmeClient.LetsEncryptStaging : AcmeClient.LetsEncrypt,
+        };
+
+    /// <summary>A certificate the host can use: Companion's own (saved), or files chosen during the setup or before it.</summary>
+    private bool CertificateReady() => _settings.UsesManagedHttps
+        ? new ManagedHttpsStore(ManagedHttpsOptions.DefaultDirectory(_stateDirectory)).HasCertificate
+        : _settings.Https is null && File.Exists(_settings.CertificatePath) && File.Exists(_settings.KeyPath);
+
+    public CurrentNetwork DescribeNetwork() => HostRuntime.DescribeNetwork(CurrentOptions());
+
+    public string? AllowCurrentNetwork()
+    {
+        var problem = HostRuntime.ApproveCurrentNetwork(CurrentOptions());
+        Log(problem is null ? Tone.Good : Tone.Warning, problem is null ? "Network allowed for Companion." : $"Network: {problem}");
+        return problem;
+    }
+
+    public FirewallView DescribeFirewall()
+    {
+        var rules = Path.GetFileName(_exePath).Equals("Companion.exe", StringComparison.OrdinalIgnoreCase) ? FirewallProbe.TryGetRules(_exePath) : null;
+        return FirewallWords.Describe(rules, DescribeNetwork().Profile);
+    }
+
+    public async Task<IReadOnlyList<Dynv6Zone>> ConnectDynv6Async(string token, CancellationToken cancellationToken)
+    {
+        var zones = await ManagedHttps.ListNamesAsync(_http.Value, token, cancellationToken);
+        new ManagedHttpsStore(ManagedHttpsOptions.DefaultDirectory(_stateDirectory)).SaveToken(token); // DPAPI, this Windows user.
+        Log(Tone.Good, $"dynv6: connected ({zones.Count} name(s) available).");
+        return zones;
+    }
+
+    public async Task<Dynv6Zone> CreateNameAsync(CancellationToken cancellationToken)
+    {
+        var token = new ManagedHttpsStore(ManagedHttpsOptions.DefaultDirectory(_stateDirectory)).ReadToken(out var problem)
+            ?? throw new DnsProviderException($"the dynv6 token can't be used ({problem})", permanent: true);
+        var zone = await ManagedHttps.CreateNameAsync(_http.Value, token, cancellationToken);
+        Log(Tone.Good, $"dynv6: created {zone.Name}.");
+        return zone;
+    }
+
+    public Task<Uri?> TermsOfServiceAsync(CancellationToken cancellationToken) =>
+        ManagedHttps.TermsOfServiceAsync(_http.Value, ManagedOptions("unused.dynv6.net").CertificateAuthority, cancellationToken);
+
+    public async Task<RenewalOutcome> GetCertificateAsync(string hostName, IProgress<IssueStep> progress, CancellationToken cancellationToken)
+    {
+        var managed = new ManagedHttps(ManagedOptions(hostName), _http.Value);
+        var outcome = await managed.IssueAsync(null, userAsked: true, progress, cancellationToken);
+        outcome.Certificate?.Dispose(); // The host loads it from the store when it starts.
+        if (outcome.Result == RenewalResult.Issued)
+        {
+            _settings = _settings with { Https = DesktopSettings.ManagedHttps, HostName = hostName };
+            if (_settings.Save(_stateDirectory) is { } problem)
+            {
+                Log(Tone.Bad, $"Settings: {problem}.");
+            }
+
+            Log(Tone.Good, $"HTTPS: {outcome.Message}");
+        }
+        else
+        {
+            Log(Tone.Warning, $"HTTPS: {outcome.Message}");
+        }
+
+        return outcome;
+    }
+
+    public Task<HostStartResult> StartHostAsync() => _controller.StartAsync(mayAsk: false);
+
+    public void BeginSetup()
+    {
+        if (_settings.Setup is not null)
         {
             return;
         }
 
-        // Only the paths are saved; the key stays where it is and is never copied or shown.
-        _settings = _settings with { CertificatePath = certificate.FileName, KeyPath = key.FileName };
+        _settings = _settings with { Setup = new SetupProgress(false, DateTimeOffset.UtcNow) };
         if (_settings.Save(_stateDirectory) is { } problem)
         {
-            MessageBox.Show(_window, problem, "Settings", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            Log(Tone.Bad, $"Settings: {problem}.");
         }
 
-        Restart();
+        Install = InstallState.SetupInProgress;
     }
 
-    public void OpenCertificateFolder() => MainWindow.OpenFolder(Path.GetDirectoryName(_settings.CertificatePath) ?? DesktopSettings.DefaultCertificateFolder);
+    public void FinishSetup(bool startWithWindows)
+    {
+        _settings = _settings with { Setup = new SetupProgress(true, _settings.Setup?.Started ?? DateTimeOffset.UtcNow) };
+        if (_settings.Save(_stateDirectory) is { } problem)
+        {
+            Log(Tone.Bad, $"Settings: {problem}.");
+        }
+
+        Install = InstallState.Ready;
+        if (startWithWindows)
+        {
+            SetStartWithWindows(true);
+        }
+
+        Log(Tone.Good, "Setup finished.");
+        UpdateStatus();
+    }
+
+    public void OpenWebPage(Uri page)
+    {
+        if (page.Scheme == Uri.UriSchemeHttps)
+        {
+            Process.Start(new ProcessStartInfo(page.AbsoluteUri) { UseShellExecute = true })?.Dispose();
+        }
+    }
 
     // ---- Quitting
 
     private void Quit()
     {
         var runtime = _controller.Runtime;
-        if (runtime?.RevocationNotDurable == true && MessageBox.Show(
+        if (runtime?.RevocationNotDurable == true && !ThemedDialog.Confirm(
                 _window,
-                $"A revocation isn't saved yet: after a restart the revoked device would be trusted again. Delete {runtime.DeviceStoreLocation} before starting Companion again.\n\nQuit anyway?",
-                "Quit Companion",
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Warning,
-                MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                "Quit Companion?",
+                $"A revocation isn't saved yet: after a restart the revoked phone would be trusted again. Delete {runtime.DeviceStoreLocation} before starting Companion again.",
+                "Quit anyway"))
         {
             return;
         }
 
-        ExitThread(); // Runs Shutdown through ApplicationExit... and ends the message loop.
+        ExitThread(); // Runs Shutdown and ends the message loop.
     }
 
     protected override void ExitThreadCore()
@@ -370,6 +699,10 @@ internal sealed class TrayApplication : ApplicationContext, IWindowActions
             _windowIcon.Dispose();
             _window?.Dispose();
             _ui.Dispose();
+            if (_http.IsValueCreated)
+            {
+                _http.Value.Dispose();
+            }
         }
 
         base.Dispose(disposing);
@@ -377,13 +710,13 @@ internal sealed class TrayApplication : ApplicationContext, IWindowActions
 
     // ---- Errors
 
-    /// <summary>Reports an unexpected error: the log file (type and message, no secrets), the Activity tab, and at most one balloon a minute.</summary>
+    /// <summary>Reports an unexpected error: the log file (type and message, no secrets), Activity, and at most one balloon a minute.</summary>
     public void ReportError(Exception error)
     {
         _errors.Write(error);
         Post(() =>
         {
-            Log($"Unexpected error: {error.GetType().Name}: {error.Message}");
+            Log(Tone.Bad, $"Unexpected error: {error.GetType().Name}: {error.Message}");
             var now = Environment.TickCount64;
             if (now - _lastErrorBalloon > 60_000)
             {
@@ -436,7 +769,7 @@ internal sealed class ErrorLog(string path)
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // Nowhere to write it; the Activity tab still shows it.
+                // Nowhere to write it; Activity still shows it.
             }
         }
     }

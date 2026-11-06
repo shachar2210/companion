@@ -1,0 +1,280 @@
+using System.Globalization;
+using Companion.Core.Networking;
+using Companion.Core.Pairing;
+using Companion.Host;
+using Companion.Host.Https;
+
+namespace Companion.Desktop;
+
+/// <summary>What the owner can do about something on the Overview.</summary>
+internal enum OverviewAction
+{
+    None,
+    Retry,
+    AllowNetwork,
+    RenewCertificate,
+    OpenSettings,
+    Pair,
+}
+
+internal sealed record OverviewRow(string Label, string Value, Tone Tone);
+
+internal sealed record AttentionItem(string Text, OverviewAction Action, string? ActionText);
+
+/// <summary>The Overview at a glance: a headline, a few rows, and only what needs attention.</summary>
+internal sealed record OverviewView(Tone Tone, string Headline, string Detail, IReadOnlyList<OverviewRow> Rows, IReadOnlyList<AttentionItem> Attention);
+
+/// <summary>
+/// The Overview page (M1.7), from the host's status: understandable in a few seconds, no diagnostics when all is
+/// well. Pure, so every state is tested; the tray uses the same status (<see cref="TrayPresenter"/>), so the two agree.
+/// </summary>
+internal static class OverviewPresenter
+{
+    /// <summary>A certificate the owner renews by hand (files) is flagged this long before it expires.</summary>
+    public static readonly TimeSpan ExpirySoon = TimeSpan.FromDays(14);
+
+    public static OverviewView Describe(HostStatus status, StartupState startup, DateTimeOffset now, CultureInfo? culture = null)
+    {
+        culture ??= CultureInfo.InvariantCulture;
+        var tray = TrayPresenter.Describe(status);
+        var attention = new List<AttentionItem>();
+
+        var (tone, headline, detail) = status switch
+        {
+            { Phase: HostPhase.NotStarted or HostPhase.Starting } => (Tone.Neutral, "Starting…", "Companion is getting ready."),
+            { Phase: HostPhase.Stopped } => (Tone.Neutral, "Stopped", "Phones can't connect until Companion starts again."),
+            { Phase: HostPhase.Failed } => (Tone.Bad, "Companion isn't running", status.Problem ?? TrayPresenter.FailureLine(status.Failure)),
+            { ConnectedDevice: { } phone } => (Tone.Good, "Connected", $"{phone} is using this PC."),
+            _ when tray.Look == TrayLook.Waiting => (Tone.Warning, "Waiting", Sentence(tray.StatusLine.Replace("Waiting: ", string.Empty, StringComparison.Ordinal))),
+            { TrustedDevices: 0 } => (Tone.Good, "Ready to pair", "Pair your iPhone to start using Companion."),
+            _ => (Tone.Good, "Ready", "Open Companion on your iPhone to connect."),
+        };
+
+        if (status.Phase == HostPhase.Failed)
+        {
+            attention.Add(new(TrayPresenter.Recovery(status.Failure), OverviewAction.Retry, "Try again"));
+        }
+
+        var rows = new List<OverviewRow>();
+
+        // Network
+        if (status.Phase == HostPhase.Running)
+        {
+            rows.Add(status switch
+            {
+                { NetworkNeedsApproval: true } => new OverviewRow("Network", "This network isn't allowed yet", Tone.Warning),
+                { Lan: LanAccessState.AddressGone } => new OverviewRow("Network", "The network changed; reconnecting", Tone.Warning),
+                { Lan: LanAccessState.NetworkNotApproved } => new OverviewRow("Network", "On a network you haven't allowed", Tone.Warning),
+                { Lan: LanAccessState.NetworkUnidentified } => new OverviewRow("Network", "Windows can't identify the network", Tone.Warning),
+                { NetworkName: { } name } => new OverviewRow("Network", $"{name} · phones can connect", Tone.Good),
+                { LoopbackOnly: true } => new OverviewRow("Network", "This PC only", Tone.Warning),
+                _ => new OverviewRow("Network", "Unknown", Tone.Neutral),
+            });
+            if (status.NetworkNeedsApproval)
+            {
+                attention.Add(new("Phones can connect only on networks you allow. Allow this one only if it is your own home network.", OverviewAction.AllowNetwork, "Allow this network…"));
+            }
+        }
+
+        // Phone
+        rows.Add(status switch
+        {
+            { ConnectedDevice: { } phone } => new OverviewRow("Phone", $"{phone} · connected", Tone.Good),
+            { Phase: HostPhase.Running, TrustedDevices: 0 } => new OverviewRow("Phone", "None paired yet", Tone.Neutral),
+            { Phase: HostPhase.Running, TrustedDevices: var n } => new OverviewRow("Phone", $"Not connected · {n} trusted", Tone.Neutral),
+            _ => new OverviewRow("Phone", "Not connected", Tone.Neutral),
+        });
+        if (status is { Phase: HostPhase.Running, TrustedDevices: 0, PairingPaused: false })
+        {
+            attention.Add(new("No phone is paired yet.", OverviewAction.Pair, "Pair a phone"));
+        }
+
+        if (status.PairingPaused)
+        {
+            attention.Add(new("Trusted devices couldn't be saved, so pairing is paused and phones are disconnected. Companion keeps retrying; see Activity.", OverviewAction.None, null));
+        }
+
+        // Secure connection
+        if (status.Https is { } https)
+        {
+            rows.Add(DescribeHttps(https, now, culture, out var httpsAttention));
+            if (httpsAttention is not null)
+            {
+                attention.Add(httpsAttention);
+            }
+        }
+        else if (status.Phase == HostPhase.Running && !status.DryRun)
+        {
+            rows.Add(new OverviewRow("Secure connection", "Off (development mode)", Tone.Warning));
+        }
+
+        rows.Add(new OverviewRow("Start with Windows", startup switch
+        {
+            StartupState.On => "On",
+            StartupState.OtherLocation => "Set for another copy",
+            _ => "Off",
+        }, startup == StartupState.OtherLocation ? Tone.Warning : Tone.Neutral));
+
+        return new OverviewView(tone, headline, detail, rows, attention);
+    }
+
+    private static string Sentence(string text) =>
+        text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..] + (text.EndsWith('.') ? string.Empty : ".");
+
+    internal static OverviewRow DescribeHttps(HttpsHealth https, DateTimeOffset now, CultureInfo culture, out AttentionItem? attention)
+    {
+        attention = null;
+        var until = https.Expires is { } expires ? expires.ToLocalTime().ToString("d MMM yyyy", culture) : null;
+        if (https.Expires is null)
+        {
+            attention = https.Problem is { } failed ? new(failed, OverviewAction.RenewCertificate, "Try again") : null;
+            return new OverviewRow("Secure connection", "No certificate", Tone.Bad);
+        }
+
+        if (https.Managed && https.Problem is { } problem)
+        {
+            var tone = https.Expires - now < TimeSpan.FromDays(7) ? Tone.Bad : Tone.Warning;
+            attention = new($"The certificate couldn't be renewed yet: {problem}", OverviewAction.RenewCertificate, "Renew now");
+            return new OverviewRow("Secure connection", $"Valid until {until} · renewal failed", tone);
+        }
+
+        if (https.Managed)
+        {
+            return new OverviewRow("Secure connection", $"Valid until {until} · renews automatically", Tone.Good);
+        }
+
+        if (https.Expires - now < ExpirySoon)
+        {
+            attention = new($"The certificate for {https.HostName} expires on {until}. Renew it, or let Companion manage it (Settings › Secure connection).", OverviewAction.OpenSettings, "Open Settings");
+            return new OverviewRow("Secure connection", $"Expires {until}", Tone.Warning);
+        }
+
+        return new OverviewRow("Secure connection", $"Valid until {until}", Tone.Good);
+    }
+}
+
+/// <summary>One trusted phone as the Devices page shows it.</summary>
+internal sealed record DeviceRow(string Name, bool Connected, string State, string Detail);
+
+/// <summary>Trusted devices in plain words (M1.7): no ids, paths or technical data in the main view.</summary>
+internal static class DevicePresenter
+{
+    public static DeviceRow Describe(TrustedDevice device, bool connected, DateTimeOffset now, CultureInfo? culture = null)
+    {
+        culture ??= CultureInfo.InvariantCulture;
+        var state = connected ? "Connected now" : "Not connected";
+        var detail = $"Trusted · paired {Day(device.PairedAt, now, culture)} · last used {Day(device.LastSeenAt, now, culture)}";
+        var left = device.ExpiresAt - now;
+        detail += left < TimeSpan.FromDays(14)
+            ? $"\nIts trust ends {Day(device.ExpiresAt, now, culture)} unless it connects before then"
+            : $"\nStays trusted until {device.ExpiresAt.ToLocalTime().ToString("d MMM yyyy", culture)} if unused (each use extends it)";
+        return new DeviceRow(device.Name, connected, state, detail);
+    }
+
+    /// <summary>"today", "yesterday", "3 days ago", or a date.</summary>
+    public static string Day(DateTimeOffset when, DateTimeOffset now, CultureInfo culture)
+    {
+        var days = (now.ToLocalTime().Date - when.ToLocalTime().Date).Days;
+        return days switch
+        {
+            0 => "today",
+            1 => "yesterday",
+            -1 => "tomorrow",
+            > 1 and < 7 => $"{days} days ago",
+            _ => when.ToLocalTime().ToString("d MMM yyyy", culture),
+        };
+    }
+
+    public static string Summary(int count, int capacity) => count switch
+    {
+        0 => $"No trusted phones. This PC can trust up to {capacity}.",
+        _ when count >= capacity => $"{count} of {capacity} phones: the most this PC trusts. Revoke one to pair another.",
+        _ => $"{count} of {capacity} phones trusted. A phone unused for 90 days is no longer trusted.",
+    };
+}
+
+/// <summary>Where a Companion installation stands, decided at launch (M1.7).</summary>
+internal enum InstallState
+{
+    /// <summary>Nothing set up on this PC: the first-run setup starts.</summary>
+    Fresh,
+
+    /// <summary>The setup was started but not finished: it resumes where it stopped.</summary>
+    SetupInProgress,
+
+    /// <summary>Set up (by the setup, or before M1.7 by hand): the normal window.</summary>
+    Ready,
+}
+
+internal enum SetupStep
+{
+    Welcome,
+    Network,
+    SecureConnection,
+    Check,
+    Pair,
+    Done,
+}
+
+/// <summary>What the setup can see is already done, so it resumes safely after an interruption.</summary>
+internal sealed record SetupFacts(bool NetworkAllowed, bool CertificateReady, bool HostReady, int TrustedDevices);
+
+/// <summary>
+/// The first-run setup's order and resume point (M1.7). Progress isn't a stored pointer: every step is checked
+/// against what is really there (an allowed network, a working certificate, a paired phone), so an interrupted
+/// setup resumes at the first step that isn't done, and nothing valid is redone or lost.
+/// </summary>
+internal static class SetupFlow
+{
+    public static readonly IReadOnlyList<SetupStep> Steps =
+        [SetupStep.Welcome, SetupStep.Network, SetupStep.SecureConnection, SetupStep.Check, SetupStep.Pair, SetupStep.Done];
+
+    /// <summary>
+    /// Existing installations (M1.6 and the console host's S1 certificate) are recognized and never sent through
+    /// the setup: a settings file without setup progress, the S1 certificate files, or trusted devices.
+    /// </summary>
+    public static InstallState Classify(DesktopSettings settings, bool settingsFileExists, bool certificateFilesExist, bool trustedDevicesExist) => settings.Setup switch
+    {
+        { Completed: true } => InstallState.Ready,
+        { Completed: false } => InstallState.SetupInProgress,
+        _ when settingsFileExists || certificateFilesExist || trustedDevicesExist => InstallState.Ready,
+        _ => InstallState.Fresh,
+    };
+
+    /// <summary>Where a setup (re)starts: Welcome if nothing is done yet, otherwise the first step not done.</summary>
+    public static SetupStep ResumeAt(SetupFacts facts) => facts switch
+    {
+        { NetworkAllowed: false, CertificateReady: false, TrustedDevices: 0 } => SetupStep.Welcome,
+        { NetworkAllowed: false } => SetupStep.Network,
+        { CertificateReady: false } => SetupStep.SecureConnection,
+        { HostReady: false } => SetupStep.Check,
+        { TrustedDevices: 0 } => SetupStep.Pair,
+        _ => SetupStep.Done,
+    };
+
+    /// <summary>"Step 2 of 5" (Welcome isn't counted).</summary>
+    public static string Position(SetupStep step) =>
+        step == SetupStep.Welcome ? string.Empty : $"Step {Steps.ToList().IndexOf(step)} of {Steps.Count - 1}";
+
+    public static string Title(SetupStep step) => step switch
+    {
+        SetupStep.Welcome => "Welcome to Companion",
+        SetupStep.Network => "Your network",
+        SetupStep.SecureConnection => "Secure connection",
+        SetupStep.Check => "Getting ready",
+        SetupStep.Pair => "Pair your iPhone",
+        _ => "You're all set",
+    };
+
+    /// <summary>The words for each step of a certificate request.</summary>
+    public static string Describe(Host.Https.IssueStep step) => step switch
+    {
+        Host.Https.IssueStep.Account => "Checking your dynv6 account and Let's Encrypt",
+        Host.Https.IssueStep.Order => "Asking Let's Encrypt for a certificate",
+        Host.Https.IssueStep.PublishingProof => "Proving the name is yours (a temporary DNS record)",
+        Host.Https.IssueStep.WaitingForDns => "Waiting for DNS to show the proof (up to 3 minutes)",
+        Host.Https.IssueStep.Validating => "Let's Encrypt is checking the proof",
+        Host.Https.IssueStep.Issuing => "Receiving the certificate",
+        _ => "Saving it, encrypted for your Windows account",
+    };
+}

@@ -1,0 +1,512 @@
+using System.ComponentModel;
+using System.Drawing;
+using System.Globalization;
+using System.Windows.Forms;
+using Companion.Core.Pairing;
+using Companion.Host;
+using QRCoder;
+
+namespace Companion.Desktop;
+
+/// <summary>Controls that lay themselves out for a given width (wrapping text).</summary>
+internal interface IReflow
+{
+    void Reflow(int width);
+}
+
+internal static class Layouts
+{
+    /// <summary>
+    /// Fits a tree of controls to a width: wrapping labels get it as their maximum width, cards and stacks pass it
+    /// on minus their padding. WinForms doesn't wrap auto-sized text by itself, so pages call this on resize.
+    /// </summary>
+    public static void Reflow(Control control, int width)
+    {
+        width = Math.Max(width, 120);
+        switch (control)
+        {
+            case IReflow custom:
+                custom.Reflow(width);
+                return;
+            case Label { AutoSize: true } label when label.Tag as string != "nowrap":
+                label.MaximumSize = new Size(Math.Max(width - label.Margin.Horizontal, 60), 0);
+                return;
+            case FlowLayoutPanel { FlowDirection: FlowDirection.LeftToRight } row:
+                row.MaximumSize = new Size(width - row.Margin.Horizontal, 0);
+                foreach (Control child in row.Controls)
+                {
+                    if (child is Label)
+                    {
+                        Reflow(child, width - row.Margin.Horizontal);
+                    }
+                }
+
+                return;
+        }
+
+        if (control is Card { Dock: DockStyle.None } loose)
+        {
+            loose.MinimumSize = new Size(width, 0); // A card in a stack still spans the page.
+        }
+
+        var inner = width - control.Padding.Horizontal;
+        foreach (Control child in control.Controls)
+        {
+            Reflow(child, inner - child.Margin.Horizontal);
+        }
+    }
+}
+
+/// <summary>Label / value rows with a status dot ("Network · Home Wi-Fi · phones can connect").</summary>
+internal sealed class InfoTable : Control, IReflow
+{
+    private IReadOnlyList<OverviewRow> _rows = [];
+    private int[] _heights = [];
+
+    public InfoTable()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        Font = Theme.Body;
+        BackColor = Theme.Surface;
+        Margin = Padding.Empty;
+        AccessibleRole = AccessibleRole.Table;
+    }
+
+    private int LabelWidth => LogicalToDeviceUnits(150);
+
+    private int RowPadding => LogicalToDeviceUnits(9);
+
+    public void SetRows(IReadOnlyList<OverviewRow> rows)
+    {
+        _rows = rows;
+        AccessibleDescription = string.Join("; ", rows.Select(r => $"{r.Label}: {r.Value}"));
+        Reflow(Width);
+    }
+
+    public void Reflow(int width)
+    {
+        Width = width;
+        var valueWidth = Math.Max(width - LabelWidth - LogicalToDeviceUnits(18), 80);
+        _heights = [.. _rows.Select(r => TextRenderer.MeasureText(r.Value, Font, new Size(valueWidth, 0), TextFormatFlags.WordBreak).Height + (2 * RowPadding))];
+        Height = Math.Max(_heights.Sum(), 1);
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(BackColor);
+        var y = 0;
+        var dot = LogicalToDeviceUnits(8);
+        var valueX = LabelWidth + LogicalToDeviceUnits(18);
+        using var line = new Pen(Theme.Border);
+        for (var i = 0; i < _rows.Count && i < _heights.Length; i++)
+        {
+            var row = _rows[i];
+            var h = _heights[i];
+            TextRenderer.DrawText(g, row.Label, Theme.Body, new Rectangle(0, y + RowPadding, LabelWidth, h), Theme.Muted, TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.EndEllipsis);
+            var lineHeight = TextRenderer.MeasureText("Ag", Font).Height;
+            Theme.Dot(g, new PointF(LabelWidth + (dot / 2f) + 2, y + RowPadding + (lineHeight / 2f)), dot, Theme.ToneColor(row.Tone));
+            TextRenderer.DrawText(g, row.Value, Font, new Rectangle(valueX, y + RowPadding, Width - valueX, h), Theme.Text, TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak);
+            y += h;
+            if (i < _rows.Count - 1)
+            {
+                g.DrawLine(line, 0, y, Width, y);
+            }
+        }
+    }
+}
+
+/// <summary>Activity: time, a colored dot, and the text, wrapped; newest first; selectable with the keyboard.</summary>
+internal sealed class ActivityList : ListBox
+{
+    private readonly List<ActivityEntry> _entries = [];
+
+    public ActivityList()
+    {
+        DrawMode = DrawMode.OwnerDrawVariable;
+        BorderStyle = BorderStyle.None;
+        BackColor = Theme.Surface;
+        ForeColor = Theme.Text;
+        Font = Theme.Body;
+        IntegralHeight = false;
+        Dock = DockStyle.Fill;
+    }
+
+    private int TimeWidth => LogicalToDeviceUnits(70);
+
+    public void SetEntries(IEnumerable<ActivityEntry> entries)
+    {
+        _entries.Clear();
+        _entries.AddRange(entries.Reverse());
+        Rebuild();
+    }
+
+    public void Add(ActivityEntry entry)
+    {
+        _entries.Insert(0, entry);
+        if (_entries.Count > 200)
+        {
+            _entries.RemoveAt(_entries.Count - 1);
+        }
+
+        Rebuild();
+    }
+
+    private void Rebuild()
+    {
+        BeginUpdate();
+        Items.Clear();
+        foreach (var entry in _entries)
+        {
+            Items.Add(entry.Text); // The text also serves screen readers.
+        }
+
+        EndUpdate();
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        if (IsHandleCreated && Items.Count > 0)
+        {
+            Rebuild(); // Heights depend on the width.
+        }
+    }
+
+    protected override void OnMeasureItem(MeasureItemEventArgs e)
+    {
+        if (e.Index < 0 || e.Index >= _entries.Count)
+        {
+            return;
+        }
+
+        var width = Math.Max(ClientSize.Width - TimeWidth - LogicalToDeviceUnits(40), 100);
+        e.ItemHeight = Math.Min(255, TextRenderer.MeasureText(_entries[e.Index].Text, Font, new Size(width, 0), TextFormatFlags.WordBreak).Height + LogicalToDeviceUnits(12));
+    }
+
+    protected override void OnDrawItem(DrawItemEventArgs e)
+    {
+        if (e.Index < 0 || e.Index >= _entries.Count)
+        {
+            return;
+        }
+
+        var entry = _entries[e.Index];
+        var selected = (e.State & DrawItemState.Selected) != 0;
+        using (var background = new SolidBrush(selected ? Theme.SurfacePressed : Theme.Surface))
+        {
+            e.Graphics.FillRectangle(background, e.Bounds);
+        }
+
+        var pad = LogicalToDeviceUnits(6);
+        var x = e.Bounds.X + LogicalToDeviceUnits(10);
+        TextRenderer.DrawText(e.Graphics, entry.At.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture), Theme.Small, new Point(x, e.Bounds.Y + pad + 1), Theme.Muted);
+        var lineHeight = TextRenderer.MeasureText("Ag", Font).Height;
+        Theme.Dot(e.Graphics, new PointF(x + TimeWidth, e.Bounds.Y + pad + (lineHeight / 2f)), LogicalToDeviceUnits(7), Theme.ToneColor(entry.Tone));
+        var textX = x + TimeWidth + LogicalToDeviceUnits(14);
+        TextRenderer.DrawText(e.Graphics, entry.Text, Font, new Rectangle(textX, e.Bounds.Y + pad, e.Bounds.Right - textX - LogicalToDeviceUnits(10), e.Bounds.Height - pad), Theme.Text, TextFormatFlags.WordBreak | TextFormatFlags.Left | TextFormatFlags.Top);
+        e.DrawFocusRectangle();
+    }
+}
+
+/// <summary>
+/// Pairing a phone (shared by the Pair page and the setup): the QR code and 8-digit code with a countdown, and a
+/// request to approve or deny. Only a click here decides a request; a used code is hidden at once.
+/// </summary>
+internal sealed class PairingPanel : Panel, IReflow
+{
+    private readonly IDesktopHost _host;
+    private readonly PictureBox _qr = new() { SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.White, Margin = new Padding(0, 0, 20, 0) };
+    private readonly Label _code = Ui.Text(string.Empty, Theme.Code);
+    private readonly Label _countdown = Ui.Muted();
+    private readonly Label _how = Ui.Text("On your iPhone, open the Camera and point it at the code, then open the link. Or open Companion and tap Enter code.");
+    private readonly Label _message = Ui.Text(string.Empty, color: Theme.Warning);
+    private readonly FlatButton _newCode = new("New code", ButtonKind.Secondary);
+    private readonly Panel _codeArea = new() { Dock = DockStyle.Top, BackColor = Color.Transparent };
+    private readonly FlowLayoutPanel _codeText;
+    private readonly Card _request = new() { Dock = DockStyle.Top, Visible = false, Edge = Theme.Accent };
+    private readonly Label _requestTitle = Ui.Text(string.Empty, Theme.Heading);
+    private readonly Label _requestText = Ui.Text();
+    private readonly Label _confirmCode = Ui.Text(string.Empty, Theme.Code, Theme.Accent);
+    private readonly FlatButton _approve = new("Approve", ButtonKind.Primary);
+    private readonly FlatButton _deny = new("Deny", ButtonKind.Secondary);
+    private readonly System.Windows.Forms.Timer _clock = new() { Interval = 1000 };
+    private PairingCode? _shown;
+    private PairingAttempt? _request0;
+
+    public PairingPanel(IDesktopHost host)
+    {
+        _host = host;
+        BackColor = Theme.Background;
+        AutoSize = true;
+        AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        Dock = DockStyle.Top;
+
+        _code.Tag = "nowrap";
+        _code.Margin = new Padding(0, 4, 0, 0);
+        _codeText = Ui.Stack(_how, _code, _countdown, Ui.Row(_newCode), _message);
+        _codeText.Location = Point.Empty;
+        _codeArea.Controls.Add(_qr);
+        _codeArea.Controls.Add(_codeText);
+        _newCode.Click += (_, _) => NewCode();
+
+        var question = Ui.Muted("Approve only if your iPhone shows this code:");
+        question.Margin = new Padding(0, 6, 0, 0);
+        var requestStack = Ui.Stack(_requestTitle, _requestText, question, _confirmCode, Ui.Row(_approve, _deny));
+        requestStack.Dock = DockStyle.Top;
+        _request.AutoSize = true;
+        _request.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        _request.Controls.Add(requestStack);
+        _approve.Click += (_, _) => Decide(approve: true);
+        _deny.Click += (_, _) => Decide(approve: false);
+
+        Controls.Add(_codeArea);
+        Controls.Add(_request);
+        _clock.Tick += (_, _) => UpdateCountdown();
+        Clear("Choose New code to show a pairing code.");
+    }
+
+    /// <summary>A request was approved and its phone is now trusted (the setup moves on).</summary>
+    public event Action<PairingAttempt>? Approved;
+
+    public bool HasRequest => _request0 is not null;
+
+    public void Reflow(int width)
+    {
+        Width = width;
+        var qrSize = Math.Min(LogicalToDeviceUnits(200), Math.Max(width / 3, LogicalToDeviceUnits(140)));
+        _qr.Size = new Size(qrSize, qrSize);
+        var textX = _qr.Visible ? qrSize + LogicalToDeviceUnits(22) : 0;
+        _qr.Location = Point.Empty;
+        _codeText.Location = new Point(textX, 0);
+        Layouts.Reflow(_codeText, width - textX);
+        _codeArea.Height = Math.Max(_qr.Visible ? qrSize : 0, _codeText.PreferredSize.Height) + LogicalToDeviceUnits(4);
+        Layouts.Reflow(_request, width);
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        _clock.Enabled = Visible && _shown is not null; // No timer while hidden.
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _clock.Dispose();
+            _qr.Image?.Dispose();
+        }
+
+        base.Dispose(disposing);
+    }
+
+    /// <summary>Shows a new single-use code (the previous one stops working).</summary>
+    public void NewCode()
+    {
+        if (_host.Status.Phase != HostPhase.Running)
+        {
+            Clear("Companion isn't running, so phones can't pair right now.");
+            return;
+        }
+
+        switch (_host.NewPairingCode(out var code))
+        {
+            case PairingCodeProblem.Paused:
+                Clear("Pairing is paused: trusted devices couldn't be saved. Companion keeps retrying (see Activity).");
+                return;
+            case PairingCodeProblem.DeviceLimit:
+                Clear($"This PC already trusts {_host.DeviceCapacity} phones, the most it allows. Revoke one under Devices, then choose New code.");
+                return;
+        }
+
+        _shown = code!;
+        _qr.Image?.Dispose();
+        using (var generator = new QRCodeGenerator())
+        using (var data = generator.CreateQrCode(code!.Link.AbsoluteUri, QRCodeGenerator.ECCLevel.M))
+        {
+            var png = new PngByteQRCode(data).GetGraphic(8, [0, 0, 0], [255, 255, 255], drawQuietZones: true);
+            _qr.Image = Image.FromStream(new MemoryStream(png));
+        }
+
+        _qr.Visible = _how.Visible = true;
+        _code.Text = $"{code.TypedCode[..4]} {code.TypedCode[4..]}";
+        _code.AccessibleName = $"Pairing code {string.Join(' ', code.TypedCode.ToCharArray())}";
+        _code.Visible = _countdown.Visible = true;
+        _newCode.Text = "New code";
+        _message.Text = string.Empty;
+        _message.Visible = false;
+        UpdateCountdown();
+        _clock.Enabled = Visible;
+        Reflow(Width);
+    }
+
+    public void OnRequested(PairingAttempt attempt)
+    {
+        // The code is used up by this request: hide it, so nobody else scans it meanwhile.
+        Clear("The code was used. Decide the request above.");
+        ShowRequest(attempt);
+    }
+
+    public void OnDecided(PairingAttempt attempt, PairingDecision decision)
+    {
+        ShowMessage(TrayPresenter.DescribeDecision(attempt, decision), decision == PairingDecision.Approved ? Theme.Good : Theme.Warning);
+        if (ReferenceEquals(_request0, attempt))
+        {
+            ShowRequest(_host.PendingPairings.FirstOrDefault());
+        }
+
+        if (decision == PairingDecision.Approved)
+        {
+            Approved?.Invoke(attempt);
+        }
+    }
+
+    public void ShowMessage(string text, Color? color = null)
+    {
+        _message.Text = text;
+        _message.ForeColor = color ?? Theme.Warning;
+        _message.Visible = text.Length > 0;
+        Reflow(Width);
+    }
+
+    private void ShowRequest(PairingAttempt? attempt)
+    {
+        _request0 = attempt is { IsPending: true } ? attempt : null;
+        _request.Visible = _request0 is not null;
+        if (_request0 is { } request)
+        {
+            _requestTitle.Text = $"“{request.DeviceName}” wants to pair";
+            _requestText.Text = $"From {request.RemoteAddress} · {(request.Method == PairingMethod.TypedCode ? "typed the code" : "scanned the QR code")}" +
+                (request.Replaces is { } old ? $" · replaces its earlier entry “{old.Name}”" : string.Empty);
+            _confirmCode.Text = $"{request.ConfirmationCode[..3]} {request.ConfirmationCode[3..]}";
+            _approve.Enabled = _deny.Enabled = true;
+        }
+
+        Reflow(Width);
+    }
+
+    private void Decide(bool approve)
+    {
+        if (_request0 is not { } attempt)
+        {
+            return;
+        }
+
+        _approve.Enabled = _deny.Enabled = false;
+        if (!_host.Decide(attempt, approve))
+        {
+            ShowMessage("That request was already decided (it timed out or the phone left).");
+            ShowRequest(_host.PendingPairings.FirstOrDefault());
+        }
+    }
+
+    private void Clear(string message)
+    {
+        _shown = null;
+        _clock.Enabled = false;
+        _qr.Image?.Dispose();
+        _qr.Image = null;
+        _qr.Visible = _how.Visible = false;
+        _code.Text = string.Empty;
+        _code.Visible = _countdown.Visible = false;
+        _newCode.Text = "Show a code";
+        ShowMessage(message, Theme.Muted);
+    }
+
+    private void UpdateCountdown()
+    {
+        if (_shown is not { } code)
+        {
+            return;
+        }
+
+        var left = code.ExpiresAt - DateTimeOffset.UtcNow;
+        if (left <= TimeSpan.Zero)
+        {
+            Clear("The code expired. Choose New code.");
+            return;
+        }
+
+        _countdown.Text = $"Works once · expires in {(int)left.TotalMinutes}:{left.Seconds:00}";
+    }
+}
+
+/// <summary>
+/// A page of the window: a title and a scrolling column of cards. Children are stacked top to bottom in the order
+/// they are added; text wraps to the window's width.
+/// </summary>
+internal abstract class Page : Panel
+{
+    private readonly Panel _body = new() { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Background };
+    private readonly Label _title;
+
+    protected Page(string title)
+    {
+        BackColor = Theme.Background;
+        Dock = DockStyle.Fill;
+        _title = Ui.Text(title, Theme.Title);
+        _title.Margin = new Padding(0);
+        _body.Padding = new Padding(LogicalToDeviceUnits(28), LogicalToDeviceUnits(22), LogicalToDeviceUnits(28), LogicalToDeviceUnits(22));
+        Controls.Add(_body);
+        Add(_title, gap: 14);
+        _body.Resize += (_, _) => ReflowAll();
+    }
+
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public string Title
+    {
+        get => _title.Text;
+        set => _title.Text = value;
+    }
+
+    /// <summary>The page shows fresh data (called when it is shown and when the host changes).</summary>
+    public abstract void Refresh(IDesktopHost host);
+
+    /// <summary>Adds a control below the previous ones, with a gap after it.</summary>
+    protected T Add<T>(T control, int gap = 12)
+        where T : Control
+    {
+        control.Dock = DockStyle.Top;
+        _body.Controls.Add(control);
+        control.BringToFront(); // Docked last, so it sits below everything added before.
+        if (gap > 0)
+        {
+            var spacer = new Panel { Height = LogicalToDeviceUnits(gap), Dock = DockStyle.Top, BackColor = Color.Transparent };
+            _body.Controls.Add(spacer);
+            spacer.BringToFront();
+        }
+
+        return control;
+    }
+
+    /// <summary>A bar docked under the scrolling body (the setup's Back and Continue).</summary>
+    protected void AddFooter(Control footer)
+    {
+        Controls.Add(footer);
+        _body.BringToFront(); // The filling body is docked last, so the footer keeps its place.
+    }
+
+    /// <summary>Removes everything below the title (pages rebuilt from data, like Devices).</summary>
+    protected void ClearBody()
+    {
+        foreach (var control in _body.Controls.Cast<Control>().Where(c => c != _title).ToList())
+        {
+            _body.Controls.Remove(control);
+            control.Dispose();
+        }
+    }
+
+    protected void ReflowAll()
+    {
+        var width = _body.ClientSize.Width - _body.Padding.Horizontal - (_body.VerticalScroll.Visible ? 0 : 0);
+        _body.SuspendLayout();
+        foreach (Control control in _body.Controls)
+        {
+            Layouts.Reflow(control, width);
+        }
+
+        _body.ResumeLayout(true);
+    }
+}
