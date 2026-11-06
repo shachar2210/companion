@@ -7,6 +7,7 @@ using Companion.Core.Input;
 using Companion.Core.Networking;
 using Companion.Core.Pairing;
 using Companion.Core.Transfers;
+using Companion.Host.Https;
 using Companion.Windows.Clipboard;
 using Companion.Windows.Context;
 using Companion.Windows.Input;
@@ -45,7 +46,13 @@ internal sealed record HostRuntimeOptions
 
     public string DnsTokenPath { get; init; } = HostCommandLine.DnsTokenPath;
 
-    public bool UsesTls => CertificatePath is not null;
+    /// <summary>
+    /// M1.7: Companion's own certificate (Let's Encrypt for the owner's dynv6 name), kept and renewed by the host
+    /// instead of files from elsewhere. Exclusive with <see cref="CertificatePath"/>.
+    /// </summary>
+    public ManagedHttpsOptions? Managed { get; init; }
+
+    public bool UsesTls => CertificatePath is not null || Managed is not null;
 
     public static HostRuntimeOptions From(HostCommandLine commandLine) => new()
     {
@@ -88,6 +95,17 @@ internal sealed record HostPlatform
     public Action<ILoggingBuilder>? ConfigureLogging { get; init; }
 
     public TimeSpan LanPollInterval { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>M1.7: HTTP for Let's Encrypt and dynv6 (tests: a fake handler; never the real services).</summary>
+    public Func<HttpClient>? Http { get; init; }
+
+    /// <summary>M1.7: whether dynv6's name servers show the DNS proof yet (tests: a fake).</summary>
+    public Func<string, string, CancellationToken, Task<TxtProbeResult>>? ProofProbe { get; init; }
+
+    /// <summary>M1.7: the first renewal check after start (then every 12 hours); a short delay keeps startup quick.</summary>
+    public TimeSpan RenewalFirstCheck { get; init; } = TimeSpan.FromMinutes(1);
+
+    public TimeProvider Time { get; init; } = TimeProvider.System;
 
     private static FirewallRules? ReadFirewallRules() =>
         Environment.ProcessPath is { } exe && Path.GetExtension(exe).Equals(".exe", StringComparison.OrdinalIgnoreCase)
@@ -158,7 +176,11 @@ internal sealed record HostStatus(
     string? ConnectedDevice,
     int TrustedDevices,
     bool PairingPaused,
-    bool DryRun);
+    bool DryRun,
+    HttpsHealth? Https = null);
+
+/// <summary>The network this PC is on now, for the setup's "your network" step (M1.7). Only public details.</summary>
+internal sealed record CurrentNetwork(string? Name, string? InterfaceName, bool Approved, bool Identified, string? Problem, FirewallProfiles Profile = FirewallProfiles.None);
 
 /// <summary>A change of LAN access while the host runs, with how many phones it disconnected.</summary>
 internal sealed record LanChange(LanAccessState State, int Disconnected, LanEndpoint Endpoint, bool DnsKept);
@@ -312,7 +334,14 @@ internal sealed class HostRuntime : IAsyncDisposable
             return new(HostStartFailure.NoTransport, "Refusing to start without a transport choice: HTTPS needs a certificate and its key.");
         }
 
-        if (_options.UsesTls)
+        if (_options.Managed is { } managed)
+        {
+            if (await LoadManagedCertificateAsync(managed) is { } failure)
+            {
+                return failure;
+            }
+        }
+        else if (_options.UsesTls)
         {
             if (_options.KeyPath is null)
             {
@@ -435,7 +464,157 @@ internal sealed class HostRuntime : IAsyncDisposable
             _ = _dnsKeeper.RunAsync(_dnsFirst, _stop.Token).ContinueWith(_ => { }, TaskScheduler.Default);
         }
 
+        if (_managed is not null)
+        {
+            // One timer: a first look shortly after start, then every 12 hours. Renewing needs the internet, not
+            // the phone; a renewed certificate is swapped in without a restart.
+            _renewalTimer = _platform.Time.CreateTimer(_ => _ = RenewInBackgroundAsync(), null, _platform.RenewalFirstCheck, RenewalPolicy.CheckInterval);
+        }
+
         return HostStartResult.Started;
+    }
+
+    // ---- Companion's own certificate (M1.7)
+
+    private ManagedHttps? _managed;
+    private ITimer? _renewalTimer;
+    private readonly List<TlsCertificate> _retired = [];
+
+    /// <summary>
+    /// Loads the saved certificate. Without one, or with an expired one, it asks for a new one right away (once,
+    /// within the backoff rules); if that fails, the host doesn't start and says why. Never falls back to HTTP.
+    /// </summary>
+    private async Task<HostStartResult?> LoadManagedCertificateAsync(ManagedHttpsOptions managed)
+    {
+        _managed = new ManagedHttps(managed, _platform.Http?.Invoke() ?? Own(new HttpClient { Timeout = TimeSpan.FromSeconds(30) }), _platform.Time, _platform.ProofProbe);
+        _certificateName = managed.HostName;
+        try
+        {
+            _tls = _managed.LoadCertificate();
+        }
+        catch (InvalidOperationException ex)
+        {
+            Raise(NoticeLevel.Info, $"HTTPS: {ex.Message}; asking Let's Encrypt for a certificate for {managed.HostName}…");
+            var outcome = await _managed.RenewIfDueAsync(null, userAsked: false, progress: null, _stop.Token);
+            if (outcome.Certificate is null)
+            {
+                return new(HostStartFailure.Certificate, $"HTTPS certificate for {managed.HostName}: {ex.Message}. {outcome.Message}");
+            }
+
+            _tls = outcome.Certificate;
+            Raise(NoticeLevel.Success, outcome.Message);
+        }
+
+        _certificateExpires = _tls.NotAfter;
+        return null;
+    }
+
+    private async Task RenewInBackgroundAsync()
+    {
+        try
+        {
+            await RenewCertificateAsync(userAsked: false, progress: null);
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
+        {
+            // Stopping.
+        }
+    }
+
+    /// <summary>
+    /// Renews Companion's own certificate when it is due (or right away, when the owner asks), and serves the new one
+    /// from the next connection on. Null when this host doesn't manage its certificate.
+    /// </summary>
+    public async Task<RenewalOutcome?> RenewCertificateAsync(bool userAsked, IProgress<IssueStep>? progress)
+    {
+        if (_managed is not { } managed || _server is not { } server)
+        {
+            return null;
+        }
+
+        var current = _tls;
+        var outcome = await managed.RenewIfDueAsync(current, userAsked, progress, _stop.Token);
+        switch (outcome.Result)
+        {
+            case RenewalResult.Issued when outcome.Certificate is { } renewed:
+                if (server.ReplaceCertificate(renewed))
+                {
+                    lock (_gate)
+                    {
+                        if (current is not null)
+                        {
+                            _retired.Add(current); // Open sessions still use it; let go at stop.
+                        }
+
+                        _tls = renewed;
+                        _certificateExpires = renewed.NotAfter;
+                    }
+
+                    Raise(NoticeLevel.Success, $"HTTPS: {outcome.Message} Phones keep their connection.");
+                }
+                else
+                {
+                    renewed.Dispose();
+                }
+
+                break;
+            case RenewalResult.Failed:
+                Raise(NoticeLevel.Warning, $"HTTPS: couldn't renew the certificate yet. {outcome.Message}");
+                break;
+            case RenewalResult.Held when userAsked:
+                Raise(NoticeLevel.Info, $"HTTPS: {outcome.Message}");
+                break;
+        }
+
+        RaiseStatus();
+        return outcome;
+    }
+
+    // ---- The network, before a start (the desktop setup, M1.7)
+
+    /// <summary>The network the host would listen on now, and whether the owner has approved it.</summary>
+    public static CurrentNetwork DescribeNetwork(HostRuntimeOptions options, HostPlatform? platform = null)
+    {
+        platform ??= new HostPlatform();
+        var endpoint = NetworkSetup.Resolve(options.Address, platform.EnumerateNetworks(), out var error);
+        if (endpoint is null || endpoint.IsLoopback || endpoint.InterfaceId is null)
+        {
+            return new CurrentNetwork(null, null, Approved: false, Identified: false, error ?? "This PC isn't connected to a home network.");
+        }
+
+        var profile = platform.ProbeNetwork(endpoint.InterfaceId);
+        if (profile is null || profile.NetworkId == Guid.Empty)
+        {
+            return new CurrentNetwork(null, endpoint.InterfaceName, Approved: false, Identified: false, "Windows can't identify this network yet, so it can't be allowed.");
+        }
+
+        var approvals = new ApprovedNetworks(platform.ApprovedNetworkStore(options.StateDirectory), TimeProvider.System);
+        var firewallProfile = profile.Category switch
+        {
+            NetworkCategory.Private => FirewallProfiles.Private,
+            NetworkCategory.DomainAuthenticated => FirewallProfiles.Domain,
+            _ => FirewallProfiles.Public,
+        };
+        return new CurrentNetwork(DisplayText.Sanitize(profile.Name, 64), endpoint.InterfaceName, approvals.IsApproved(profile.NetworkId), Identified: true, approvals.LoadProblem, firewallProfile);
+    }
+
+    /// <summary>The owner allowed the current network (a click in the setup): saves it like the start-up question does.</summary>
+    public static string? ApproveCurrentNetwork(HostRuntimeOptions options, HostPlatform? platform = null)
+    {
+        platform ??= new HostPlatform();
+        var endpoint = NetworkSetup.Resolve(options.Address, platform.EnumerateNetworks(), out var error);
+        if (endpoint?.InterfaceId is not { } interfaceId || endpoint.IsLoopback)
+        {
+            return error ?? "This PC isn't connected to a home network.";
+        }
+
+        if (platform.ProbeNetwork(interfaceId) is not { } profile || profile.NetworkId == Guid.Empty)
+        {
+            return "Windows can't identify this network yet, so it can't be allowed.";
+        }
+
+        var approvals = new ApprovedNetworks(platform.ApprovedNetworkStore(options.StateDirectory), TimeProvider.System);
+        return approvals.IsApproved(profile.NetworkId) ? null : approvals.Approve(new NetworkIdentity(profile.NetworkId, profile.Name));
     }
 
     /// <summary>
@@ -551,6 +730,20 @@ internal sealed class HostRuntime : IAsyncDisposable
         }
 
         var lanMonitor = _lanMonitor;
+
+        // Companion's own certificate (M1.7) keeps its token with it; otherwise the S1 script's file.
+        string? token;
+        string? problem;
+        if (_managed is not null)
+        {
+            token = _managed.Store.ReadToken(out problem);
+        }
+        else
+        {
+            var read = PowerShellSecretFile.Read(_options.DnsTokenPath);
+            (token, problem) = (read.Secret, read.Problem);
+        }
+
         if (_options.NoDnsUpdate)
         {
             _dnsNote = new(false, "DNS update  off (--no-dns-update): if this PC's address changes, update the A record by hand (docs/s1-https.md)");
@@ -559,7 +752,7 @@ internal sealed class HostRuntime : IAsyncDisposable
         {
             _dnsNote = new(false, "DNS update  off in --dry-run");
         }
-        else if (PowerShellSecretFile.Read(_options.DnsTokenPath) is { Secret: { } token })
+        else if (token is not null)
         {
             var http = Own(new HttpClient { Timeout = TimeSpan.FromSeconds(15) });
             var provider = new Dynv6Provider(http, _tls.HostName, token);
@@ -568,8 +761,9 @@ internal sealed class HostRuntime : IAsyncDisposable
         }
         else
         {
-            var problem = PowerShellSecretFile.Read(_options.DnsTokenPath).Problem;
-            _dnsNote = new(true, $"DNS update  off: the dynv6 token can't be used ({problem}). Save it with Save-Dynv6Token.ps1 (docs/s1-https.md)");
+            _dnsNote = new(true, _managed is not null
+                ? $"DNS update  off: the dynv6 token can't be used ({problem}). Set up the secure connection again in Settings"
+                : $"DNS update  off: the dynv6 token can't be used ({problem}). Save it with Save-Dynv6Token.ps1 (docs/s1-https.md)");
         }
     }
 
@@ -680,7 +874,25 @@ internal sealed class HostRuntime : IAsyncDisposable
             connected,
             server?.Devices.Count ?? 0,
             server?.Devices.IsSuspended ?? false,
-            _options.DryRun);
+            _options.DryRun,
+            DescribeHttps());
+    }
+
+    private HttpsHealth? DescribeHttps()
+    {
+        if (_managed is { } managed)
+        {
+            try
+            {
+                return managed.Describe(_tls);
+            }
+            catch (ObjectDisposedException)
+            {
+                return new HttpsHealth(managed.HostName, _certificateExpires, Managed: true);
+            }
+        }
+
+        return _certificateName is { } name ? new HttpsHealth(name, _certificateExpires, Managed: false) : null;
     }
 
     // ---- Pairing (the owner decides every request; nothing here approves one)
@@ -777,6 +989,11 @@ internal sealed class HostRuntime : IAsyncDisposable
         }
 
         await _stop.CancelAsync();
+        if (_renewalTimer is not null)
+        {
+            await _renewalTimer.DisposeAsync();
+        }
+
         if (_server is { } server)
         {
             server.Input.ReleaseAll();
@@ -789,6 +1006,10 @@ internal sealed class HostRuntime : IAsyncDisposable
         }
 
         _tls?.Dispose();
+        foreach (var retired in _retired)
+        {
+            retired.Dispose();
+        }
         _stop.Dispose();
         lock (_gate)
         {

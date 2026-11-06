@@ -124,13 +124,8 @@ public sealed class CompanionServer : IAsyncDisposable
         configureLogging?.Invoke(builder.Logging);
         builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(5));
 
-        // Built offline and without extra certificates on purpose. When .NET on Windows is handed
-        // intermediates that the offline system stores cannot complete, it adds them to the user's
-        // "Intermediate Certification Authorities" store; this way it never changes a certificate store.
-        // Windows' TLS stack then builds and sends the chain itself.
-        var certificateContext = options.Tls is { } tls
-            ? SslStreamCertificateContext.Create(tls.Certificate, additionalCertificates: null, offline: true)
-            : null;
+        // Never changes a certificate store (see CertificateSlot); a renewal swaps it in place.
+        var certificateContext = options.Tls is { } tls ? new CertificateSlot(tls) : null;
 
         builder.WebHost.ConfigureKestrel(kestrel =>
         {
@@ -154,7 +149,7 @@ public sealed class CompanionServer : IAsyncDisposable
             }
         });
 
-        var server = new CompanionServer(builder.Build(), options, input, time ?? TimeProvider.System);
+        var server = new CompanionServer(builder.Build(), options, input, time ?? TimeProvider.System) { _certificate = certificateContext };
         server.ConfigurePipeline();
         return server;
     }
@@ -397,9 +392,9 @@ public sealed class CompanionServer : IAsyncDisposable
     }
 
     /// <summary>HTTPS on a listener, when a certificate is configured.</summary>
-    private static void UseTls(ListenOptions listen, SslStreamCertificateContext? certificateContext)
+    private static void UseTls(ListenOptions listen, CertificateSlot? certificate)
     {
-        if (certificateContext is null)
+        if (certificate is null)
         {
             return;
         }
@@ -408,12 +403,51 @@ public sealed class CompanionServer : IAsyncDisposable
         listen.Protocols = HttpProtocols.Http1;
         listen.UseHttps(new TlsHandshakeCallbackOptions
         {
+            // Read per handshake, so a renewed certificate is used from the next connection on (M1.7).
             OnConnection = _ => ValueTask.FromResult(new SslServerAuthenticationOptions
             {
-                ServerCertificateContext = certificateContext,
+                ServerCertificateContext = certificate.Current,
                 ApplicationProtocols = [SslApplicationProtocol.Http11],
             }),
         });
+    }
+
+    private CertificateSlot? _certificate;
+
+    /// <summary>
+    /// Serves a renewed certificate from the next TLS handshake on, without a restart: sessions already open
+    /// keep theirs. Only a certificate for the same name is accepted, since phones keep their credential per
+    /// origin. The caller keeps ownership of both certificates (the old one stays valid for open sessions).
+    /// </summary>
+    public bool ReplaceCertificate(TlsCertificate renewed)
+    {
+        if (_certificate is not { } slot || !string.Equals(slot.HostName, renewed.HostName, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        slot.Replace(renewed);
+        return true;
+    }
+
+    /// <summary>
+    /// The certificate the listeners hand out. Built offline and without extra certificates on purpose: when .NET
+    /// on Windows is handed intermediates that the offline system stores cannot complete, it adds them to the
+    /// user's "Intermediate Certification Authorities" store; this way it never changes a certificate store.
+    /// Windows' TLS stack then builds and sends the chain itself.
+    /// </summary>
+    private sealed class CertificateSlot(TlsCertificate tls)
+    {
+        private volatile SslStreamCertificateContext _current = Create(tls);
+
+        public string HostName { get; } = tls.HostName;
+
+        public SslStreamCertificateContext Current => _current;
+
+        public void Replace(TlsCertificate renewed) => _current = Create(renewed);
+
+        private static SslStreamCertificateContext Create(TlsCertificate tls) =>
+            SslStreamCertificateContext.Create(tls.Certificate, additionalCertificates: null, offline: true);
     }
 
     private static void SetCacheHeaders(StaticFileResponseContext context)

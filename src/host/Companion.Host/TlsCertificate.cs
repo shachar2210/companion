@@ -28,6 +28,8 @@ public sealed class TlsCertificate : IDisposable
 
     public DateTimeOffset NotAfter => new(Certificate.NotAfter.ToUniversalTime(), TimeSpan.Zero);
 
+    public DateTimeOffset NotBefore => new(Certificate.NotBefore.ToUniversalTime(), TimeSpan.Zero);
+
     /// <summary>Loads and checks the certificate; any problem is an <see cref="InvalidOperationException"/>.</summary>
     public static TlsCertificate Load(string certificatePath, string keyPath, DateTimeOffset now)
     {
@@ -42,6 +44,30 @@ public sealed class TlsCertificate : IDisposable
                 $"could not read the certificate and key ({ex.GetType().Name}). Check both paths and that the key belongs to the certificate.", ex);
         }
 
+        return Check(pem, now);
+    }
+
+    /// <summary>
+    /// Loads and checks a certificate chain and key held in memory (M1.7: Companion's own certificate, whose key
+    /// is kept encrypted with DPAPI and never written in plain text). Problems are <see cref="InvalidOperationException"/>s.
+    /// </summary>
+    public static TlsCertificate LoadPem(string chainPem, string keyPem, DateTimeOffset now)
+    {
+        X509Certificate2 pem;
+        try
+        {
+            pem = X509Certificate2.CreateFromPem(chainPem, keyPem);
+        }
+        catch (Exception ex) when (ex is CryptographicException or ArgumentException)
+        {
+            throw new InvalidOperationException($"the saved certificate and key don't fit together or are damaged ({ex.GetType().Name}).", ex);
+        }
+
+        return Check(pem, now);
+    }
+
+    private static TlsCertificate Check(X509Certificate2 pem, DateTimeOffset now)
+    {
         using (pem)
         {
             var hostName = SingleDnsName(pem);
