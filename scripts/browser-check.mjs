@@ -681,6 +681,116 @@ try {
     await until("document.querySelector('.actions-panel') === null", 'a second tap to close Actions')
   }
 
+  step('M1.5: the action row follows the app in front (dry run: A pretends another app is in front)')
+  {
+    const tapAt = async (expression) => {
+      const point = await evaluate(`(() => { const r = (${expression}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+      await touch('touchStart', [[point.x, point.y]])
+      await touch('touchEnd', [])
+    }
+    const rowLabels = "[...document.querySelectorAll('.context-row .row-action')].map((b) => b.textContent.trim()).join(',')"
+    const chip = "(document.querySelector('.profile-chip')?.textContent ?? '')"
+    const rowButton = (label) => `[...document.querySelectorAll('.context-row .row-action')].find((b) => b.textContent.trim() === ${JSON.stringify(label)})`
+    const inSheet = (label) => `[...document.querySelectorAll('.row-sheet button')].find((b) => b.getAttribute('aria-label') === ${JSON.stringify(label)} || b.textContent.trim().startsWith(${JSON.stringify(label)}))`
+    const clickInRowSheet = async (label) => {
+      if (!(await evaluate(`(() => { const b = ${inSheet(label)}; b?.click(); return !!b })()`))) throw new Error(`the row's sheet has no "${label}" button`)
+    }
+    // Keys from the phone pause the console's commands for 3 s (so pasted text never acts as one): an A
+    // pressed meanwhile is ignored, so press again until the dry run answers.
+    const appInFront = async (name) => {
+      const mark = host.output().length
+      for (let tries = 0; tries < 12 && !host.output().slice(mark).includes(`[dry-run] app in front: `); tries++) {
+        host.press('a')
+        await sleep(500)
+      }
+      await host.waitFor((o) => o.slice(mark).includes(`[dry-run] app in front: ${name}`), `the dry run to pretend ${name} is in front`)
+    }
+
+    await cdp('Page.navigate', { url: `${host.baseUrl}/` })
+    await until(`${statusText}.startsWith('Connected')`, 'the page connected')
+    if (!tls) {
+      if (await evaluate("document.querySelector('.context-row') !== null")) throw new Error('over HTTP there is no keyboard, so no action row')
+      pass('over HTTP the action row stays hidden (it needs the keyboard, which needs HTTPS)')
+    } else {
+      await until(`${chip} === 'GeneralAuto' && ${rowLabels} === 'Copy,Paste,Undo,Switch app,Desktop'`, 'the General row with no known app in front')
+      const padBefore = await evaluate("Math.round(document.querySelector('.touchpad').getBoundingClientRect().height)")
+
+      // Automatic: VS Code in front.
+      await appInFront('VS Code')
+      await until(`${chip} === 'VS CodeAuto' && ${rowLabels} === 'Terminal,Commands,Go to file,Source,Debug'`, 'the VS Code row')
+      if ((await evaluate("Math.round(document.querySelector('.touchpad').getBoundingClientRect().height)")) !== padBefore) throw new Error('switching profiles must not resize the touchpad')
+      await screenshot('22-row-vscode.png')
+      let mark = host.output().length
+      await tapAt(rowButton('Terminal'))
+      await host.waitFor((o) => o.slice(mark).includes('[dry-run] keyboard: 1 shortcut(s), 1 key press(es)'), 'Terminal (Ctrl+`) on the PC')
+      await tapAt("document.querySelector('.actions-toggle')")
+      await until("document.querySelector('.actions-panel') !== null && document.querySelector('.context-row') === null", 'Actions open, the row out of the way')
+      const tabs = await evaluate("[...document.querySelectorAll('.actions-panel .keyboard-more-tab')].map((b) => b.textContent.trim()).join(',')")
+      if (tabs !== 'VS Code,Shortcuts,Keys,F1–F12,Media') throw new Error(`Actions should open on the VS Code page, got ${tabs}`)
+      await tapAt("document.querySelector('.actions-toggle')")
+      await until("document.querySelector('.context-row') !== null", 'the row back after closing Actions')
+      pass('the row follows the app in front (General → VS Code) without resizing the touchpad; Terminal reaches the PC; Actions opens on the VS Code page and the row steps aside')
+
+      // Chrome in front; then lock VS Code: its actions are refused while Chrome is in front.
+      await appInFront('Chrome')
+      await until(`${chip} === 'ChromeAuto' && ${rowLabels} === '←,→,↻,Next tab,New tab,Close tab,Address,Find'`, 'the Chrome row')
+      await tapAt("document.querySelector('.profile-chip')")
+      await until("document.querySelector('.row-sheet') !== null", "the row's sheet")
+      await clickInRowSheet('VS Code')
+      await until("[...document.querySelectorAll('.profile-option')].find((b) => b.textContent.startsWith('VS Code'))?.getAttribute('aria-checked') === 'true'", 'VS Code locked')
+      await closeSettings()
+      await until(`${chip} === 'VS CodeLocked' && document.querySelector('.context-row')?.dataset.away === 'true'`, 'the locked VS Code row, marked away while Chrome is in front')
+      mark = host.output().length
+      await tapAt(rowButton('Terminal'))
+      await until("document.querySelector('.keyboard-notice')?.textContent === 'VS Code isn’t in front on the PC, so nothing was pressed.'", 'the wrong-app notice')
+      await sleep(300)
+      if (host.output().slice(mark).includes('shortcut(s)')) throw new Error('a VS Code action must not reach Chrome')
+      await screenshot('23-row-locked-away.png')
+      pass('a locked profile stays, says it is locked, and its actions are refused while another app is in front: nothing reached Chrome')
+
+      // Customize the VS Code row; it survives a restart of the app.
+      await tapAt("document.querySelector('.profile-chip')")
+      await until("document.querySelector('.row-sheet') !== null", "the row's sheet")
+      await clickInRowSheet('Remove Go to file')
+      await clickInRowSheet('Move Start or continue debugging left')
+      await clickInRowSheet('Add Stop debugging')
+      await sleep(200)
+      await screenshot('24-row-sheet.png')
+      await closeSettings()
+      await until(`${rowLabels} === 'Terminal,Commands,Debug,Source,Stop'`, 'the customized row')
+      await cdp('Page.reload', {})
+      await until(`${statusText}.startsWith('Connected') && ${chip} === 'VS CodeLocked' && ${rowLabels} === 'Terminal,Commands,Debug,Source,Stop'`, 'the customized, locked row after a restart')
+      pass('remove, move and add: the VS Code row is customized, and the row, its order and the lock survive a reload')
+
+      // Back to automatic; Ableton Live 12 has its documented metronome key.
+      await tapAt("document.querySelector('.profile-chip')")
+      await until("document.querySelector('.row-sheet') !== null", "the row's sheet")
+      await clickInRowSheet('Automatic')
+      await closeSettings()
+      await until(`${chip} === 'ChromeAuto'`, 'automatic again: Chrome')
+      await appInFront('Ableton Live 12')
+      await until(`${chip} === 'LiveAuto' && ${rowLabels} === 'Play/Stop,Record,Metronome,Undo,Redo,View'`, 'the Ableton Live row')
+      if (await evaluate(`${rowButton('Metronome')}.dataset.needsKeys !== undefined`)) throw new Error('Live 12 documents O for the metronome: it needs no setup')
+      mark = host.output().length
+      await tapAt(rowButton('Metronome'))
+      await host.waitFor((o) => o.slice(mark).includes('[dry-run] keyboard: 1 shortcut(s), 1 key press(es)'), 'the metronome key on the PC')
+      pass('back to automatic follows the PC again; Ableton Live 12 gets Play/Stop, Record, Metronome (O), Undo, Redo, View')
+
+      // Hide the row in Settings, and show it again.
+      await openSettings()
+      await evaluate("[...document.querySelectorAll('.toggle')].find((t) => t.textContent.startsWith('Actions row')).querySelector('input').click()")
+      await closeSettings()
+      await until("document.querySelector('.context-row') === null", 'the row hidden')
+      await openSettings()
+      await evaluate("[...document.querySelectorAll('.toggle')].find((t) => t.textContent.startsWith('Actions row')).querySelector('input').click()")
+      await closeSettings()
+      await until("document.querySelector('.context-row') !== null", 'the row shown again')
+      await appInFront('no known app')
+      await until(`${chip} === 'GeneralAuto'`, 'General again')
+      pass('Settings › Controls › Actions row hides the row and brings it back')
+    }
+  }
+
   step('Keyboard mode')
   // Chrome has no iPhone keyboard, so on the pages that ask for it (?fakeviewport, ?lab=layout) a
   // stand-in for visualViewport plays back the geometry the owner's iPhone reported in S2 and S2b:

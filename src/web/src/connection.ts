@@ -565,8 +565,9 @@ export class HostConnection {
     if (typeof data !== 'string') return
     const result = parseHostMessage(data)
     if (!result.ok) {
-      // Most likely a stale page talking to an updated host.
-      this.stop(result.error === 'unsupported_version' ? 'unsupported_version' : 'protocol_error')
+      // Most likely a stale page talking to an updated host: a message type this page doesn't know (such as
+      // M1.5's context.app for a page left open across the update) asks for a reload, not "something went wrong".
+      this.stop(result.error === 'unsupported_version' || result.error === 'unknown_type' ? 'unsupported_version' : 'protocol_error')
       return
     }
 

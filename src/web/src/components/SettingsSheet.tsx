@@ -3,6 +3,7 @@ import type { ConnectionSnapshot, HostConnection } from '../connection'
 import { SOURCES, THRESHOLDS, type DiagnosticSource, type Diagnostics, type DiagnosticsSnapshot } from '../diagnostics'
 import { transport } from '../environment'
 import { DEFAULT_SETTINGS, SETTING_RANGES, type Settings } from '../settings'
+import { setRowVisible, type WorkspacePrefs } from '../profiles'
 import { phase, statusLabel, tone } from '../statusTone'
 import { ConnectionHelp } from './ConnectionHelp'
 
@@ -14,9 +15,14 @@ interface SettingsSheetProps {
   connection: HostConnection
   onChange: (settings: Settings) => void
   onClose: () => void
+  /** The action row's preferences (M1.5). */
+  workspace: WorkspacePrefs
+  onWorkspaceChange: (workspace: WorkspacePrefs) => void
+  /** Opens the row's sheet (profiles and buttons). */
+  onEditRow: () => void
 }
 
-export function SettingsSheet({ settings, snapshot, diagnostics, diagnosticsSnapshot, connection, onChange, onClose }: SettingsSheetProps) {
+export function SettingsSheet({ settings, snapshot, diagnostics, diagnosticsSnapshot, connection, onChange, onClose, workspace, onWorkspaceChange, onEditRow }: SettingsSheetProps) {
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => onChange({ ...settings, [key]: value })
   const latency = snapshot.latency
 
@@ -100,6 +106,16 @@ export function SettingsSheet({ settings, snapshot, diagnostics, diagnosticsSnap
           note={MOUSE_BUTTON_NOTES[settings.mouseButtons]}
           onChange={(v) => set('mouseButtons', v)}
         />
+        <label className="toggle">
+          <span>
+            Actions row
+            <small>{location.protocol === 'https:' ? 'A few actions for the app in front on the PC, above the bottom bar.' : 'Needs the secure (HTTPS) connection.'}</small>
+          </span>
+          <input type="checkbox" checked={workspace.row} onChange={(e) => onWorkspaceChange(setRowVisible(workspace, e.target.checked))} />
+        </label>
+        <button type="button" className="text-button" onClick={onEditRow}>
+          Profiles and buttons…
+        </button>
 
         <ConnectionSection snapshot={snapshot} connection={connection} onClose={onClose} />
 

@@ -730,11 +730,13 @@ button {
   grid-auto-rows: 40px;
 }
 
-.actions-panel .keyboard-more-grid[data-page='quick'] {
+.actions-panel .keyboard-more-grid[data-page='quick'],
+.actions-panel .keyboard-more-grid[data-page='app'] {
   grid-auto-rows: 52px;
 }
 
-.actions-panel .keyboard-more-grid[data-page='quick'] .more-key {
+.actions-panel .keyboard-more-grid[data-page='quick'] .more-key,
+.actions-panel .keyboard-more-grid[data-page='app'] .more-key {
   font-size: 15px;
   font-weight: 600;
 }
@@ -772,9 +774,11 @@ button {
 }
 
 /* Settings sheet */
+/* Above everything on the page (the pad's notices included), below the camera view. */
 .sheet-backdrop {
   position: fixed;
   inset: 0;
+  z-index: 20;
   display: flex;
   align-items: flex-end;
   background: rgb(0 0 0 / 0.35);
@@ -1776,7 +1780,9 @@ button {
   grid-auto-rows: 38px;
   gap: 6px;
   align-content: start;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .more-key {
@@ -1821,6 +1827,285 @@ button {
 }
 
 /*
+ * The action row (M1.5): the profile's name on the left, then a few actions for the app in front, as
+ * keys like keyboard mode's. One slim row above the dock; more buttons scroll sideways rather than
+ * take height from the touchpad. It never animates in or out with the app in front.
+ */
+.context-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  height: 44px;
+  min-width: 0;
+}
+
+.profile-chip {
+  display: grid;
+  align-content: center;
+  justify-items: start;
+  flex: none;
+  gap: 1px;
+  min-width: 58px;
+  max-width: 84px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  text-align: start;
+}
+
+.profile-chip:active {
+  background: var(--surface-pressed);
+}
+
+.profile-chip-name {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.15;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile-chip-mode {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.1;
+  text-transform: uppercase;
+}
+
+.profile-chip[data-locked] .profile-chip-mode {
+  color: var(--accent);
+}
+
+.context-row-items {
+  display: flex;
+  flex: 1;
+  gap: 5px;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  /* Sideways only: the page itself never scrolls. */
+  touch-action: pan-x;
+}
+
+.context-row-items::-webkit-scrollbar {
+  display: none;
+}
+
+.row-action {
+  flex: 1 0 auto;
+  min-width: 46px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--key);
+  color: var(--text);
+  box-shadow: 0 1px 0 var(--key-shadow);
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color 80ms;
+}
+
+.row-action:active:not(:disabled) {
+  background: var(--key-pressed);
+}
+
+.row-action:disabled {
+  opacity: 0.4;
+}
+
+/* An action that needs the user's key first: tapping it opens the setup. */
+.row-action[data-needs-keys] {
+  border: 1px dashed var(--border);
+  background: transparent;
+  color: var(--muted);
+  box-shadow: none;
+}
+
+/* A locked profile whose app isn't in front: its app actions would be refused, so they look it. */
+.context-row[data-away] .row-action[data-app] {
+  opacity: 0.5;
+}
+
+.row-empty {
+  color: var(--accent);
+}
+
+/* The row's sheet (M1.5). */
+.profile-options {
+  display: grid;
+  margin-top: 6px;
+}
+
+.profile-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 6px 2px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  text-align: start;
+}
+
+.profile-option small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.profile-option-mark {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--border);
+  border-radius: 50%;
+}
+
+.profile-option[aria-checked='true'] .profile-option-mark {
+  border: 6px solid var(--accent);
+}
+
+.edit-profiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-top: 8px;
+}
+
+.row-list {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row-list-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 48px;
+  padding: 4px 6px 4px 12px;
+  border-radius: 12px;
+  background: var(--bg);
+}
+
+.row-list-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+}
+
+.row-list-name small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.row-list-name small[data-missing] {
+  color: var(--warn);
+}
+
+.mini-button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  min-width: 36px;
+  height: 36px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.mini-button:disabled {
+  opacity: 0.35;
+}
+
+.mini-button[aria-pressed='true'],
+.mini-button[aria-expanded='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.mini-button.remove {
+  color: var(--bad);
+}
+
+.add-group h4 {
+  margin: 18px 0 6px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.add-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.add-chip {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 14px;
+}
+
+.add-chip:active {
+  background: var(--surface-pressed);
+}
+
+.keys-editor {
+  display: grid;
+  gap: 8px;
+  margin: 6px 0 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.keys-editor .sheet-note {
+  margin: 0;
+}
+
+.keys-editor-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.keys-editor select {
+  flex: 1;
+  min-width: 96px;
+  min-height: 36px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+}
+
+/*
  * Short screens (an iPhone in landscape, M1.4): slimmer rows, so the touchpad keeps most of the height,
  * and the dock shows icons only (each button keeps its accessible name). Not while typing: the typing
  * layout sizes the rows itself.
@@ -1838,6 +2123,10 @@ button {
 
   .dock {
     height: 46px;
+  }
+
+  .context-row {
+    height: 38px;
   }
 
   .dock-label {

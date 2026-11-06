@@ -9,6 +9,8 @@ interface ActionLibraryProps {
   disabled: boolean
   /** The first page, open by default (the Actions panel's quick actions); keyboard mode has its key strip instead. */
   quick?: ActionSet
+  /** Show the keys under the first page's actions (Copy · Ctrl+C); off where rows are too short (keyboard mode). */
+  hints?: boolean
   /** A close button after the tabs (keyboard mode's sheet over the touchpad). */
   onClose?: () => void
 }
@@ -20,7 +22,7 @@ const itemKey = (item: MoreItem) => (item.kind === 'key' ? item.key : item.entry
  * optional set of quick actions above it. Every button acts on touch-down without taking the focus, so
  * in keyboard mode the iPhone keyboard stays open.
  */
-export function ActionLibrary({ keyboard, disabled, quick, onClose }: ActionLibraryProps) {
+export function ActionLibrary({ keyboard, disabled, quick, hints = true, onClose }: ActionLibraryProps) {
   // The quick actions are the first page, open by default: one tap away, and never shown twice.
   const pages = useMemo<readonly MorePage[]>(() => (quick ? [{ id: quick.id, label: quick.label, columns: 3, items: quick.items }, ...MORE_PAGES] : MORE_PAGES), [quick])
   const [pageId, setPageId] = useState(pages[0]!.id)
@@ -43,7 +45,7 @@ export function ActionLibrary({ keyboard, disabled, quick, onClose }: ActionLibr
       </div>
       <div className="keyboard-more-grid" data-page={page.id} style={{ gridTemplateColumns: `repeat(${page.columns}, minmax(0, 1fr))` }} role="tabpanel">
         {page.items.map((item) => (
-          <MoreButton key={itemKey(item)} item={item} keyboard={keyboard} disabled={disabled} hint={quick !== undefined && page.id === quick.id} />
+          <MoreButton key={itemKey(item)} item={item} keyboard={keyboard} disabled={disabled} hint={hints && quick !== undefined && page.id === quick.id} />
         ))}
       </div>
     </>

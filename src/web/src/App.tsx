@@ -3,8 +3,10 @@ import { flushSync } from 'react-dom'
 import { ActionsPanel } from './components/ActionsPanel'
 import { ButtonBar } from './components/ButtonBar'
 import { ConnectionPanel } from './components/ConnectionPanel'
+import { ContextRow } from './components/ContextRow'
 import { Dock, type PanelKind } from './components/Dock'
 import { KeyboardPanel } from './components/KeyboardPanel'
+import { RowSheet } from './components/RowSheet'
 import { SettingsSheet } from './components/SettingsSheet'
 import { StatusBar } from './components/StatusBar'
 import { Touchpad, type TouchpadActions } from './components/Touchpad'
@@ -12,6 +14,8 @@ import { TransferSheet, type TransferTab } from './components/TransferSheet'
 import type { HostConnection } from './connection'
 import { startFrameMonitor, type Diagnostics } from './diagnostics'
 import { KeyboardController, type KeyboardTimers } from './keyboardController'
+import { quickActions } from './keyboardUi'
+import { activeProfile, loadPrefs, profilePage, rememberVersion, savePrefs, versionFor, type WorkspacePrefs } from './profiles'
 import { loadSettings, saveSettings, type Settings } from './settings'
 
 // The labs (development only: ?lab for S2, ?lab=layout for S2b) load on demand, so the normal page
@@ -38,6 +42,9 @@ export function App({ connection, diagnostics, lab }: { connection: HostConnecti
   const diagnosticsSnapshot = useSyncExternalStore(diagnostics.subscribe, diagnostics.getSnapshot)
   const [settings, setSettings] = useState<Settings>(loadSettings)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  // The action row's profiles and the user's changes (M1.5): kept on this phone, restored on the next launch.
+  const [workspace, setWorkspace] = useState<WorkspacePrefs>(loadPrefs)
+  const [rowSheet, setRowSheet] = useState<{ focus?: string } | null>(null)
   const [panel, setPanel] = useState<PanelKind | null>(null)
   const [transferTab, setTransferTab] = useState<TransferTab>('from-pc')
   // Text for the PC survives closing the panel, but lives only in memory: never stored.
@@ -70,6 +77,31 @@ export function App({ connection, diagnostics, lab }: { connection: HostConnecti
     setWasReady(ready)
     if (!ready) setDragLocked(false)
   }
+
+  const changeWorkspace = useCallback((next: WorkspacePrefs) => {
+    setWorkspace(next)
+    savePrefs(next)
+  }, [])
+
+  // Ableton Live's version decides some of its keys; remember it for a locked row while Live is in the background.
+  const workspaceRef = useRef(workspace)
+  useEffect(() => {
+    workspaceRef.current = workspace
+  })
+  useEffect(
+    () =>
+      connection.subscribe(() => {
+        const next = rememberVersion(workspaceRef.current, connection.getSnapshot().foreground)
+        if (next !== workspaceRef.current) changeWorkspace(next)
+      }),
+    [connection, changeWorkspace],
+  )
+
+  const active = activeProfile(workspace, snapshot.foreground)
+  const appPage = profilePage(workspace, active.profile, versionFor(active.profile.app, workspace, snapshot.foreground))
+  const actionsPage = useMemo(() => appPage ?? quickActions(), [appPage])
+  // The row needs the keyboard, which only HTTPS has: over the development transport it never shows.
+  const showRow = !lab && panel === null && workspace.row && location.protocol === 'https:'
 
   useEffect(() => {
     connection.setDiagnostics(settings.diagnostics)
@@ -171,7 +203,7 @@ export function App({ connection, diagnostics, lab }: { connection: HostConnecti
       {lab ? (
         <Suspense fallback={null}>{lab === 'layout' ? <LayoutLab connection={connection} /> : <LabPanel connection={connection} />}</Suspense>
       ) : panel === 'keyboard' ? (
-        <KeyboardPanel connection={connection} keyboard={keyboard} padArea={padArea} fieldRef={composeField} onDone={closePanel} />
+        <KeyboardPanel connection={connection} keyboard={keyboard} padArea={padArea} fieldRef={composeField} onDone={closePanel} appPage={appPage} />
       ) : panel === 'transfer' ? (
         <TransferSheet
           connection={connection}
@@ -182,10 +214,11 @@ export function App({ connection, diagnostics, lab }: { connection: HostConnecti
           onClose={closePanel}
         />
       ) : panel === 'actions' ? (
-        <ActionsPanel connection={connection} keyboard={keyboard} padArea={padArea} />
+        <ActionsPanel connection={connection} keyboard={keyboard} padArea={padArea} page={actionsPage} />
       ) : settings.mouseButtons === 'large' ? (
         <ButtonBar connection={connection} enabled={ready} dragLocked={dragLocked} onDragLockChange={changeDragLock} />
       ) : null}
+      {showRow && <ContextRow connection={connection} keyboard={keyboard} prefs={workspace} padArea={padArea} onEdit={(focus) => setRowSheet(focus ? { focus } : {})} />}
       {!lab && (
         <Dock
           panel={panel}
@@ -206,8 +239,15 @@ export function App({ connection, diagnostics, lab }: { connection: HostConnecti
           connection={connection}
           onChange={changeSettings}
           onClose={() => setSettingsOpen(false)}
+          workspace={workspace}
+          onWorkspaceChange={changeWorkspace}
+          onEditRow={() => {
+            setSettingsOpen(false)
+            setRowSheet({})
+          }}
         />
       )}
+      {rowSheet && <RowSheet prefs={workspace} foreground={snapshot.foreground} focus={rowSheet.focus} onChange={changeWorkspace} onClose={() => setRowSheet(null)} />}
     </div>
   )
 }

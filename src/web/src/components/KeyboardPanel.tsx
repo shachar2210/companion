@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } fro
 import { createPortal } from 'react-dom'
 import type { HostConnection } from '../connection'
 import type { KeyboardController } from '../keyboardController'
-import { HOLD_MS, STRIP, availability, placeholder, type StripItem } from '../keyboardUi'
+import { HOLD_MS, STRIP, availability, placeholder, type ActionSet, type StripItem } from '../keyboardUi'
 import type { LatchState } from '../modifiers'
 import { tone } from '../statusTone'
 import { useTypingLayout } from '../useTypingLayout'
@@ -25,6 +25,8 @@ interface KeyboardPanelProps {
   fieldRef: RefObject<HTMLTextAreaElement | null>
   /** Back to the touchpad: keyboard mode ends. */
   onDone: () => void
+  /** The active profile's app actions (M1.5), first in the More sheet; null for General. */
+  appPage: ActionSet | null
 }
 
 /**
@@ -34,7 +36,7 @@ interface KeyboardPanelProps {
  * (useTypingLayout). Every button acts on touch-down and cancels it, so it never takes the field's
  * focus and the keyboard stays open (verified on the owner's iPhone in S2 and S2b).
  */
-export function KeyboardPanel({ connection, keyboard, padArea, fieldRef, onDone }: KeyboardPanelProps) {
+export function KeyboardPanel({ connection, keyboard, padArea, fieldRef, onDone, appPage }: KeyboardPanelProps) {
   const snapshot = useSyncExternalStore(connection.subscribe, connection.getSnapshot)
   const state = useSyncExternalStore(keyboard.subscribe, keyboard.getSnapshot)
   const store = useTypingLayout(undefined, TYPING_OPTIONS)
@@ -138,7 +140,7 @@ export function KeyboardPanel({ connection, keyboard, padArea, fieldRef, onDone 
         more &&
         createPortal(
           <div className="keyboard-more" role="dialog" aria-label="More keys and shortcuts">
-            <ActionLibrary keyboard={keyboard} disabled={disabled} onClose={() => setMore(false)} />
+            <ActionLibrary keyboard={keyboard} disabled={disabled} quick={appPage ?? undefined} hints={false} onClose={() => setMore(false)} />
           </div>,
           padArea,
         )}

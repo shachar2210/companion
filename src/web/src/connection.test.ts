@@ -190,6 +190,15 @@ describe('pairing and authentication', () => {
     t.socket().receive({ v: 2, type: 'pong', t: 1 })
     expect(t.status()).toEqual({ kind: 'stopped', reason: 'unsupported_version' })
   })
+
+  it('asks for a reload when an updated host sends a message type this page doesn’t know (M1.5)', () => {
+    const t = ready()
+    t.socket().receive({ type: 'something.newer', x: 1 })
+    expect(t.status()).toEqual({ kind: 'stopped', reason: 'unsupported_version' })
+    const broken = ready()
+    broken.socket().receive({ type: 'input.ack', seq: 'x' })
+    expect(broken.status()).toEqual({ kind: 'stopped', reason: 'protocol_error' })
+  })
 })
 
 describe('pairing from inside the app (M1.3)', () => {

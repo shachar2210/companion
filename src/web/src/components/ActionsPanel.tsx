@@ -1,7 +1,7 @@
-import { useMemo, useSyncExternalStore } from 'react'
+import { useSyncExternalStore } from 'react'
 import type { HostConnection } from '../connection'
 import type { KeyboardController } from '../keyboardController'
-import { actionsUnavailable, availability, quickActions } from '../keyboardUi'
+import { actionsUnavailable, availability, type ActionSet } from '../keyboardUi'
 import { ActionLibrary, KeyboardNotice } from './ActionLibrary'
 
 interface ActionsPanelProps {
@@ -9,6 +9,11 @@ interface ActionsPanelProps {
   keyboard: KeyboardController
   /** The touchpad's area: notices appear over it. */
   padArea: HTMLElement | null
+  /**
+   * The first page: the active profile's app actions (all of them, M1.5), or the general quick actions.
+   * The row above the dock holds the user's pick of these; it is hidden while this panel is open.
+   */
+  page: ActionSet
 }
 
 /**
@@ -18,16 +23,15 @@ interface ActionsPanelProps {
  * moving text to or from this phone is Transfer's job (M1.4 keeps the two apart: the quick actions
  * show their shortcut, e.g. Copy · Ctrl+C).
  */
-export function ActionsPanel({ connection, keyboard, padArea }: ActionsPanelProps) {
+export function ActionsPanel({ connection, keyboard, padArea, page }: ActionsPanelProps) {
   const snapshot = useSyncExternalStore(connection.subscribe, connection.getSnapshot)
   const status = snapshot.status
   const ready = status.kind === 'ready'
   const problem = actionsUnavailable(availability(ready, ready && status.secure, ready && status.features.includes('keyboard')))
-  const quick = useMemo(() => quickActions(), [])
   return (
     <section className="actions-panel" aria-label="Actions" data-disabled={problem ? true : undefined}>
       {problem && <p className="actions-note">{problem}</p>}
-      <ActionLibrary keyboard={keyboard} disabled={problem !== null} quick={quick} />
+      <ActionLibrary keyboard={keyboard} disabled={problem !== null} quick={page} />
       <KeyboardNotice keyboard={keyboard} padArea={padArea} />
     </section>
   )
