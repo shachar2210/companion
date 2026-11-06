@@ -71,7 +71,7 @@ describe('protocol v1 contract (src/shared/protocol/fixtures/protocol-v1.json)',
         expect(rule.feature, type).toBeNull()
       }
     }
-    expect(fixtures.features.implemented).toEqual(['keyboard', 'clipboard'])
+    expect(fixtures.features.implemented).toEqual(['keyboard', 'clipboard', 'context'])
   })
 
   it('agrees on the transfer limits', () => {

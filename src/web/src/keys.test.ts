@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import catalog from '../../shared/actions/catalog-v1.json'
 import fixtures from '../../shared/protocol/fixtures/protocol-v1.json'
 import { CATALOG, CATALOG_GROUPS, catalogEntry, catalogGroup } from './actions'
+import { isAppId } from './protocol'
 import {
   KEYBOARD_ERRORS,
   KEY_NAMES,
@@ -61,7 +62,11 @@ describe('keyboard contract (protocol fixtures, "keyboard")', () => {
   it('refuses every action the host refuses for its content', () => {
     const invalid = cases('invalid', 'action.run').filter((c) => typeof c.message.seq === 'number')
     expect(invalid.length).toBeGreaterThan(8)
-    for (const { name, message } of invalid) expect(isAction(message.action), name).toBe(false)
+    // M1.5: a valid action with an invalid app is refused for its app, which the page never sends.
+    for (const { name, message } of invalid) {
+      if ('app' in message) expect(isAppId(message.app), name).toBe(false)
+      else expect(isAction(message.action), name).toBe(false)
+    }
   })
 
   it('agrees with the host on keys and modifiers in input.key and input.key_hold', () => {
@@ -175,9 +180,15 @@ describe('typing text', () => {
 })
 
 describe('built-in actions (src/shared/actions/catalog-v1.json)', () => {
-  it('offers every entry, each one an action the host accepts', () => {
+  it('offers every entry, each one an action the host accepts or one the user sets the keys for', () => {
     expect(CATALOG).toHaveLength(catalog.actions.length)
-    for (const entry of CATALOG) expect(isAction(entry.action), entry.id).toBe(true)
+    for (const entry of CATALOG) {
+      if (entry.action === null) expect(entry.configurable, entry.id).toBe(true)
+      else expect(isAction(entry.action), entry.id).toBe(true)
+    }
+    expect(catalogEntry('ableton-tap-tempo')).toMatchObject({ app: 'ableton', action: null, configurable: true })
+    expect(catalogEntry('ableton-metronome')).toMatchObject({ app: 'ableton', action: { kind: 'keys', chords: [['KeyO']] }, configurable: true, since: 12 })
+    expect(catalogEntry('vscode-terminal')).toMatchObject({ app: 'vscode', short: 'Terminal', configurable: false })
   })
 
   it('has unique ids and known groups', () => {

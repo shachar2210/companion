@@ -10,7 +10,7 @@ export const MAX_CHORDS = 4
 export const MAX_CONTEXT = 2147483647
 
 /** input.refused codes: never the text or key. */
-export const KEYBOARD_ERRORS = ['modifier_held', 'elevated_target', 'no_target', 'input_failed', 'context_changed'] as const
+export const KEYBOARD_ERRORS = ['modifier_held', 'elevated_target', 'no_target', 'input_failed', 'context_changed', 'wrong_app'] as const
 export type KeyboardError = (typeof KEYBOARD_ERRORS)[number]
 
 /** Modifiers in the order the host presses them (released in reverse). */

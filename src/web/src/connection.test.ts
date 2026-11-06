@@ -709,6 +709,69 @@ describe('heartbeat and reconnection', () => {
   })
 })
 
+describe('the app in front (M1.5)', () => {
+  const session = (features: string[]) => ({ type: 'session.ready', sessionId: 's1', hostName: 'PC', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000, secure: true, features })
+  function contextReady(features = ['clipboard', 'context', 'keyboard']) {
+    const t = setup({ paired: true })
+    t.connection.start()
+    t.socket().open()
+    t.socket().receive(session(features))
+    t.socket().sent.length = 0
+    return t
+  }
+
+  it('hears which known app is in front, with Live’s version, and nothing else', () => {
+    const t = contextReady()
+    expect(t.connection.getSnapshot().foreground).toBeNull()
+    t.socket().receive({ type: 'context.app', app: 'ableton', version: 12 })
+    expect(t.connection.getSnapshot().foreground).toEqual({ app: 'ableton', version: 12 })
+    t.socket().receive({ type: 'context.app', app: 'vscode', version: 3 })
+    expect(t.connection.getSnapshot().foreground).toEqual({ app: 'vscode' })
+    t.socket().receive({ type: 'context.app', app: 'figma' }) // A newer PC's app: no known app here.
+    expect(t.connection.getSnapshot().foreground).toEqual({ app: null })
+    t.socket().receive({ type: 'context.app', app: null })
+    expect(t.connection.getSnapshot().foreground).toEqual({ app: null })
+  })
+
+  it('ignores app information without the context feature, and forgets it when the session ends', () => {
+    const plain = contextReady(['clipboard', 'keyboard'])
+    plain.socket().receive({ type: 'context.app', app: 'chrome' })
+    expect(plain.connection.getSnapshot().foreground).toBeNull()
+
+    const t = contextReady()
+    t.socket().receive({ type: 'context.app', app: 'chrome' })
+    t.socket().serverClose(1006)
+    expect(t.connection.getSnapshot().foreground).toBeNull()
+    vi.advanceTimersByTime(250)
+    t.socket().open()
+    t.socket().receive(session(['clipboard', 'context', 'keyboard']))
+    expect(t.connection.getSnapshot().foreground).toBeNull() // Until the new session says what is in front.
+  })
+
+  it('sends an app action with its app, and only with the context feature', () => {
+    const t = contextReady()
+    const seq = t.connection.runAction({ kind: 'keys', chords: [['ctrl', 'Backquote']] }, 'vscode')
+    expect(t.socket().sent).toEqual([{ v: 1, type: 'action.run', seq, action: { kind: 'keys', chords: [['ctrl', 'Backquote']] }, app: 'vscode' }])
+    t.connection.runAction({ kind: 'keys', chords: [['ctrl', 'KeyC']] })
+    expect(t.socket().sent.at(-1)).not.toHaveProperty('app')
+
+    const plain = contextReady(['clipboard', 'keyboard'])
+    expect(plain.connection.runAction({ kind: 'keys', chords: [['Space']] }, 'ableton')).toBeNull()
+    expect(plain.connection.runAction({ kind: 'keys', chords: [['Space']] }, 'notepad' as 'vscode')).toBeNull()
+    expect(plain.socket().sent).toEqual([])
+  })
+
+  it('never sends an app action while disconnected, so nothing replays after reconnecting', () => {
+    const t = contextReady()
+    t.socket().serverClose(1006)
+    expect(t.connection.runAction({ kind: 'keys', chords: [['Space']] }, 'ableton')).toBeNull()
+    vi.advanceTimersByTime(250)
+    t.socket().open()
+    t.socket().receive(session(['clipboard', 'context', 'keyboard']))
+    expect(t.socket().types()).toEqual(['auth.request'])
+  })
+})
+
 describe('keyboard (M1.2)', () => {
   /** A ready session over HTTPS whose host granted the keyboard. */
   function keyboardReady() {

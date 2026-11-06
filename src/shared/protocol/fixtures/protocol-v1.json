@@ -14,9 +14,9 @@
     "transfer": { "burst": 256, "perSecond": 128, "whenExceeded": "close" }
   },
   "features": {
-    "$comment": "Feature names that session.ready may grant. The host grants them only over TLS, to a device paired over TLS, from this PC or an approved network. 'clipboard' (M1.1) covers text transfer both ways. 'keyboard' (M1.2) covers input.text, input.key, input.key_hold and action.run.",
-    "known": ["keyboard", "clipboard"],
-    "implemented": ["keyboard", "clipboard"]
+    "$comment": "Feature names that session.ready may grant. The host grants them only over TLS, to a device paired over TLS, from this PC or an approved network. 'clipboard' (M1.1) covers text transfer both ways. 'keyboard' (M1.2) covers input.text, input.key, input.key_hold and action.run. 'context' (M1.5) covers context.app and action.run with 'app'; only a host that can tell which app is in front offers it.",
+    "known": ["keyboard", "clipboard", "context"],
+    "implemented": ["keyboard", "clipboard", "context"]
   },
   "clientMessageTypes": {
     "$comment": "Every client-to-host type: its rate budget, largest size in UTF-8 bytes, and the feature a session needs to send it (null = always allowed once authenticated). Messages needing a feature the session lacks close it with 4009.",
@@ -58,7 +58,24 @@
     "modifiers": ["ctrl", "alt", "shift", "win"],
     "keys": ["KeyA", "KeyB", "KeyC", "KeyD", "KeyE", "KeyF", "KeyG", "KeyH", "KeyI", "KeyJ", "KeyK", "KeyL", "KeyM", "KeyN", "KeyO", "KeyP", "KeyQ", "KeyR", "KeyS", "KeyT", "KeyU", "KeyV", "KeyW", "KeyX", "KeyY", "KeyZ", "Digit0", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "F13", "F14", "F15", "F16", "F17", "F18", "F19", "F20", "F21", "F22", "F23", "F24", "Enter", "Tab", "Space", "Backspace", "Delete", "Escape", "Insert", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown", "PrintScreen", "ContextMenu", "Minus", "Equal", "BracketLeft", "BracketRight", "Backslash", "Semicolon", "Quote", "Backquote", "Comma", "Period", "Slash", "MediaPlayPause", "MediaTrackNext", "MediaTrackPrevious", "MediaStop", "AudioVolumeUp", "AudioVolumeDown", "AudioVolumeMute"],
     "maxContext": 2147483647,
-    "errors": ["modifier_held", "elevated_target", "no_target", "input_failed", "context_changed"]
+    "errors": ["modifier_held", "elevated_target", "no_target", "input_failed", "context_changed", "wrong_app"]
+  },
+  "context": {
+    "$comment": "M1.5: which known app is in front on the PC, for the phone's action row. The host identifies apps by the program's file name only (never a window title, document, path or URL) and sends context.app {app, version?} to a session with the 'context' feature: once after session.ready, then when the app in front settles on another (debounced). 'app' is one of 'apps' or null; a page that doesn't know an app treats it as null. 'version' is Ableton Live's major version when the program name says it. action.run may carry 'app' (one of 'apps'): it then also needs the 'context' feature (actionRunApp), and the host presses nothing unless that app owns the foreground window at that moment (input.refused 'wrong_app'). 'images' are examples of how the host identifies programs.",
+    "apps": ["vscode", "chrome", "ableton"],
+    "actionRunApp": { "feature": "context" },
+    "images": [
+      { "image": "C:\\Users\\someone\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe", "app": "vscode" },
+      { "image": "Code - Insiders.exe", "app": "vscode" },
+      { "image": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", "app": "chrome" },
+      { "image": "C:\\ProgramData\\Ableton\\Live 12 Suite\\Program\\Ableton Live 12 Suite.exe", "app": "ableton", "version": 12 },
+      { "image": "Ableton Live 11 Lite.exe", "app": "ableton", "version": 11 },
+      { "image": "Ableton Index.exe", "app": null },
+      { "image": "chrome.exe.old", "app": null },
+      { "image": "msedge.exe", "app": null },
+      { "image": "notepad.exe", "app": null },
+      { "image": "", "app": null }
+    ]
   },
   "pairing": {
     "$comment": "pair.request carries exactly one of 'token' (from the QR code) or 'code' (the codeDigits ASCII digits shown on the PC, for typing). Both redeem the same single-use, short-lived ticket, and either way the PC user approves the request. After maxCodeAttempts wrong codes the ticket is withdrawn until the PC shows a new one; a wrong token or code closes with pairingInvalid. The optional 'replaces' proves the client's earlier credential (deviceId and secret, as in auth.request): on approval the host replaces that device instead of adding one, so pairing the same client again leaves no orphaned record. A 'replaces' that doesn't verify is ignored, never reported.",
@@ -129,7 +146,9 @@
       { "name": "release alt", "message": { "v": 1, "type": "input.key_hold", "seq": 141, "key": "alt", "state": "up" } },
       { "name": "a two-chord keys action", "message": { "v": 1, "type": "action.run", "seq": 150, "action": { "kind": "keys", "chords": [["ctrl", "KeyK"], ["ctrl", "KeyC"]] } } },
       { "name": "a keys action of a modifier alone (Start)", "message": { "v": 1, "type": "action.run", "seq": 151, "action": { "kind": "keys", "chords": [["win"]] } } },
-      { "name": "a keys action of a key alone, at the chord limit", "message": { "v": 1, "type": "action.run", "seq": 152, "action": { "kind": "keys", "chords": [["Escape"], ["ctrl", "shift", "Escape"], ["AudioVolumeUp"], ["alt", "Tab"]] } } }
+      { "name": "a keys action of a key alone, at the chord limit", "message": { "v": 1, "type": "action.run", "seq": 152, "action": { "kind": "keys", "chords": [["Escape"], ["ctrl", "shift", "Escape"], ["AudioVolumeUp"], ["alt", "Tab"]] } } },
+      { "name": "a keys action meant for one app", "message": { "v": 1, "type": "action.run", "seq": 153, "action": { "kind": "keys", "chords": [["ctrl", "Backquote"]] }, "app": "vscode" } },
+      { "name": "a keys action for Ableton Live", "message": { "v": 1, "type": "action.run", "seq": 154, "action": { "kind": "keys", "chords": [["Space"]] }, "app": "ableton" } }
     ],
     "invalid": [
       { "name": "malformed JSON", "raw": "{\"v\":1,\"type\":", "error": "malformed" },
@@ -235,7 +254,11 @@
       { "name": "a chord with the same modifier twice", "raw": "{\"v\":1,\"type\":\"action.run\",\"seq\":1,\"action\":{\"kind\":\"keys\",\"chords\":[[\"ctrl\",\"ctrl\",\"KeyC\"]]}}", "error": "invalid_field" },
       { "name": "a chord with an unknown name", "raw": "{\"v\":1,\"type\":\"action.run\",\"seq\":1,\"action\":{\"kind\":\"keys\",\"chords\":[[\"ctrl\",\"Hyper\"]]}}", "error": "invalid_field" },
       { "name": "a chord nested one level too deep", "raw": "{\"v\":1,\"type\":\"action.run\",\"seq\":1,\"action\":{\"kind\":\"keys\",\"chords\":[[[\"ctrl\",\"KeyC\"]]]}}", "error": "malformed" },
-      { "name": "an action without seq", "raw": "{\"v\":1,\"type\":\"action.run\",\"action\":{\"kind\":\"keys\",\"chords\":[[\"ctrl\",\"KeyC\"]]}}", "error": "invalid_field" }
+      { "name": "an action without seq", "raw": "{\"v\":1,\"type\":\"action.run\",\"action\":{\"kind\":\"keys\",\"chords\":[[\"ctrl\",\"KeyC\"]]}}", "error": "invalid_field" },
+      { "name": "an action for an unknown app", "raw": "{\"v\":1,\"type\":\"action.run\",\"seq\":1,\"action\":{\"kind\":\"keys\",\"chords\":[[\"ctrl\",\"KeyT\"]]},\"app\":\"notepad\"}", "error": "invalid_field" },
+      { "name": "an action whose app is null", "raw": "{\"v\":1,\"type\":\"action.run\",\"seq\":1,\"action\":{\"kind\":\"keys\",\"chords\":[[\"ctrl\",\"KeyT\"]]},\"app\":null}", "error": "invalid_field" },
+      { "name": "an action whose app is a number", "raw": "{\"v\":1,\"type\":\"action.run\",\"seq\":1,\"action\":{\"kind\":\"keys\",\"chords\":[[\"ctrl\",\"KeyT\"]]},\"app\":3}", "error": "invalid_field" },
+      { "name": "an action whose app differs in case", "raw": "{\"v\":1,\"type\":\"action.run\",\"seq\":1,\"action\":{\"kind\":\"keys\",\"chords\":[[\"ctrl\",\"KeyT\"]]},\"app\":\"Chrome\"}", "error": "invalid_field" }
     ]
   },
   "hostToClient": {
@@ -254,7 +277,12 @@
       { "name": "paste delivered with a warning", "message": { "v": 1, "type": "transfer.result", "id": "t2", "ok": true, "warning": "elevated_target" } },
       { "name": "keyboard input refused", "message": { "v": 1, "type": "input.refused", "seq": 121, "error": "elevated_target" } },
       { "name": "an edit of a closed context refused", "message": { "v": 1, "type": "input.refused", "seq": 122, "error": "context_changed" } },
-      { "name": "keyboard input applied", "message": { "v": 1, "type": "input.ack", "seq": 120 } }
+      { "name": "keyboard input applied", "message": { "v": 1, "type": "input.ack", "seq": 120 } },
+      { "name": "VS Code in front", "message": { "v": 1, "type": "context.app", "app": "vscode" } },
+      { "name": "Ableton Live 12 in front", "message": { "v": 1, "type": "context.app", "app": "ableton", "version": 12 } },
+      { "name": "no known app in front", "message": { "v": 1, "type": "context.app", "app": null } },
+      { "name": "an app this page does not know yet", "message": { "v": 1, "type": "context.app", "app": "figma" } },
+      { "name": "an action refused because its app is not in front", "message": { "v": 1, "type": "input.refused", "seq": 153, "error": "wrong_app" } }
     ],
     "invalid": [
       { "name": "malformed JSON", "raw": "{", "error": "malformed" },
@@ -279,7 +307,11 @@
       { "name": "input refusal without seq", "raw": "{\"v\":1,\"type\":\"input.refused\",\"error\":\"no_target\"}", "error": "invalid_field" },
       { "name": "input refusal with a non-string error", "raw": "{\"v\":1,\"type\":\"input.refused\",\"seq\":1,\"error\":3}", "error": "invalid_field" },
       { "name": "input acknowledgement without seq", "raw": "{\"v\":1,\"type\":\"input.ack\"}", "error": "invalid_field" },
-      { "name": "input acknowledgement with a fractional seq", "raw": "{\"v\":1,\"type\":\"input.ack\",\"seq\":1.5}", "error": "invalid_field" }
+      { "name": "input acknowledgement with a fractional seq", "raw": "{\"v\":1,\"type\":\"input.ack\",\"seq\":1.5}", "error": "invalid_field" },
+      { "name": "app context without app", "raw": "{\"v\":1,\"type\":\"context.app\"}", "error": "invalid_field" },
+      { "name": "app context with a numeric app", "raw": "{\"v\":1,\"type\":\"context.app\",\"app\":7}", "error": "invalid_field" },
+      { "name": "app context with a fractional version", "raw": "{\"v\":1,\"type\":\"context.app\",\"app\":\"ableton\",\"version\":12.5}", "error": "invalid_field" },
+      { "name": "app context with a string version", "raw": "{\"v\":1,\"type\":\"context.app\",\"app\":\"ableton\",\"version\":\"12\"}", "error": "invalid_field" }
     ]
   }
 }

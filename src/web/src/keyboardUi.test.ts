@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CATALOG } from './actions'
+import { generalEntries } from './actions'
 import { KEYBOARD_ERRORS, MODIFIERS, isAction, isKeyName } from './keys'
 import { MORE_PAGES, STRIP, availability, noticeText, placeholder } from './keyboardUi'
 import { TYPING_METRICS } from './viewport'
@@ -19,11 +19,14 @@ describe('the key strip', () => {
 describe('the More sheet', () => {
   it('offers every catalog shortcut, valid keys and F1-F12', () => {
     const actions = MORE_PAGES.flatMap((page) => page.items.flatMap((item) => (item.kind === 'action' ? [item.entry.id] : [])))
-    expect(actions.sort()).toEqual(CATALOG.map((entry) => entry.id).sort())
+    expect(actions.sort()).toEqual(generalEntries().map((entry) => entry.id).sort())
     for (const page of MORE_PAGES) {
       for (const item of page.items) {
         if (item.kind === 'key') expect(isKeyName(item.key), item.label).toBe(true)
-        else expect(isAction(item.entry.action), item.entry.id).toBe(true)
+        else {
+          expect(isAction(item.action), item.entry.id).toBe(true)
+          expect(item.app, item.entry.id).toBeUndefined() // App actions live in their app's page and row (M1.5).
+        }
       }
     }
     expect(MORE_PAGES.find((page) => page.id === 'function')!.items.map((item) => item.label)).toEqual(Array.from({ length: 12 }, (_, i) => `F${i + 1}`))

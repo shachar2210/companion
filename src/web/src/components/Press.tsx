@@ -61,13 +61,16 @@ export function MoreButton({ item, keyboard, disabled, hint = false }: { item: M
   if (item.kind === 'key') {
     return <KeyButton keyName={item.key} label={item.label} name={item.label} repeat={item.repeat} keyboard={keyboard} disabled={disabled} className="more-key" />
   }
-  const shortcut = hint ? shortcutHint(item.entry.action) : null
+  const action = item.action
+  const shortcut = hint && action ? shortcutHint(action) : null
   return (
     <Press
       className={shortcut ? 'more-key more-action has-hint' : 'more-key more-action'}
       label={shortcut ? `${item.entry.label}, ${shortcut}` : item.entry.label}
-      disabled={disabled}
-      onDown={() => keyboard.runAction(item.entry.action)}
+      disabled={disabled || action === null}
+      onDown={() => {
+        if (action) keyboard.runAction(action, item.app)
+      }}
     >
       <span className="more-label">{item.label}</span>
       {shortcut && (

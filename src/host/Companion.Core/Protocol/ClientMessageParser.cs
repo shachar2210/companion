@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Companion.Core.Actions;
+using Companion.Core.Context;
 using Companion.Core.Input;
 using Companion.Core.Keyboard;
 
@@ -113,7 +114,7 @@ public static class ClientMessageParser
                 "input.key" => new KeyMessage(
                     fields.Seq(), fields.Choice("key", KeyTable.Keys), fields.ModifierList("mods"), fields.OptionalInteger("repeat", 1, 1, KeyTable.MaxRepeat)),
                 "input.key_hold" => new KeyHoldMessage(fields.Seq(), fields.Choice("key", KeyTable.ModifierNames), fields.Choice("state", States)),
-                "action.run" => new ActionRunMessage(fields.Seq(), fields.Action("action")),
+                "action.run" => new ActionRunMessage(fields.Seq(), fields.Action("action"), fields.OptionalApp("app")),
                 "transfer.text" => TransferText(fields),
                 "transfer.ack" => new TransferAckMessage(fields.TransferId(), fields.Integer("part", 0, ProtocolConstants.MaxTransferParts - 1)),
                 "transfer.cancel" => new TransferCancelMessage(fields.TransferId()),
@@ -288,6 +289,25 @@ public static class ClientMessageParser
             }
 
             return Fail<T>($"'{name}' has an unsupported value");
+        }
+
+        /// <summary>
+        /// The app an action is meant for (M1.5): absent, or one of <see cref="KnownApps.All"/>. Anything else
+        /// (another string, null, a number) is invalid rather than ignored, so a typo never drops the app check.
+        /// </summary>
+        public string? OptionalApp(string name)
+        {
+            if (!root.TryGetProperty(name, out var element))
+            {
+                return null;
+            }
+
+            if (element.ValueKind == JsonValueKind.String && TryGetString(element, out var text) && KnownApps.All.Contains(text, StringComparer.Ordinal))
+            {
+                return text;
+            }
+
+            return Fail<string?>($"'{name}' must be a known app");
         }
 
         /// <summary>Opaque base64url credential (pairing token, device id or secret).</summary>

@@ -72,6 +72,17 @@ public sealed record InputRefusedMessage(long Seq, string Error) : HostMessage("
 /// </summary>
 public sealed record InputAckMessage(long Seq) : HostMessage("input.ack");
 
+/// <summary>
+/// The known app in front on the PC (M1.5, <c>context.app</c>): one of the fixtures' <c>context.apps</c>, or null
+/// for anything else. Only sessions with the <c>context</c> feature get it: once after <c>session.ready</c>, then
+/// when the app in front settles on another. Never a window title, document, path or URL.
+/// </summary>
+/// <param name="App">The app id, or null (no known app in front).</param>
+/// <param name="AppVersion">For Ableton Live, its major version when the program name says it (wire name <c>version</c>).</param>
+public sealed record ContextAppMessage(
+    string? App,
+    [property: JsonPropertyName("version"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? AppVersion = null) : HostMessage("context.app");
+
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(PairPendingMessage))]
 [JsonSerializable(typeof(PairApprovedMessage))]
@@ -81,4 +92,5 @@ public sealed record InputAckMessage(long Seq) : HostMessage("input.ack");
 [JsonSerializable(typeof(TransferResultMessage))]
 [JsonSerializable(typeof(InputRefusedMessage))]
 [JsonSerializable(typeof(InputAckMessage))]
+[JsonSerializable(typeof(ContextAppMessage))]
 public sealed partial class HostMessageJsonContext : JsonSerializerContext;

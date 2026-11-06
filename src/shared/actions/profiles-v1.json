@@ -1,0 +1,16 @@
+{
+  "$comment": "Built-in profiles (M1.5): the phone's action row for each known app (protocol fixtures context.apps) and the General profile for anything else. 'row' lists catalog-v1.json ids in order: the defaults a new user sees; customization is per phone and never edits this file. A profile's own row holds its app's actions and app-less (general) ones, never another app's. Shared by the C# and TypeScript tests.",
+  "version": 1,
+  "rowLimit": 10,
+  "apps": [
+    { "id": "vscode", "name": "VS Code" },
+    { "id": "chrome", "name": "Chrome" },
+    { "id": "ableton", "name": "Ableton Live" }
+  ],
+  "profiles": [
+    { "id": "general", "name": "General", "app": null, "row": ["copy", "paste", "undo", "switch-app", "show-desktop"] },
+    { "id": "vscode", "name": "VS Code", "app": "vscode", "row": ["vscode-terminal", "vscode-commands", "vscode-go-to-file", "vscode-source-control", "vscode-debug"] },
+    { "id": "chrome", "name": "Chrome", "app": "chrome", "row": ["chrome-back", "chrome-forward", "chrome-reload", "chrome-next-tab", "chrome-new-tab", "chrome-close-tab", "chrome-address", "chrome-find"] },
+    { "id": "ableton", "name": "Ableton Live", "app": "ableton", "row": ["ableton-play-stop", "ableton-record", "ableton-metronome", "ableton-undo", "ableton-redo", "ableton-view"] }
+  ]
+}

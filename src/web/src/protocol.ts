@@ -36,6 +36,14 @@ export function pairingRefusal(reason: string | undefined): PairingRefusal | nul
   return PAIRING_REFUSALS.find((refusal) => refusal === name) ?? null
 }
 
+/** The apps the PC can tell are in front (M1.5, fixtures `context.apps`). */
+export const APP_IDS = ['vscode', 'chrome', 'ableton'] as const
+export type AppId = (typeof APP_IDS)[number]
+
+export function isAppId(value: unknown): value is AppId {
+  return APP_IDS.some((id) => id === value)
+}
+
 /** A client's earlier credential, proving that pairing again replaces its own device record. */
 export interface DeviceProof {
   deviceId: string
@@ -76,7 +84,8 @@ export type ClientMessage =
   | { type: 'input.text'; seq: number; ctx: number; back: number; text: string }
   | { type: 'input.key'; seq: number; key: KeyName; mods: Modifier[]; repeat: number }
   | { type: 'input.key_hold'; seq: number; key: Modifier; state: ButtonState }
-  | { type: 'action.run'; seq: number; action: ActionDefinition }
+  /** `app` (M1.5): the PC presses it only while that app is in front (else input.refused 'wrong_app'). */
+  | { type: 'action.run'; seq: number; action: ActionDefinition; app?: AppId }
 
 /** What the PC does with text from the phone: put it on its clipboard, also press Ctrl+V, or type it. */
 export type TransferDelivery = 'clipboard' | 'paste' | 'type' | 'lab'
@@ -121,6 +130,11 @@ export type HostMessage =
   /** Keyboard input `seq` was not typed; `error` is a code (modifier_held, elevated_target, no_target, input_failed). */
   | { type: 'input.refused'; seq: number; error: string }
   | { type: 'input.ack'; seq: number }
+  /**
+   * The known app in front on the PC (M1.5), or null. A newer PC may name an app this page doesn't know:
+   * it is kept as sent, and treated as no known app. `version`: Ableton Live's major version.
+   */
+  | { type: 'context.app'; app: string | null; version?: number }
 
 export type ParseError = 'malformed' | 'unsupported_version' | 'unknown_type' | 'invalid_field'
 
@@ -214,6 +228,12 @@ export function parseHostMessage(raw: string): ParseResult {
     case 'input.ack': {
       const { seq } = value
       return isPositiveInteger(seq) ? ok({ type: 'input.ack', seq }) : fail('invalid_field')
+    }
+    case 'context.app': {
+      const { app, version } = value
+      if (!('app' in value) || (app !== null && (typeof app !== 'string' || app.length > 64))) return fail('invalid_field')
+      if (version !== undefined && !isPositiveInteger(version)) return fail('invalid_field')
+      return ok({ type: 'context.app', app, ...(version !== undefined && { version }) })
     }
     default:
       return typeof value.type === 'string' ? fail('unknown_type') : fail('invalid_field')

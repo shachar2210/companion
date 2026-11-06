@@ -16,7 +16,8 @@ internal sealed record ConsoleCommands(
     Action<TrustedDevice> RevokeDevice,
     Action RevokeAll,
     Action ForgetNetworks,
-    Action Quit);
+    Action Quit,
+    Action? NextFakeApp = null);
 
 /// <summary>
 /// The M0 developer console: security banner, pairing QR code, approval prompts and single-key
@@ -410,6 +411,9 @@ internal sealed class ConsoleUi
                 break;
             case 'q':
                 commands.Quit();
+                break;
+            case 'a' when commands.NextFakeApp is not null:
+                commands.NextFakeApp(); // Dry run only: the next pretend app in front (M1.5).
                 break;
             case 'h' or '?':
                 Info($"  {Keys}");

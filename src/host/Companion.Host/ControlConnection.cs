@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Companion.Core.Actions;
 using Companion.Core.Clipboard;
+using Companion.Core.Context;
 using Companion.Core.Input;
 using Companion.Core.Keyboard;
 using Companion.Core.Pairing;
@@ -40,6 +41,8 @@ public sealed class ControlConnection : ITransferChannel
     private readonly MessageGate _messageGate;
     private readonly TransferSession _transfers;
     private readonly Action? _keysInjecting;
+    private readonly AppContextMonitor? _apps;
+    private readonly SemaphoreSlim _contextLock = new(1, 1);
     private readonly byte[] _discard = new byte[1024];
 
     // The receive buffer: 1 KB until the session is active, then 32 KB (see ReceiveMessageAsync).
@@ -52,6 +55,11 @@ public sealed class ControlConnection : ITransferChannel
     private TrustedDevice? _device;
     private IReadOnlySet<Feature> _features = new HashSet<Feature>();
     private long _lastSeq;
+
+    // M1.5: the app in front, sent only after session.ready, and only when it changed (under _contextLock).
+    private bool _contextLive;
+    private bool _contextSent;
+    private AppIdentity? _contextLast;
 
     // Diagnostics reported in each pong; only touched by the receive loop.
     private long _lastMessageAt;
@@ -72,7 +80,8 @@ public sealed class ControlConnection : ITransferChannel
         IClipboard clipboard,
         Action<TransferReport>? transferReport,
         Action? textInjecting = null,
-        KeyboardLabArchive? lab = null)
+        KeyboardLabArchive? lab = null,
+        AppContextMonitor? apps = null)
     {
         _socket = socket;
         RemoteAddress = remoteAddress;
@@ -87,6 +96,7 @@ public sealed class ControlConnection : ITransferChannel
         _pongWindowStart = clock.Now();
         _messageGate = new MessageGate(options.Budgets, time);
         _keysInjecting = textInjecting;
+        _apps = apps;
         _transfers = new TransferSession(clipboard, time, this, () => Device?.Name, transferReport, textInjecting, lab);
     }
 
@@ -374,7 +384,9 @@ public sealed class ControlConnection : ITransferChannel
                 _keysInjecting?.Invoke();
                 keyboard = run.Action switch
                 {
-                    KeysAction keys => lease.SendChords(keys.Chords),
+                    // An action meant for one app (M1.5) is checked against the window in front right now,
+                    // not the debounced app the phone was told: a shortcut never reaches another app.
+                    KeysAction keys => lease.SendChords(keys.Chords, run.App is { } app ? () => IsInFront(app) : null),
                     _ => TextInputOutcome.Failed,
                 };
                 break;
@@ -391,6 +403,12 @@ public sealed class ControlConnection : ITransferChannel
             {
                 await SendAsync(new InputAckMessage(input.Seq), Json.InputAckMessage);
             }
+        }
+
+        if (keyboard == TextInputOutcome.WrongApp)
+        {
+            // The phone's row was behind: after the answer, it hears the app really in front, without the debounce.
+            _apps?.Refresh();
         }
     }
 
@@ -607,6 +625,72 @@ public sealed class ControlConnection : ITransferChannel
             Secure: _options.Tls is not null,
             Features: [.. _features.Select(FeaturePolicy.WireName).Order(StringComparer.Ordinal)]);
         await SendAsync(ready, Json.SessionReadyMessage);
+
+        if (_features.Contains(Feature.Context))
+        {
+            lock (_gate)
+            {
+                _contextLive = true;
+            }
+
+            await PushContextAsync();
+        }
+    }
+
+    /// <summary>
+    /// Sends the app in front (M1.5, <c>context.app</c>) when it differs from the last one sent: once after
+    /// <c>session.ready</c>, then on every settled change. Only an active session with the context feature
+    /// gets it. Serialized and always reading the latest app, so pushes that race end on the newest.
+    /// </summary>
+    internal async Task PushContextAsync()
+    {
+        if (_apps is null)
+        {
+            return;
+        }
+
+        await _contextLock.WaitAsync();
+        try
+        {
+            lock (_gate)
+            {
+                if (_phase != Phase.Active || !_contextLive)
+                {
+                    return;
+                }
+            }
+
+            var app = _apps.Current;
+            if (_contextSent && app == _contextLast)
+            {
+                return;
+            }
+
+            _contextSent = true;
+            _contextLast = app;
+            await SendAsync(new ContextAppMessage(app?.Id, app?.Version), Json.ContextAppMessage);
+        }
+        catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or ObjectDisposedException or IOException)
+        {
+            // The connection went away meanwhile; its end path has released everything.
+        }
+        finally
+        {
+            _contextLock.Release();
+        }
+    }
+
+    /// <summary>Whether <paramref name="app"/> owns the foreground window right now (live, not debounced).</summary>
+    private bool IsInFront(string app)
+    {
+        try
+        {
+            return _options.Foreground?.Current()?.Id == app;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return false; // Can't tell: refuse rather than guess.
+        }
     }
 
     private void EndSession()

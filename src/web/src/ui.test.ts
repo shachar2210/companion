@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CATALOG } from './actions'
+import { CATALOG, generalEntries } from './actions'
 import type { ConnectionSnapshot, ConnectionStatus } from './connection'
 import { usesDns } from './environment'
 import { ACTION_LABELS, connectionCard } from './connectionView'
@@ -16,6 +16,7 @@ const snapshot = (status: ConnectionStatus, extra: Partial<ConnectionSnapshot> =
   keyboardRefusal: null,
   pairing: null,
   stops: 0,
+  foreground: null,
   ...extra,
 })
 const retrying = (attempt: number, lost: boolean, timedOut = false): ConnectionStatus => ({ kind: 'reconnecting', attempt, retryInMs: 500, lost, timedOut })
@@ -144,7 +145,7 @@ describe('actions (M1.3)', () => {
   })
 
   it('show the keys a quick action presses on the PC, so Copy reads as a PC action (M1.4)', () => {
-    const hints = quickActions().items.map((item) => (item.kind === 'action' ? shortcutHint(item.entry.action) : null))
+    const hints = quickActions().items.map((item) => (item.kind === 'action' && item.action ? shortcutHint(item.action) : null))
     expect(hints).toEqual(['Ctrl+C', 'Ctrl+V', 'Ctrl+Z', 'Ctrl+A', 'Alt+Tab', 'Win+D'])
     expect(shortcutHint({ kind: 'keys', chords: [['MediaPlayPause']] })).toBeNull()
     expect(shortcutHint({ kind: 'keys', chords: [['ctrl', 'Backquote']] })).toBe('Ctrl+`')
@@ -155,7 +156,7 @@ describe('actions (M1.3)', () => {
 
   it('the library stays complete next to the quick page', () => {
     const library = MORE_PAGES.flatMap((page) => page.items.flatMap((item) => (item.kind === 'action' ? [item.entry.id] : [])))
-    expect(library.sort()).toEqual(CATALOG.map((entry) => entry.id).sort())
+    expect(library.sort()).toEqual(generalEntries().map((entry) => entry.id).sort())
   })
 
   it('say why they can’t run', () => {

@@ -2,6 +2,8 @@
 // the More sheet's pages, and the words for notices and states.
 
 import { catalogEntry, catalogGroup, type CatalogEntry } from './actions'
+import { appName } from './apps'
+import type { AppId } from './protocol'
 import type { KeyboardNotice } from './keyboardController'
 import { isModifier, type ActionDefinition, type KeyName, type Modifier } from './keys'
 
@@ -23,7 +25,13 @@ export const STRIP: readonly StripItem[] = [
   { kind: 'key', key: 'ArrowRight', label: '→', name: 'Right arrow', repeat: true },
 ]
 
-export type MoreItem = { kind: 'key'; key: KeyName; label: string; repeat: boolean } | { kind: 'action'; entry: CatalogEntry; label: string }
+/**
+ * One button of the action library. An action carries the keys it presses (the catalog's, or the user's
+ * own for a configurable one; null when none is set yet) and, for an app action, the app it is meant for.
+ */
+export type MoreItem =
+  | { kind: 'key'; key: KeyName; label: string; repeat: boolean }
+  | { kind: 'action'; entry: CatalogEntry; label: string; action: ActionDefinition | null; app?: AppId }
 
 export interface MorePage {
   id: string
@@ -36,7 +44,17 @@ export interface MorePage {
 const keys = (list: [KeyName, string][], repeat = false): MoreItem[] => list.map(([key, label]) => ({ kind: 'key', key, label, repeat }))
 /** Shorter names where the catalog's don't fit a quarter of the sheet (the full name stays the button's label for VoiceOver). */
 const SHORT: Readonly<Record<string, string>> = { 'show-desktop': 'Desktop', 'task-manager': 'Task Mgr', 'switch-app': 'Switch app', 'previous-track': 'Previous', 'next-track': 'Next', 'play-pause': 'Play/Pause', 'volume-up': 'Volume +', 'volume-down': 'Volume −' }
-const actions = (group: string): MoreItem[] => catalogGroup(group).map((entry) => ({ kind: 'action', entry, label: SHORT[entry.id] ?? entry.label }))
+/** The button for a catalog entry, with its own keys unless others are given (a user's keys for a configurable one). */
+export function actionItem(entry: CatalogEntry, action: ActionDefinition | null = entry.action): MoreItem {
+  return { kind: 'action', entry, label: shortLabel(entry), action, ...(entry.app !== undefined && { app: entry.app }) }
+}
+
+/** The label for a button: the catalog's short name, then the M1.2 short names, then the full name. */
+export function shortLabel(entry: CatalogEntry): string {
+  return entry.short ?? SHORT[entry.id] ?? entry.label
+}
+
+const actions = (group: string): MoreItem[] => catalogGroup(group).map((entry) => actionItem(entry))
 
 /** The More sheet: shortcuts, the keys the strip has no room for, F-keys and media keys. */
 export const MORE_PAGES: readonly MorePage[] = [
@@ -80,7 +98,7 @@ export function quickActions(_context: { app?: string } = {}): ActionSet {
   const items = QUICK_IDS.map((id): MoreItem => {
     const entry = catalogEntry(id)
     if (!entry) throw new Error(`no catalog entry ${id}`)
-    return { kind: 'action', entry, label: SHORT[id] ?? entry.label }
+    return actionItem(entry)
   })
   return { id: 'quick', label: 'Quick', items }
 }
@@ -127,6 +145,7 @@ const REFUSALS: Readonly<Record<string, string>> = {
 export function noticeText(notice: KeyboardNotice): string {
   switch (notice.kind) {
     case 'refused':
+      if (notice.code === 'wrong_app') return notice.app ? `${appName(notice.app)} isn’t in front on the PC, so nothing was pressed.` : 'That app isn’t in front on the PC, so nothing was pressed.'
       return REFUSALS[notice.code] ?? 'The PC didn’t type that.'
     case 'unconfirmed':
       return 'The PC didn’t confirm typing, so the line started over.'

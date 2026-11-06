@@ -1,3 +1,4 @@
+import type { Foreground } from './apps'
 import type { CredentialStore } from './credentials'
 import { DIAGNOSTIC_PING_MS, type Diagnostics } from './diagnostics'
 import { LatencyTracker, type LatencySummary } from './latency'
@@ -13,9 +14,11 @@ import {
   parseHostMessage,
   type ButtonState,
   type ClientMessage,
+  type AppId,
   type MouseButton,
   type PairingRefusal,
 } from './protocol'
+import { isAppId } from './protocol'
 
 export type StopReason =
   | 'not_paired'
@@ -77,6 +80,11 @@ export interface ConnectionSnapshot {
   pairing: 'qr' | 'code' | null
   /** Counts every stop, so the same outcome twice in a row still reads as a new answer (M1.4). */
   stops: number
+  /**
+   * Which known app is in front on the PC (M1.5, `context.app`), or null while this session has no such
+   * information (not connected, or no context feature). An app this page doesn't know reads as no app.
+   */
+  foreground: Foreground | null
 }
 
 /** The parts of a WebSocket the connection uses; tests substitute a fake. */
@@ -205,7 +213,7 @@ export class HostConnection {
     this.now = options.now ?? (() => performance.now())
     this.random = options.random ?? Math.random
     const stored = options.credentials.load()
-    this.snapshot = { status: { kind: 'connecting' }, paired: stored !== null, knownHost: stored?.hostName ?? null, latency: null, keyboardRefusal: null, pairing: null, stops: 0 }
+    this.snapshot = { status: { kind: 'connecting' }, paired: stored !== null, knownHost: stored?.hostName ?? null, latency: null, keyboardRefusal: null, pairing: null, stops: 0, foreground: null }
     this.transfers = new TransferClient(
       { send: (message) => this.send(message), bufferedAmount: () => this.socket?.bufferedAmount ?? 0 },
       {
@@ -235,6 +243,11 @@ export class HostConnection {
   }
 
   /** Whether the host offers the keyboard on this transport at all (it does only over HTTPS). */
+  /** The PC tells which app is in front and runs app actions (M1.5, HTTPS only). */
+  get contextEnabled(): boolean {
+    return this.ready && this.features.includes('context')
+  }
+
   get keyboardOffered(): boolean {
     return this.features.includes('keyboard')
   }
@@ -433,11 +446,17 @@ export class HostConnection {
     return this.sendInput({ type: 'input.key_hold', key: modifier, state })
   }
 
-  /** Runs a typed action (a shortcut); the host validates it again. Only the definition is sent, never UI fields. */
-  runAction(action: ActionDefinition): number | null {
+  /**
+   * Runs a typed action (a shortcut); the host validates it again. Only the definition is sent, never UI
+   * fields. With `app` (M1.5) the PC presses it only while that app is in front; without the context
+   * feature such an action isn't sent at all.
+   */
+  runAction(action: ActionDefinition, app?: AppId): number | null {
     if (!this.keyboardEnabled || !isAction(action)) return null
+    if (app !== undefined && (!isAppId(app) || !this.contextEnabled)) return null
     this.flush(true)
-    return this.sendInput({ type: 'action.run', action: { kind: action.kind, chords: action.chords } })
+    const definition = { kind: action.kind, chords: action.chords }
+    return this.sendInput(app === undefined ? { type: 'action.run', action: definition } : { type: 'action.run', action: definition, app })
   }
 
   private requestFlush(): void {
@@ -593,6 +612,13 @@ export class HostConnection {
       case 'input.ack':
         for (const listener of this.keyboardListeners) listener({ seq: message.seq, error: null })
         break
+      case 'context.app':
+        // Only a session granted the context feature hears this; anything else is ignored.
+        if (this.ready && this.features.includes('context')) {
+          const app = isAppId(message.app) ? message.app : null
+          this.update({ foreground: app === 'ableton' && message.version !== undefined ? { app, version: message.version } : { app } })
+        }
+        break
       case 'pong': {
         const receivedAt = this.now()
         this.latency.add(receivedAt - message.t)
@@ -726,6 +752,8 @@ export class HostConnection {
     this.ready = false
     this.features = []
     this.transfers.sessionEnded()
+    // What was in front belonged to that session: never act on it after a reconnection.
+    if (this.snapshot.foreground !== null) this.update({ foreground: null })
     this.pending = { dx: 0, dy: 0, sx: 0, sy: 0 }
     this.backlogSince = null
     if (this.heartbeat) clearInterval(this.heartbeat)

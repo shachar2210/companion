@@ -19,7 +19,11 @@ public static class FeaturePolicy
     /// covers text transfer both ways: Get PC clipboard, Copy to PC, Paste in PC app and Type it. Like every
     /// feature, they exist only for TLS sessions of devices paired over TLS on approved networks.
     /// </summary>
-    public static IReadOnlyList<Feature> Implemented { get; } = [Feature.Keyboard, Feature.Clipboard];
+    /// <remarks>
+    /// <see cref="Feature.Context"/> (M1.5) is offered only by hosts that can tell which app is in front
+    /// (Windows, <see cref="Companion.Core.Context.IForegroundApps"/>); the rule of who gets it is the same.
+    /// </remarks>
+    public static IReadOnlyList<Feature> Implemented { get; } = [Feature.Keyboard, Feature.Clipboard, Feature.Context];
 
     private static readonly IReadOnlySet<Feature> None = new HashSet<Feature>();
 
@@ -34,6 +38,7 @@ public static class FeaturePolicy
     {
         Feature.Keyboard => "keyboard",
         Feature.Clipboard => "clipboard",
+        Feature.Context => "context",
         _ => throw new ArgumentOutOfRangeException(nameof(feature)),
     };
 }

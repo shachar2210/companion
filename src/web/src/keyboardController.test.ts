@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { SENTINEL } from './compose'
 import { ANSWER_TIMEOUT_MS, KeyboardController, MAX_PENDING, NOTICE_MS, type ComposeField, type KeyboardPort, type KeyboardTimers } from './keyboardController'
+import { noticeText } from './keyboardUi'
 import { planEdit, type ActionDefinition, type KeyName, type Modifier } from './keys'
 
 const S = SENTINEL
@@ -9,7 +10,7 @@ type Sent =
   | { type: 'text'; seq: number; ctx: number; back: number; text: string }
   | { type: 'key'; seq: number; key: KeyName; mods: readonly Modifier[] }
   | { type: 'hold'; seq: number; modifier: Modifier; state: 'down' | 'up' }
-  | { type: 'action'; seq: number; action: ActionDefinition }
+  | { type: 'action'; seq: number; action: ActionDefinition; app?: string }
 
 class FakePort implements KeyboardPort {
   keyboardEnabled = true
@@ -34,9 +35,9 @@ class FakePort implements KeyboardPort {
     this.sent.push({ type: 'hold', seq: ++this.seq, modifier, state })
     return this.seq
   }
-  runAction(action: ActionDefinition): number | null {
+  runAction(action: ActionDefinition, app?: string): number | null {
     if (!this.keyboardEnabled) return null
-    this.sent.push({ type: 'action', seq: ++this.seq, action })
+    this.sent.push(app === undefined ? { type: 'action', seq: ++this.seq, action } : { type: 'action', seq: ++this.seq, action, app })
     return this.seq
   }
   onKeyboardAnswer(listener: (answer: { seq: number; error: string | null }) => void): () => void {
@@ -365,6 +366,16 @@ describe('keys, modifiers and shortcuts', () => {
     keyboard.runAction({ kind: 'keys', chords: [['ctrl', 'KeyA']] })
     expect(port.sent.at(-1)).toMatchObject({ type: 'action', action: { kind: 'keys', chords: [['ctrl', 'KeyA']] } })
     expect(field.value).toBe(S)
+  })
+
+  it('names the app when the PC refuses an app action because another app is in front (M1.5)', () => {
+    const { port, keyboard } = setup()
+    keyboard.runAction({ kind: 'keys', chords: [['Space']] }, 'ableton')
+    expect(port.sent.at(-1)).toMatchObject({ type: 'action', app: 'ableton' })
+    port.answer(port.sent.at(-1)!.seq, 'wrong_app')
+    const notice = keyboard.getSnapshot().notice!.notice
+    expect(notice).toEqual({ kind: 'refused', code: 'wrong_app', app: 'ableton' })
+    expect(noticeText(notice)).toBe('Ableton Live isn’t in front on the PC, so nothing was pressed.')
   })
 
   it('releases held modifiers and clears latches when keyboard mode closes', () => {

@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization.Metadata;
 using Companion.Core.Actions;
+using Companion.Core.Context;
 using Companion.Core.Input;
 using Companion.Core.Keyboard;
 using Companion.Core.Pairing;
@@ -82,6 +83,7 @@ public sealed class ProtocolContractTests
                 "transfer.result" => HostMessageJsonContext.Default.TransferResultMessage,
                 "input.refused" => HostMessageJsonContext.Default.InputRefusedMessage,
                 "input.ack" => HostMessageJsonContext.Default.InputAckMessage,
+                "context.app" => HostMessageJsonContext.Default.ContextAppMessage,
                 var other => throw new InvalidOperationException($"No C# type for '{other}'"),
             };
 
@@ -183,13 +185,41 @@ public sealed class ProtocolContractTests
     }
 
     [Fact]
-    public void Features_match_the_contract_and_the_keyboard_and_clipboard_are_implemented()
+    public void Features_match_the_contract_and_the_keyboard_clipboard_and_context_are_implemented()
     {
         var features = Fixtures.GetProperty("features");
 
         Assert.Equal(Enum.GetValues<Feature>().Select(FeaturePolicy.WireName), features.GetProperty("known").EnumerateArray().Select(e => e.GetString()));
         Assert.Equal(FeaturePolicy.Implemented.Select(FeaturePolicy.WireName), features.GetProperty("implemented").EnumerateArray().Select(e => e.GetString()));
-        Assert.Equal([Feature.Keyboard, Feature.Clipboard], FeaturePolicy.Implemented);
+        Assert.Equal([Feature.Keyboard, Feature.Clipboard, Feature.Context], FeaturePolicy.Implemented);
+    }
+
+    [Fact]
+    public void Known_apps_and_the_app_field_rule_match_the_contract()
+    {
+        var context = Fixtures.GetProperty("context");
+
+        Assert.Equal(KnownApps.All, context.GetProperty("apps").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal("context", context.GetProperty("actionRunApp").GetProperty("feature").GetString());
+        var run = new ActionRunMessage(1, new KeysAction([new KeyChord(Modifiers.None, Key.Space)]), KnownApps.Ableton);
+        Assert.Equal(Feature.Context, MessagePolicy.FieldFeature(run));
+        Assert.Null(MessagePolicy.FieldFeature(run with { App = null }));
+    }
+
+    public static TheoryData<string, string?, int?> Images =>
+        [.. Fixtures.GetProperty("context").GetProperty("images").EnumerateArray().Select(e => (
+            e.GetProperty("image").GetString()!,
+            e.GetProperty("app").GetString(),
+            e.TryGetProperty("version", out var v) ? v.GetInt32() : (int?)null))];
+
+    [Theory]
+    [MemberData(nameof(Images))]
+    public void Programs_are_identified_by_file_name_as_the_contract_shows(string image, string? app, int? version)
+    {
+        var identity = KnownApps.Identify(image);
+
+        Assert.Equal(app, identity?.Id);
+        Assert.Equal(version, identity?.Version);
     }
 
     [Fact]
@@ -405,6 +435,7 @@ public sealed class ProtocolContractTests
                 break;
             case ActionRunMessage run:
                 Assert.Equal(expected.GetProperty("seq").GetInt64(), run.Seq);
+                Assert.Equal(expected.TryGetProperty("app", out var app) ? app.GetString() : null, run.App);
                 var action = expected.GetProperty("action");
                 Assert.Equal(action.GetProperty("kind").GetString(), run.Action.Kind);
                 Assert.Equal(ActionTier.InputEquivalent, run.Action.Tier);

@@ -107,6 +107,12 @@ public enum TextInputOutcome
     /// <see cref="InputDispatcher"/>); nothing was typed. Only edits (<c>input.text</c>) get this.
     /// </summary>
     ContextChanged,
+
+    /// <summary>
+    /// An action meant for one app (M1.5, <c>action.run</c> with <c>app</c>) while another window is in front;
+    /// nothing was pressed, so a shortcut never reaches the wrong app.
+    /// </summary>
+    WrongApp,
 }
 
 /// <summary>

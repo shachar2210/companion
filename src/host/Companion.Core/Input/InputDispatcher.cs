@@ -232,9 +232,11 @@ public sealed class InputDispatcher(IInputController controller, TimeProvider? t
 
     /// <summary>
     /// Shortcuts and special keys: each chord is pressed and released in one atomic batch, so none of
-    /// its modifiers stays down afterwards. Modifiers this session holds stay held.
+    /// its modifiers stays down afterwards. Modifiers this session holds stay held. With
+    /// <paramref name="appInFront"/> (an action meant for one app, M1.5), it is checked under the input
+    /// lock right before the batch: when it says no, nothing is pressed (<see cref="TextInputOutcome.WrongApp"/>).
     /// </summary>
-    internal TextInputOutcome SendChords(InputLease lease, IReadOnlyList<KeyChord> chords)
+    internal TextInputOutcome SendChords(InputLease lease, IReadOnlyList<KeyChord> chords, Func<bool>? appInFront = null)
     {
         TimeSpan? slow = null;
         var outcome = TextInputOutcome.Failed;
@@ -242,7 +244,12 @@ public sealed class InputDispatcher(IInputController controller, TimeProvider? t
         {
             if (ReferenceEquals(_owner, lease))
             {
-                _contextOpen = false; // Keys and shortcuts move the caret or change text.
+                _contextOpen = false; // Keys and shortcuts move the caret or change text; a refusal closes it too.
+                if (appInFront is not null && !appInFront())
+                {
+                    return TextInputOutcome.WrongApp;
+                }
+
                 var start = _time.GetTimestamp();
                 outcome = controller.SendChords(chords, _heldModifiers);
                 slow = Measure(start);
@@ -530,7 +537,7 @@ public sealed class InputLease : IDisposable
     public void SetModifier(Modifiers modifier, ButtonState state) => _dispatcher.SetModifier(this, modifier, state);
 
     /// <summary>Presses the chords as one atomic batch (see <see cref="IInputController.SendChords"/>).</summary>
-    public TextInputOutcome SendChords(IReadOnlyList<KeyChord> chords) => _dispatcher.SendChords(this, chords);
+    public TextInputOutcome SendChords(IReadOnlyList<KeyChord> chords, Func<bool>? appInFront = null) => _dispatcher.SendChords(this, chords, appInFront);
 
     /// <summary>
     /// Backspace <paramref name="back"/> times, then types <paramref name="text"/> (at most 256 UTF-16 units),

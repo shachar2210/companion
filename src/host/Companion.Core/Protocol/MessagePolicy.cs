@@ -2,11 +2,17 @@ using Companion.Core.RateLimiting;
 
 namespace Companion.Core.Protocol;
 
-/// <summary>Optional capabilities a session may be granted. Wire names: <c>keyboard</c>, <c>clipboard</c>.</summary>
+/// <summary>Optional capabilities a session may be granted. Wire names: <c>keyboard</c>, <c>clipboard</c>, <c>context</c>.</summary>
 public enum Feature
 {
     Keyboard,
     Clipboard,
+
+    /// <summary>
+    /// M1.5: the host tells the phone which known app is in front (<c>context.app</c>), and runs actions
+    /// meant for one app (<c>action.run</c> with <c>app</c>) only while it is.
+    /// </summary>
+    Context,
 }
 
 /// <summary>
@@ -107,6 +113,12 @@ public static class MessagePolicy
     };
 
     public static MessageRule For(ClientMessage message) => ByType[TypeOf(message)];
+
+    /// <summary>
+    /// A feature a message needs because of a field, on top of its type's rule: <c>action.run</c> with
+    /// <c>app</c> needs <see cref="Feature.Context"/> (M1.5; the fixtures' <c>context.actionRunApp</c>).
+    /// </summary>
+    public static Feature? FieldFeature(ClientMessage message) => message is ActionRunMessage { App: not null } ? Feature.Context : null;
 }
 
 public enum Admission
@@ -137,8 +149,16 @@ public sealed class MessageGate(RateBudgets budgets, TimeProvider time)
     private readonly TokenBucket _keyboard = Bucket(budgets.Keyboard, time);
     private readonly TokenBucket _transfer = Bucket(budgets.Transfer, time);
 
-    public Admission Admit(ClientMessage message, int sizeBytes, IReadOnlySet<Feature> granted) =>
-        Admit(MessagePolicy.For(message), sizeBytes, granted);
+    public Admission Admit(ClientMessage message, int sizeBytes, IReadOnlySet<Feature> granted)
+    {
+        var rule = MessagePolicy.For(message);
+        if (sizeBytes <= rule.MaxBytes && MessagePolicy.FieldFeature(message) is { } extra && !granted.Contains(extra))
+        {
+            return Admission.FeatureUnavailable;
+        }
+
+        return Admit(rule, sizeBytes, granted);
+    }
 
     public Admission Admit(MessageRule rule, int sizeBytes, IReadOnlySet<Feature> granted)
     {

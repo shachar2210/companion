@@ -14,6 +14,7 @@
 import { Composer, SENTINEL } from './compose'
 import { MODIFIERS, graphemes, keyForCharacter, orderModifiers, type ActionDefinition, type KeyName, type Modifier } from './keys'
 import { ModifierLatches, type Latches } from './modifiers'
+import type { AppId } from './protocol'
 
 /** What the controller needs from the connection (HostConnection implements it). */
 export interface KeyboardPort {
@@ -21,7 +22,7 @@ export interface KeyboardPort {
   typeText(text: string, back: number, ctx: number): number[] | null
   pressKey(key: KeyName, modifiers?: readonly Modifier[], repeat?: number): number | null
   holdModifier(modifier: Modifier, state: 'down' | 'up'): number | null
-  runAction(action: ActionDefinition): number | null
+  runAction(action: ActionDefinition, app?: AppId): number | null
   onKeyboardAnswer(listener: (answer: { seq: number; error: string | null }) => void): () => void
 }
 
@@ -40,8 +41,8 @@ export interface KeyboardTimers {
 }
 
 export type KeyboardNotice =
-  /** The PC refused input (a code, never the text): the line started over. */
-  | { kind: 'refused'; code: string }
+  /** The PC refused input (a code, never the text): the line started over. `app`: the app an action was meant for. */
+  | { kind: 'refused'; code: string; app?: AppId }
   /** The PC didn't answer in time: the line started over. */
   | { kind: 'unconfirmed' }
   /** A character typed with Ctrl, Alt or Win has no key (an emoji, an accented letter, a whole word). */
@@ -73,6 +74,8 @@ const BLOCKED = new Set(['insertFromPaste', 'insertFromPasteAsQuotation', 'inser
 interface Pending {
   ctx: number
   at: number
+  /** An app action's app, for the notice when the PC says another app is in front. */
+  app?: AppId
 }
 
 export class KeyboardController {
@@ -197,10 +200,10 @@ export class KeyboardController {
   }
 
   /** A shortcut from the catalog: its own chords, whatever is latched. */
-  runAction(action: ActionDefinition): void {
-    const seq = this.port.runAction(action)
+  runAction(action: ActionDefinition, app?: AppId): void {
+    const seq = this.port.runAction(action, app)
     if (seq === null) return
-    this.track(seq)
+    this.track(seq, app)
     this.restartLine()
   }
 
@@ -319,9 +322,9 @@ export class KeyboardController {
     this.publish()
   }
 
-  private track(seq: number | null): void {
+  private track(seq: number | null, app?: AppId): void {
     if (seq === null) return
-    this.pending.set(seq, { ctx: this.ctx, at: this.timers.now() })
+    this.pending.set(seq, app === undefined ? { ctx: this.ctx, at: this.timers.now() } : { ctx: this.ctx, at: this.timers.now(), app })
     if (this.pending.size > MAX_PENDING) {
       this.giveUp()
       return
@@ -334,7 +337,7 @@ export class KeyboardController {
     if (!entry) return
     this.pending.delete(seq)
     if (error === null) return
-    this.show({ kind: 'refused', code: error })
+    this.show(entry.app === undefined ? { kind: 'refused', code: error } : { kind: 'refused', code: error, app: entry.app })
     // Only a refusal in the current context restarts the line: an older one restarted it already,
     // and restarting again would throw away what was typed since.
     if (entry.ctx === this.ctx) this.restartLine()

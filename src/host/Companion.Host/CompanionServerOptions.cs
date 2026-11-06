@@ -1,4 +1,5 @@
 using Companion.Core.Clipboard;
+using Companion.Core.Context;
 using Companion.Core.Networking;
 using Companion.Core.Pairing;
 using Companion.Core.Protocol;
@@ -79,6 +80,15 @@ public sealed record CompanionServerOptions
     /// the rule of who gets them (<see cref="FeaturePolicy.Grant(SessionSecurity, IEnumerable{Feature})"/>) never changes.
     /// </summary>
     internal IReadOnlyList<Feature> Features { get; init; } = FeaturePolicy.Implemented;
+
+    /// <summary>
+    /// The app in front on the PC (M1.5): Windows' foreground window, or a fake for <c>--dry-run</c> and
+    /// tests. Null means the host can't tell, and then it never grants the <c>context</c> feature.
+    /// </summary>
+    public IForegroundApps? Foreground { get; init; }
+
+    /// <summary>How long an app must stay in front before the phone hears of it (Alt+Tab passes through several).</summary>
+    public TimeSpan ContextDebounce { get; init; } = TimeSpan.FromMilliseconds(350);
 
     /// <summary>After a revocation could not be saved, how often saving is retried (SEC-1).</summary>
     public TimeSpan TrustSaveRetryInterval { get; init; } = TimeSpan.FromSeconds(10);

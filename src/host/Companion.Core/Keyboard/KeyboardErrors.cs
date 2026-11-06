@@ -13,8 +13,11 @@ public static class KeyboardErrors
     /// </summary>
     public const string ContextChanged = "context_changed";
 
+    /// <summary>An action meant for one app (M1.5) while another app is in front on the PC; nothing was pressed.</summary>
+    public const string WrongApp = "wrong_app";
+
     public static IReadOnlyList<string> All { get; } =
-        [TransferErrors.ModifierHeld, TransferErrors.ElevatedTarget, TransferErrors.NoTarget, TransferErrors.InputFailed, ContextChanged];
+        [TransferErrors.ModifierHeld, TransferErrors.ElevatedTarget, TransferErrors.NoTarget, TransferErrors.InputFailed, ContextChanged, WrongApp];
 
     /// <summary>The code for an outcome, or null when the input was applied.</summary>
     public static string? Code(TextInputOutcome outcome) => outcome switch
@@ -24,6 +27,7 @@ public static class KeyboardErrors
         TextInputOutcome.ElevatedTarget => TransferErrors.ElevatedTarget,
         TextInputOutcome.NoTarget => TransferErrors.NoTarget,
         TextInputOutcome.ContextChanged => ContextChanged,
+        TextInputOutcome.WrongApp => WrongApp,
         _ => TransferErrors.InputFailed,
     };
 }

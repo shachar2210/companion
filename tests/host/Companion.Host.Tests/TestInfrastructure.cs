@@ -346,6 +346,10 @@ internal sealed class PhoneClient : IAsyncDisposable
     public Task ActionAsync(params string[][] chords) =>
         SendAsync(new { v = 1, type = "action.run", seq = ++_seq, action = new { kind = "keys", chords } });
 
+    /// <summary>An action meant for one app (M1.5): the host presses it only while that app is in front.</summary>
+    public Task AppActionAsync(string app, params string[][] chords) =>
+        SendAsync(new { v = 1, type = "action.run", seq = ++_seq, action = new { kind = "keys", chords }, app });
+
     /// <summary>The sequence number of the last input message sent.</summary>
     public long LastSeq => _seq;
 

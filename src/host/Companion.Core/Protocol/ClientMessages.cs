@@ -125,7 +125,11 @@ public sealed record KeyHoldMessage(long Seq, Modifiers Modifier, ButtonState St
 }
 
 /// <summary>Runs a typed action from the closed set (<c>action.run</c>); see <see cref="ActionDefinition"/>.</summary>
-public sealed record ActionRunMessage(long Seq, ActionDefinition Action) : InputMessage(Seq)
+/// <summary>
+/// <c>action.run</c>: a typed action. With <paramref name="App"/> (M1.5, one of the known apps) it runs only
+/// while that app is in front on the PC, and the session needs the <c>context</c> feature too.
+/// </summary>
+public sealed record ActionRunMessage(long Seq, ActionDefinition Action, string? App = null) : InputMessage(Seq)
 {
     public override bool IsLossy => false;
 }

@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Security;
 using System.Net.WebSockets;
 using Companion.Core.Clipboard;
+using Companion.Core.Context;
 using Companion.Core.Input;
 using Companion.Core.Pairing;
 using Companion.Core.Protocol;
@@ -44,8 +45,10 @@ public sealed class CompanionServer : IAsyncDisposable
     private CompanionServer(WebApplication app, CompanionServerOptions options, IInputController input, TimeProvider time)
     {
         _app = app;
-        _options = options;
+        // A host that can't tell which app is in front never offers the context feature (M1.5).
+        _options = options.Foreground is null ? options with { Features = [.. options.Features.Where(f => f != Feature.Context)] } : options;
         _time = time;
+
         Clock = new HostClock(time);
         StallMonitor = new HostStallMonitor(time);
         Input = new InputDispatcher(input, time);
@@ -58,9 +61,18 @@ public sealed class CompanionServer : IAsyncDisposable
         BaseUri = new Uri("http://127.0.0.1/");
         Devices.Resumed += StopSaveRetries;
         _lab = options.KeyboardLabDirectory is { } lab ? new KeyboardLabArchive(lab) : null;
+        if (options.Foreground is { } foreground)
+        {
+            // Only the session in control hears which app is in front; it reads the latest when it sends.
+            Apps = new AppContextMonitor(foreground, time, options.ContextDebounce);
+            Apps.Changed += () => _ = Sessions.Active?.PushContextAsync();
+        }
     }
 
     public InputDispatcher Input { get; }
+
+    /// <summary>The app in front, debounced (M1.5); null when the host can't tell (no <see cref="CompanionServerOptions.Foreground"/>).</summary>
+    public AppContextMonitor? Apps { get; }
 
     public PairingService Pairing { get; }
 
@@ -257,6 +269,7 @@ public sealed class CompanionServer : IAsyncDisposable
         await _app.DisposeAsync();
         StopSaveRetries();
         StallMonitor.Dispose();
+        Apps?.Dispose();
         Input.ReleaseAll();
     }
 
@@ -352,7 +365,7 @@ public sealed class CompanionServer : IAsyncDisposable
             var remote = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
             var connection = new ControlConnection(
                 socket, remote, ArrivedViaLan(context), _options, Sessions, Pairing, Devices, _time, Clock, StallMonitor,
-                _options.Clipboard ?? UnavailableClipboard.Instance, report => TransferFinished?.Invoke(report), () => TextInjecting?.Invoke(), _lab);
+                _options.Clipboard ?? UnavailableClipboard.Instance, report => TransferFinished?.Invoke(report), () => TextInjecting?.Invoke(), _lab, Apps);
             await connection.RunAsync();
         }
         finally

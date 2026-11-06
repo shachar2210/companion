@@ -3,11 +3,13 @@ using System.Net.Sockets;
 using System.Text;
 using Companion.Core;
 using Companion.Core.Clipboard;
+using Companion.Core.Context;
 using Companion.Core.Input;
 using Companion.Core.Networking;
 using Companion.Core.Pairing;
 using Companion.Host;
 using Companion.Windows.Clipboard;
+using Companion.Windows.Context;
 using Companion.Windows.Input;
 using Companion.Windows.Networking;
 using Companion.Windows.Storage;
@@ -124,6 +126,13 @@ IInputController input = dryRun is not null ? dryRun : new Win32InputController(
 using var windowsClipboard = commandLine.DryRun ? null : new Win32Clipboard();
 IClipboard clipboard = windowsClipboard is not null ? windowsClipboard : new DryRunClipboard(ui);
 
+// M1.5: which known app is in front, for the phone's action row. Only HTTPS sessions can get it (the
+// context feature), so without a certificate nothing watches the foreground at all. The dry run uses a
+// fake that A cycles, and never looks at the real desktop.
+var fakeApps = commandLine.DryRun && tls is not null ? new FakeForegroundApps() : null;
+using var windowsApps = !commandLine.DryRun && tls is not null ? new Win32ForegroundApps() : null;
+IForegroundApps? foreground = fakeApps is not null ? fakeApps : windowsApps;
+
 var options = new CompanionServerOptions
 {
     Endpoint = endpoint,
@@ -134,6 +143,7 @@ var options = new CompanionServerOptions
     LanGate = lanMonitor,
     Clipboard = clipboard,
     KeyboardLabDirectory = commandLine.KeyboardLab is { } lab ? Path.GetFullPath(lab) : null,
+    Foreground = foreground,
 };
 
 await using var server = CompanionServer.Create(options, input, configureLogging: logging => logging
@@ -287,6 +297,12 @@ networkNotes = [.. networkNotes, new(false, tls is not null
     ? "Transfer    text both ways with paired phones, only when the phone asks; the clipboard is never read otherwise"
     : "Transfer    off: text transfer needs HTTPS (--tls-cert)")];
 
+networkNotes = [.. networkNotes, new(false, tls is null
+    ? "Profiles    off: the phone's action row needs HTTPS (--tls-cert)"
+    : commandLine.DryRun
+        ? "Profiles    dry run: press A to pretend VS Code, Chrome or Ableton Live is in front"
+        : "Profiles    the phone's action row follows the app in front (VS Code, Chrome, Ableton Live); only which of these it is is sent, never window titles")];
+
 if (options.KeyboardLabDirectory is { } labDirectory)
 {
     networkNotes = [.. networkNotes, new(tls is null, tls is not null
@@ -335,7 +351,8 @@ ui.StartCommandLoop(new ConsoleCommands(
     RevokeDevice: device => ReportRevocation(server.RevokeDevice(device.DeviceId), $"\"{device.Name}\""),
     RevokeAll: () => ReportRevocation(server.RevokeAllDevices(), "all devices"),
     ForgetNetworks: ForgetNetworks,
-    Quit: Quit));
+    Quit: Quit,
+    NextFakeApp: fakeApps is null ? null : () => ui.Info($"  [dry-run] app in front: {FakeForegroundApps.Describe(fakeApps.Advance())}")));
 
 await server.WaitForShutdownAsync();
 await dnsStop.CancelAsync();
