@@ -224,8 +224,9 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   `npm run measure:idle -- --app <folder> --skip-handoff` (loopback, dry run, a temp state folder; it ends
   only the process it started; without `--skip-handoff` it opens the running copy's window on the owner's
   desktop), and never register a real Start with Windows entry.
-- The owner runs `dist\companion\Companion.exe` (with Start with Windows pointing there): never publish into
-  `dist/companion` or stop that process; build releases into `dist/release`.
+- The owner may be running `Companion.exe` from any folder (`dist\companion`, or a copied release folder):
+  check with `Get-Process Companion` before building or measuring. Never stop it, never publish into the
+  folder it runs from, and never change its Start with Windows entry. Build releases into `dist/release`.
 - **Never touch the user's clipboard.** Tests use `FakeClipboard`; the real `Win32Clipboard` is tested
   only inside the non-interactive window station of `IsolatedClipboardStation` (its guards skip the
   tests rather than write anywhere else); `--dry-run` uses an in-memory clipboard; the browser check
