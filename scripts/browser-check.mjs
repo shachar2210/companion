@@ -677,6 +677,11 @@ try {
       }
       pass('over HTTP the Actions panel explains that it needs HTTPS, and every action is disabled')
     }
+    // The Keys page here too has Esc, Tab and the arrows; the modifiers for the next key belong to keyboard mode only.
+    await tapAt("[...document.querySelectorAll('.actions-panel .keyboard-more-tab')].find((b) => b.textContent.trim() === 'Keys')")
+    await until("[...document.querySelectorAll('.actions-panel .more-key')].some((b) => b.textContent.trim() === 'Esc')", 'the Keys page with Esc')
+    if (await evaluate("document.querySelector('.actions-panel .modifier-row') !== null")) throw new Error('the Actions panel must not show the modifiers (keyboard mode only)')
+    await screenshot('14c-actions-keys.png')
     await tapAt("document.querySelector('.actions-toggle')")
     await until("document.querySelector('.actions-panel') === null", 'a second tap to close Actions')
   }
@@ -823,7 +828,12 @@ try {
   }
   const composeLine = "document.querySelector('.compose-field')"
   const emptyLine = `${composeLine}.value === String.fromCharCode(0x200b)`
-  const stripKey = (label) => `[...document.querySelectorAll('.key-strip button')].find((b) => b.textContent.trim() === ${JSON.stringify(label)})`
+  const palette = "document.querySelector('.keyboard-more')"
+  const paletteTab = (label) => `[...document.querySelectorAll('.keyboard-more-tab')].find((b) => b.textContent.trim() === ${JSON.stringify(label)})`
+  const paletteKey = (label) => `[...document.querySelectorAll('.keyboard-more .more-key, .keyboard-more .modifier-key')].find((b) => b.textContent.trim() === ${JSON.stringify(label)})`
+  const rectOf = (expression) => evaluate(`(() => { const r = (${expression}).getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right), height: Math.round(r.height) } })()`)
+  const paletteLayout = async () => ({ area: await rectOf("document.querySelector('.pad-area')"), palette: await rectOf(palette), pad: await rectOf("document.querySelector('.touchpad')") })
+  const shortcuts = () => count('shortcut(s)')
   const kbMark = host.output().length
   const kbOutput = () => host.output().slice(kbMark)
   const count = (text) => kbOutput().split(text).length - 1
@@ -832,7 +842,12 @@ try {
   await until(inKeyboardMode, 'keyboard mode above the dock')
   if (!tls) {
     if (!(await evaluate(`${composeLine}.readOnly && document.querySelector('.compose-placeholder')?.textContent.includes('HTTPS')`))) throw new Error('over HTTP the text field must be read-only and say typing needs HTTPS')
-    if (!(await evaluate(`${stripKey('Esc')}.disabled`))) throw new Error('over HTTP the strip keys must be disabled')
+    if (await evaluate("document.querySelector('.key-strip') !== null")) throw new Error('keyboard mode must not show a permanent key row')
+    await kbTap("document.querySelector('.compose-more')")
+    await until(`${palette} !== null`, 'the palette')
+    if (!(await evaluate(`${paletteTab('Keys')} && (${paletteTab('Keys')}.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true })), true)`))) throw new Error('no Keys tab')
+    if (!(await evaluate(`${paletteKey('Esc')}.disabled && ${paletteKey('Ctrl')}.disabled`))) throw new Error('over HTTP the palette keys and modifiers must be disabled')
+    await kbTap("document.querySelector('.keyboard-more-close')")
     await kbTap("document.querySelector('.compose-done')")
     await until(outOfKeyboardMode, 'back to the full touchpad, with the dock')
     if (kbOutput().includes('[dry-run] keyboard')) throw new Error('keyboard input reached the host over HTTP')
@@ -845,9 +860,10 @@ try {
     if (await evaluate("document.documentElement.dataset.typing !== undefined")) throw new Error('the layout must wait for the keyboard, not only the focus')
     // The owner's iPhone in S2b: 392 px visible after Safari scrolled 303 px.
     await evaluate('window.__viewport({ height: 392, offsetTop: 303 })')
-    await until("document.documentElement.dataset.typing === 'true' && Math.round(document.querySelector('.touchpad').getBoundingClientRect().height) === 280", 'a 280 px touchpad above the keyboard')
+    await until("document.documentElement.dataset.typing === 'true' && Math.round(document.querySelector('.touchpad').getBoundingClientRect().height) === 330", 'a 330 px touchpad above the keyboard')
     await screenshot('15-keyboard-typing.png')
-    pass('the Keyboard button opens keyboard mode with the field focused; pinned above the keyboard, the touchpad gets the 280 px left of 392')
+    if (await evaluate("document.querySelector('.key-strip') !== null")) throw new Error('keyboard mode must not show a permanent key row')
+    pass('the Keyboard button opens keyboard mode with the field focused; one row (field, …, Done) and no key row, so the touchpad gets 330 px of the 392 above the keyboard')
 
     await until("document.querySelector('.compose-placeholder')?.textContent === 'Type for the PC'", 'the empty line to show its hint')
     await cdp('Input.insertText', { text: 'Hello שלום 👋' })
@@ -858,32 +874,126 @@ try {
     await host.waitFor(() => kbOutput().includes('[dry-run] keyboard: 1 backspace(s), 0 character(s)'), 'one Backspace for the whole emoji')
     pass('typing goes to the PC as Unicode (Hebrew and emoji), and one Backspace removes a whole emoji')
 
-    await kbTap(stripKey('←'))
-    await host.waitFor(() => count('[dry-run] keyboard: 1 shortcut(s), 1 key press(es)') >= 1, 'the arrow key on the PC')
-    if (!(await evaluate(`document.activeElement === ${composeLine} && ${emptyLine}`))) throw new Error('a strip key must keep the focus and start the line over')
-    await kbTap(stripKey('Ctrl'))
-    await until(`${stripKey('Ctrl')}.dataset.latch === 'once'`, 'Ctrl latched for the next key')
-    await cdp('Input.insertText', { text: 'c' })
-    await host.waitFor(() => count('[dry-run] keyboard: 1 shortcut(s), 1 key press(es)') >= 2, 'Ctrl+C as a shortcut')
-    if (!(await evaluate(emptyLine))) throw new Error('the letter typed with Ctrl latched must not become text')
-    if (await evaluate(`${stripKey('Ctrl')}.dataset.latch !== 'off'`)) throw new Error('a one-shot Ctrl must end after one key')
-    pass('strip keys keep the field focused; Ctrl tapped then "c" on the keyboard is Ctrl+C, never text')
-
+    // The palette (…): at the top of the touchpad's area, as tall as its page; the touchpad keeps the rest and works.
     await kbTap("document.querySelector('.compose-more')")
-    await until("document.querySelector('.keyboard-more') !== null", 'the More sheet over the touchpad')
-    await screenshot('16-keyboard-more.png')
+    await until(`${palette} !== null && document.querySelector('.pad-area').dataset.palette === 'open'`, 'the palette at the top of the touchpad area')
+    let layout = await paletteLayout()
+    if (layout.palette.top !== layout.area.top || layout.palette.left !== layout.pad.left || layout.palette.right !== layout.pad.right) {
+      throw new Error(`the palette must sit at the top, exactly as wide as the touchpad (no strip of pad around it): ${JSON.stringify(layout)}`)
+    }
+    if (layout.pad.top !== layout.palette.bottom + 6 || layout.pad.bottom !== layout.area.bottom || layout.pad.height < 64) {
+      throw new Error(`the touchpad must take the rest of the area below the palette: ${JSON.stringify(layout)}`)
+    }
+    if (!(await evaluate(`document.activeElement === ${composeLine}`))) throw new Error('opening the palette must keep the field focused')
+    await screenshot('16-keyboard-palette.png')
     await colorScheme('dark')
-    await screenshot('16b-keyboard-more-dark.png')
+    await screenshot('16b-keyboard-palette-dark.png')
     await colorScheme('light')
+    const shortcutsLayout = layout
+    pass(`the palette opens at the top of the touchpad area, as wide as the pad and ${layout.palette.height} px tall for Shortcuts; the touchpad keeps the ${layout.pad.height} px below it`)
+
+    // The rest of the pad is a touchpad: move, then tap, with the palette open.
+    await sleep(2100) // The dry run prints motion every 2 s: start in a quiet window.
+    let mark = host.output().length
+    const padCenter = await center('.touchpad')
+    await touch('touchStart', [[padCenter.x, padCenter.y]])
+    for (let i = 1; i <= 8; i++) await touch('touchMove', [[padCenter.x + i * 6, padCenter.y + i * 2]])
+    await touch('touchEnd', [])
+    await host.waitFor(() => /\[dry-run\] [1-9]\d* move\(s\)/.test(host.output().slice(mark)), 'pointer motion from the touchpad below the palette', 5000)
+    const upsBefore = count('[dry-run] left up')
+    await kbTap("document.querySelector('.touchpad')")
+    await host.waitFor(() => count('[dry-run] left up') === upsBefore + 1, 'a click from the touchpad below the palette')
+    if (await evaluate(`${palette} === null`)) throw new Error('using the touchpad must not close the palette')
+
+    // A palette button is a palette button: it runs its shortcut and sends no pointer input.
+    await sleep(2100)
+    mark = host.output().length
+    const before = shortcuts()
     await kbTap(`[...document.querySelectorAll('.keyboard-more button')].find((b) => b.textContent.trim() === 'Select all')`)
-    await host.waitFor(() => count('[dry-run] keyboard: 1 shortcut(s), 1 key press(es)') >= 3, 'Select all on the PC')
-    await kbTap("[...document.querySelectorAll('.keyboard-more-tab')].find((b) => b.textContent.trim() === 'F1–F12')")
-    await kbTap("[...document.querySelectorAll('.keyboard-more button')].find((b) => b.textContent.trim() === 'F5')")
-    await host.waitFor(() => count('[dry-run] keyboard: 1 shortcut(s), 1 key press(es)') >= 4, 'F5 on the PC')
+    await host.waitFor(() => shortcuts() === before + 1, 'Select all on the PC')
+    await sleep(2300)
+    if (/\[dry-run\] (left|right|middle) |\[dry-run\] [1-9]\d* move\(s\)|[1-9]\d* scroll\(s\)/.test(host.output().slice(mark))) throw new Error('a palette button sent pointer input to the PC')
+    pass('with the palette open, the touchpad below it moves the pointer and clicks; palette buttons run their shortcut and send no pointer input')
+
+    // Keys: Esc, Tab and the arrows first, the modifiers above them; the palette's height follows the page.
+    await kbTap(paletteTab('Keys'))
+    await until(`${paletteKey('Esc')} !== undefined && ${paletteKey('Ctrl')} !== undefined`, 'the Keys page with Esc and the modifiers')
+    layout = await paletteLayout()
+    if (layout.palette.height === shortcutsLayout.palette.height) throw new Error('the palette should be as tall as the open page')
+    if (layout.pad.top !== layout.palette.bottom + 6 || layout.pad.bottom !== layout.area.bottom) throw new Error(`the touchpad must follow the palette's new height: ${JSON.stringify(layout)}`)
+    await screenshot('16c-keyboard-palette-keys.png')
+    for (const label of ['Esc', 'Tab', '←', '↑', '↓', '→']) {
+      const n = shortcuts()
+      await kbTap(paletteKey(label))
+      await host.waitFor(() => shortcuts() === n + 1, `${label} on the PC`)
+    }
+    if (!(await evaluate(`document.activeElement === ${composeLine} && ${emptyLine}`))) throw new Error('a palette key must keep the field focused and start the line over')
+
+    // A modifier for the next key: outlined, said in words, used once (with a typed letter), then off.
+    await kbTap(paletteKey('Ctrl'))
+    await until(`${paletteKey('Ctrl')}.getAttribute('aria-pressed') === 'true' && document.querySelector('.modifier-hint').textContent === 'Ctrl + next key'`, 'Ctrl armed for the next key')
+    let n = shortcuts()
+    await cdp('Input.insertText', { text: 'c' })
+    await host.waitFor(() => shortcuts() === n + 1, 'Ctrl+C as a shortcut')
+    if (!(await evaluate(emptyLine))) throw new Error('the letter typed with Ctrl armed must not become text')
+    await until(`${paletteKey('Ctrl')}.getAttribute('aria-pressed') === 'false'`, 'Ctrl to end after one key')
+    // Win armed alone says where Start is; Start itself is one tap in Shortcuts, and it ends the armed Win.
+    await kbTap(paletteKey('Win'))
+    await until("document.querySelector('.modifier-hint').textContent.includes('Start')", 'the hint that Start is in Shortcuts')
+    await kbTap(paletteTab('Shortcuts'))
+    n = count('[dry-run] keyboard: 1 shortcut(s), 0 key press(es)')
+    await kbTap(`[...document.querySelectorAll('.keyboard-more button')].find((b) => b.textContent.trim() === 'Start')`)
+    await host.waitFor(() => count('[dry-run] keyboard: 1 shortcut(s), 0 key press(es)') === n + 1, 'Start: Win pressed and released alone')
+    await kbTap(paletteTab('Keys'))
+    await until(`${paletteKey('Win')}.getAttribute('aria-pressed') === 'false'`, 'Win disarmed by the shortcut')
+    pass('Esc, Tab and the arrows are in the palette and keep the field focused; Ctrl for the next key makes "c" Ctrl+C once; Start is one tap and ends an armed Win')
+
+    // F1–F12 and Media still work, and the touchpad keeps working after each page change.
+    await kbTap(paletteTab('F1–F12'))
+    n = shortcuts()
+    await kbTap(paletteKey('F5'))
+    await host.waitFor(() => shortcuts() === n + 1, 'F5 on the PC')
+    await kbTap(paletteTab('Media'))
+    await until(`${paletteKey('Ctrl')} === undefined && [...document.querySelectorAll('.keyboard-more .more-key')].some((b) => b.textContent.includes('Play'))`, 'the Media page, without modifiers')
+    layout = await paletteLayout()
+    if (layout.pad.top !== layout.palette.bottom + 6 || layout.pad.bottom !== layout.area.bottom) throw new Error(`the touchpad must follow the Media page: ${JSON.stringify(layout)}`)
+    await sleep(2100)
+    mark = host.output().length
+    const mediaPad = await center('.touchpad')
+    await touch('touchStart', [[mediaPad.x, mediaPad.y]])
+    for (let i = 1; i <= 8; i++) await touch('touchMove', [[mediaPad.x - i * 6, mediaPad.y]])
+    await touch('touchEnd', [])
+    await host.waitFor(() => /\[dry-run\] [1-9]\d* move\(s\)/.test(host.output().slice(mark)), 'pointer motion after changing pages', 5000)
+    pass('F1–F12 and Media work from the palette, and the touchpad keeps moving the pointer after every page change')
+
+    // Close: the touchpad gets the whole area back, the field keeps the focus, nothing stays armed.
+    await kbTap(paletteTab('Keys'))
+    await kbTap(paletteKey('Alt'))
     await kbTap("document.querySelector('.keyboard-more-close')")
-    await until("document.querySelector('.keyboard-more') === null", 'the sheet to close')
-    if (!(await evaluate(`document.activeElement === ${composeLine}`))) throw new Error('the More sheet must keep the field focused')
-    pass('the More sheet runs shortcuts and F-keys over the touchpad, and the field keeps the focus')
+    await until(`${palette} === null && document.querySelector('.pad-area').dataset.palette === undefined`, 'the palette to close')
+    if (Math.round(await evaluate("document.querySelector('.touchpad').getBoundingClientRect().height")) !== 330) throw new Error('the touchpad must take the whole area again')
+    if (!(await evaluate(`document.activeElement === ${composeLine}`))) throw new Error('the palette must keep the field focused')
+    await kbTap("document.querySelector('.compose-more')")
+    await kbTap(paletteTab('Keys'))
+    if (await evaluate(`${paletteKey('Alt')}.getAttribute('aria-pressed') === 'true'`)) throw new Error('closing the palette must disarm the modifiers')
+    await kbTap("document.querySelector('.keyboard-more-close')")
+    pass('closing the palette gives the touchpad its whole area back, keeps the field focused, and disarms the modifiers')
+
+    // A short screen (landscape, keyboard closed): the touchpad keeps its minimum, and a long page scrolls inside the palette.
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 844, height: 390, deviceScaleFactor: 2, mobile: true })
+    await evaluate('window.__viewport({ height: undefined, offsetTop: 0 })')
+    await until('document.documentElement.dataset.typing === undefined', 'the full layout in landscape')
+    await kbTap("document.querySelector('.compose-more')")
+    await kbTap(paletteTab('Shortcuts'))
+    layout = await paletteLayout()
+    const scrolls = await evaluate("(() => { const g = document.querySelector('.keyboard-more-grid'); return g.scrollHeight > g.clientHeight + 1 })()")
+    if (layout.pad.height < 64 || layout.pad.top !== layout.palette.bottom + 6 || layout.palette.top !== layout.area.top) throw new Error(`in landscape the touchpad must keep its minimum below the palette: ${JSON.stringify(layout)}`)
+    await screenshot('16d-keyboard-palette-landscape.png')
+    await kbTap("document.querySelector('.keyboard-more-close')")
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
+    await evaluate('window.__viewport({ height: 392, offsetTop: 303 })')
+    await until("document.documentElement.dataset.typing === 'true' && Math.round(document.querySelector('.touchpad').getBoundingClientRect().height) === 330", 'the typing layout again in portrait')
+    pass(`in landscape (${layout.area.height} px for pad and palette) the touchpad keeps ${layout.pad.height} px and the palette ${scrolls ? 'scrolls its page inside' : 'fits its page'}`)
 
     await cdp('Input.insertText', { text: 'ok' })
     await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' })
@@ -919,7 +1029,7 @@ try {
     await kbTap(composeLine)
     await until(`document.activeElement === ${composeLine}`, 'one tap on the field to focus it again')
     await evaluate('window.__viewport({ height: 392, offsetTop: 303 })')
-    await until("document.documentElement.dataset.typing === 'true' && Math.round(document.querySelector('.touchpad').getBoundingClientRect().height) === 280", 'the compact touchpad again')
+    await until("document.documentElement.dataset.typing === 'true' && Math.round(document.querySelector('.touchpad').getBoundingClientRect().height) === 330", 'the compact touchpad again')
     pass('when the keyboard closes, keyboard mode stays with the full-height touchpad and the field; one tap on the field brings the keyboard back')
 
     // iOS can hide the keyboard without a blur (back from the background): the full layout and the

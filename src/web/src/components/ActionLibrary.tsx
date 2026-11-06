@@ -1,7 +1,9 @@
 import { useMemo, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import type { KeyboardController } from '../keyboardController'
-import { MORE_PAGES, noticeText, type ActionSet, type MoreItem, type MorePage } from '../keyboardUi'
+import { MODIFIER_BUTTONS, MORE_PAGES, armedHint, noticeText, type ActionSet, type MoreItem, type MorePage } from '../keyboardUi'
+import type { Modifier } from '../keys'
+import type { Latches } from '../modifiers'
 import { MoreButton, Press } from './Press'
 
 interface ActionLibraryProps {
@@ -11,8 +13,10 @@ interface ActionLibraryProps {
   quick?: ActionSet
   /** Show the keys under the first page's actions (Copy · Ctrl+C); off where rows are too short (keyboard mode). */
   hints?: boolean
-  /** A close button after the tabs (keyboard mode's sheet over the touchpad). */
+  /** A close button after the tabs (keyboard mode's palette). */
   onClose?: () => void
+  /** Keyboard mode: Ctrl, Alt, Shift and Win for the next key, above the pages that have keys. */
+  modifiers?: { latches: Latches; onTap: (modifier: Modifier) => void }
 }
 
 const itemKey = (item: MoreItem) => (item.kind === 'key' ? item.key : item.entry.id)
@@ -22,7 +26,7 @@ const itemKey = (item: MoreItem) => (item.kind === 'key' ? item.key : item.entry
  * optional set of quick actions above it. Every button acts on touch-down without taking the focus, so
  * in keyboard mode the iPhone keyboard stays open.
  */
-export function ActionLibrary({ keyboard, disabled, quick, hints = true, onClose }: ActionLibraryProps) {
+export function ActionLibrary({ keyboard, disabled, quick, hints = true, onClose, modifiers }: ActionLibraryProps) {
   // The quick actions are the first page, open by default: one tap away, and never shown twice.
   const pages = useMemo<readonly MorePage[]>(() => (quick ? [{ id: quick.id, label: quick.label, columns: 3, items: quick.items }, ...MORE_PAGES] : MORE_PAGES), [quick])
   const [pageId, setPageId] = useState(pages[0]!.id)
@@ -43,12 +47,41 @@ export function ActionLibrary({ keyboard, disabled, quick, hints = true, onClose
           </Press>
         )}
       </div>
+      {modifiers && page.modifiers && <ModifierRow latches={modifiers.latches} onTap={modifiers.onTap} disabled={disabled} />}
       <div className="keyboard-more-grid" data-page={page.id} style={{ gridTemplateColumns: `repeat(${page.columns}, minmax(0, 1fr))` }} role="tabpanel">
         {page.items.map((item) => (
           <MoreButton key={itemKey(item)} item={item} keyboard={keyboard} disabled={disabled} hint={hints && quick !== undefined && page.id === quick.id} />
         ))}
       </div>
     </>
+  )
+}
+
+/**
+ * Ctrl, Alt, Shift and Win for the next key only: a tap arms one (outlined), a second tap disarms it, and the
+ * next key pressed here or typed on the iPhone keyboard takes the armed ones along, then they all end. Nothing
+ * is held down on the PC, and closing the palette disarms them.
+ */
+function ModifierRow({ latches, onTap, disabled }: { latches: Latches; onTap: (modifier: Modifier) => void; disabled: boolean }) {
+  const armed = MODIFIER_BUTTONS.filter((b) => latches[b.modifier] !== 'off').map((b) => b.modifier)
+  return (
+    <div className="modifier-row" role="group" aria-label="Modifiers for the next key">
+      {MODIFIER_BUTTONS.map((button) => (
+        <Press
+          key={button.modifier}
+          className="modifier-key"
+          label={`${button.name}, for the next key`}
+          pressed={latches[button.modifier] !== 'off'}
+          disabled={disabled}
+          onDown={() => onTap(button.modifier)}
+        >
+          {button.label}
+        </Press>
+      ))}
+      <span className="modifier-hint" data-armed={armed.length > 0 || undefined} aria-live="polite">
+        {armedHint(armed)}
+      </span>
+    </div>
   )
 }
 

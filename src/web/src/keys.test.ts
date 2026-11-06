@@ -23,7 +23,7 @@ import {
   planEdit,
   typeableText,
 } from './keys'
-import { DOUBLE_TAP_MS, ModifierLatches, NO_LATCHES } from './modifiers'
+import { ModifierLatches, NO_LATCHES } from './modifiers'
 
 type Fixture = { name: string; message?: Record<string, unknown>; raw?: string }
 
@@ -201,62 +201,37 @@ describe('built-in actions (src/shared/actions/catalog-v1.json)', () => {
   })
 })
 
-describe('modifier latches', () => {
-  it('apply a single tap to the next key only', () => {
+describe('modifiers for the next key', () => {
+  it('arm on a tap and disarm on a second tap: no lock, however quick', () => {
     const latches = new ModifierLatches()
-    latches.tap('ctrl', 0)
+    latches.toggle('ctrl')
     expect(latches.getSnapshot()).toEqual({ ...NO_LATCHES, ctrl: 'once' })
     expect(latches.active).toEqual(['ctrl'])
+    latches.toggle('ctrl')
+    expect(latches.getSnapshot()).toEqual(NO_LATCHES)
+  })
 
+  it('apply to the next key only, all of them together, in press order', () => {
+    const latches = new ModifierLatches()
+    latches.toggle('win')
+    latches.toggle('shift')
+    latches.toggle('ctrl')
+    expect(latches.active).toEqual(['ctrl', 'shift', 'win'])
     latches.consume()
     expect(latches.getSnapshot()).toEqual(NO_LATCHES)
     expect(latches.active).toEqual([])
   })
 
-  it('lock on a quick double tap until tapped again', () => {
-    const latches = new ModifierLatches()
-    latches.tap('shift', 1000)
-    latches.tap('shift', 1000 + DOUBLE_TAP_MS)
-    expect(latches.getSnapshot().shift).toBe('locked')
-
-    latches.consume()
-    latches.consume()
-    expect(latches.active).toEqual(['shift'])
-
-    latches.tap('shift', 5000)
-    expect(latches.getSnapshot().shift).toBe('off')
-  })
-
-  it('turn a slow second tap into off, not a lock', () => {
-    const latches = new ModifierLatches()
-    latches.tap('alt', 0)
-    latches.tap('alt', DOUBLE_TAP_MS + 1)
-    expect(latches.getSnapshot().alt).toBe('off')
-  })
-
-  it('combine one-shot and locked modifiers in press order, and clear everything at once', () => {
+  it('clear everything at once, and publish only real changes', () => {
     const latches = new ModifierLatches()
     const changes: number[] = []
     latches.subscribe(() => changes.push(1))
-    latches.tap('win', 0)
-    latches.tap('ctrl', 10)
-    latches.tap('ctrl', 20)
-    expect(latches.active).toEqual(['ctrl', 'win'])
-
+    latches.toggle('alt')
+    latches.clear()
+    latches.clear()
     latches.consume()
-    expect(latches.getSnapshot()).toEqual({ ...NO_LATCHES, ctrl: 'locked' })
-
-    latches.clear()
-    latches.clear()
+    latches.unlatch('alt')
     expect(latches.getSnapshot()).toEqual(NO_LATCHES)
-    expect(changes).toHaveLength(5) // Three taps, one consume, one clear.
-  })
-
-  it('do not lock across different modifiers', () => {
-    const latches = new ModifierLatches()
-    latches.tap('ctrl', 0)
-    latches.tap('alt', 10)
-    latches.tap('ctrl', 20)
-    expect(latches.getSnapshot()).toEqual({ ...NO_LATCHES, alt: 'once' })
+    expect(changes).toHaveLength(2) // One tap, one clear.
   })
 })

@@ -259,7 +259,7 @@ describe('answers from the PC', () => {
 })
 
 describe('keys, modifiers and shortcuts', () => {
-  it('sends a strip key with the latched modifiers, repeats it with the same ones, then drops one-shots', () => {
+  it('sends a palette key with the armed modifiers, repeats it with the same ones, then disarms them', () => {
     const { port, keyboard, field, type } = setup()
     type('abc')
     keyboard.tapModifier('shift')
@@ -275,7 +275,7 @@ describe('keys, modifiers and shortcuts', () => {
     expect(field.value).toBe(S) // A key moves the PC's caret: the line starts over.
   })
 
-  it('turns a letter typed with Ctrl latched into the shortcut, never text', () => {
+  it('turns a letter typed with Ctrl armed into the shortcut, never text', () => {
     const { port, keyboard, field, type } = setup()
     type('hi')
     keyboard.tapModifier('ctrl')
@@ -298,17 +298,51 @@ describe('keys, modifiers and shortcuts', () => {
     ])
   })
 
-  it('keeps a locked modifier for every letter until it is tapped off', () => {
+  it('never locks: a quick second tap disarms, and an armed modifier serves one key only', () => {
     const { port, keyboard, timers, type } = setup()
     keyboard.tapModifier('ctrl')
     timers.advance(100)
-    keyboard.tapModifier('ctrl') // Double tap: locked.
+    keyboard.tapModifier('ctrl') // Before: a double tap locked it. Now: off again.
+    expect(keyboard.getSnapshot().latches.ctrl).toBe('off')
     type('z')
-    type('y')
-    expect(port.sent.map((s) => (s.type === 'key' ? `${s.mods.join('+')}+${s.key}` : s.type))).toEqual(['ctrl+KeyZ', 'ctrl+KeyY'])
+    expect(port.sent.at(-1)).toMatchObject({ type: 'text', text: 'z' })
+
     keyboard.tapModifier('ctrl')
+    type('zy')
+    expect(port.sent.filter((s) => s.type === 'key').map((s) => (s.type === 'key' ? `${s.mods.join('+')}+${s.key}` : ''))).toEqual(['ctrl+KeyY'])
     type('a')
     expect(port.sent.at(-1)).toMatchObject({ type: 'text', text: 'a' })
+  })
+
+  it('opens Start in one tap: the Start shortcut is Win alone, never combined with or waiting on an armed key', () => {
+    const { port, keyboard } = setup()
+    keyboard.tapModifier('win') // Armed for the next key: nothing is sent yet.
+    expect(port.sent).toEqual([])
+    keyboard.runAction({ kind: 'keys', chords: [['win']] })
+    expect(port.sent).toEqual([{ type: 'action', seq: 1, action: { kind: 'keys', chords: [['win']] } }])
+    expect(keyboard.getSnapshot().latches.win).toBe('off') // A shortcut ends whatever was armed.
+    keyboard.stripKey('ArrowLeft', 'down')
+    keyboard.stripKey('ArrowLeft', 'up')
+    expect(port.sent.at(-1)).toEqual({ type: 'key', seq: 2, key: 'ArrowLeft', mods: [] })
+  })
+
+  it('combines armed Win with a palette key (Win+Left snaps a window), then disarms it', () => {
+    const { port, keyboard } = setup()
+    keyboard.tapModifier('win')
+    keyboard.tapModifier('shift')
+    keyboard.stripKey('ArrowLeft', 'down')
+    keyboard.stripKey('ArrowLeft', 'up')
+    expect(port.sent).toEqual([{ type: 'key', seq: 1, key: 'ArrowLeft', mods: ['shift', 'win'] }])
+    expect(keyboard.getSnapshot().latches).toEqual({ ctrl: 'off', alt: 'off', shift: 'off', win: 'off' })
+  })
+
+  it('disarms everything when the palette closes, sending nothing', () => {
+    const { port, keyboard } = setup()
+    keyboard.tapModifier('alt')
+    keyboard.tapModifier('win')
+    keyboard.disarm()
+    expect(keyboard.getSnapshot().latches).toEqual({ ctrl: 'off', alt: 'off', shift: 'off', win: 'off' })
+    expect(port.sent).toEqual([])
   })
 
   it('sends Ctrl+Enter, Shift+Enter and Ctrl+Backspace from the iOS keys', () => {
@@ -323,12 +357,12 @@ describe('keys, modifiers and shortcuts', () => {
     expect(port.sent.map((s) => (s.type === 'key' ? `${s.mods.join('+')}+${s.key}` : s.type))).toEqual(['ctrl+Enter', 'shift+Enter', 'ctrl+Backspace'])
   })
 
-  it('types text normally with only Shift latched (iOS has its own Shift)', () => {
+  it('types text normally with only Shift armed (iOS has its own Shift), and that text ends it', () => {
     const { port, keyboard, type } = setup()
     keyboard.tapModifier('shift')
     type('a')
     expect(port.sent).toEqual([{ type: 'text', seq: 1, ctx: keyboard.context, back: 0, text: 'a' }])
-    expect(keyboard.getSnapshot().latches.shift).toBe('once')
+    expect(keyboard.getSnapshot().latches.shift).toBe('off')
   })
 
   it('has no shortcut for an emoji or a whole word, and says so', () => {
@@ -343,7 +377,7 @@ describe('keys, modifiers and shortcuts', () => {
     expect(port.sent).toEqual([])
   })
 
-  it('holds a modifier on the PC with a long press, makes letters shortcuts meanwhile, and releases it on a tap', () => {
+  it('still holds a modifier on the PC when asked (protocol; no button offers it now) and releases it on a tap', () => {
     const { port, keyboard, type } = setup()
     keyboard.pressAndHoldModifier('alt')
     expect(keyboard.getSnapshot().held).toEqual(['alt'])

@@ -64,6 +64,12 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   Paste on PC or Type on PC while the session holds a modifier. Keyboard input is applied on the receive loop in
   arrival order, pauses console commands first, and is never queued or replayed by the phone. Text and
   key names never reach logs (records redact them in `ToString`; the dry run prints counts).
+- Keyboard mode's layout (2026-11-07, `docs/keyboard-palette.md`): one row (field, …, Done), no permanent key
+  row. The … palette is a sibling of the touchpad at the top of the pad area (`.pad-area[data-palette]`),
+  never an overlay or backdrop: the rest of the area stays a working touchpad, and palette buttons never send
+  pointer input. Modifiers in the palette arm the next key only (no lock, no long-press hold); a key, typed
+  text, a shortcut, closing the palette, Done or a disconnection disarms them. Start stays the one-tap
+  Shortcuts › Start (Win alone, one batch); don't reintroduce a phone button that holds Win.
 - Keyboard answers and edit contexts: the host answers every keyboard message exactly once, in order
   (`input.ack` or `input.refused`). `input.text` carries the phone's `ctx`; `InputDispatcher` binds a
   context to the focused window and control and closes it on anything that can move the PC's caret:

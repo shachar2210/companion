@@ -607,6 +607,30 @@ Build with `npm.cmd run package:release` (→ `dist\release\Companion-0.1.0-alph
 - [ ] Around the renewal date (about two months): the certificate renews by itself while the iPhone stays
       connected (Activity: "New certificate … Phones keep their connection").
 
+## 8m. Keyboard mode: one row and the palette
+
+Build with `npm.cmd run publish:desktop` after quitting Companion (or test with `npm.cmd run dev` over HTTPS).
+Notepad in front on the PC.
+
+- [ ] Keyboard: one row only (field, …, Done), no row of Esc/Tab/Ctrl… keys. Type English and Hebrew;
+      Backspace; Return. Same as before.
+- [ ] Tap …: the palette appears at the top of the touchpad, as wide as the pad, with no strip of the pad
+      showing along its left edge or under it. The iPhone keyboard stays open.
+- [ ] With the palette open, move the pointer on the free touchpad below it; tap to click; two-finger scroll;
+      tap-and-drag. All work. Switch between Shortcuts, Keys, F1–F12 and Media: the palette changes height,
+      the touchpad follows, and keeps working.
+- [ ] Tapping palette buttons never moves or clicks the PC's pointer.
+- [ ] Keys: Esc, Tab, ← ↑ ↓ → work (and repeat while held, except Esc).
+- [ ] Shortcuts › Start opens Start every time (one tap). Tap it again: Start closes.
+- [ ] Keys › Ctrl (outlined, "Ctrl + next key"), then type `a` on the iPhone keyboard: Select all in Notepad;
+      Ctrl turns off by itself. Ctrl, Shift, then → : selects a word. Win, then ← : snaps Notepad left.
+- [ ] Arm Alt and close the palette (✕ or …): reopen it: Alt is off. Arm Ctrl and tap Done: back to the
+      touchpad, nothing stays pressed on the PC.
+- [ ] Turn the iPhone sideways: the palette stays compact, the touchpad keeps a usable strip, a long page
+      scrolls inside the palette. With the keyboard open in landscape (very little room), … is hidden as before.
+- [ ] Actions panel (dock): Keys page shows Esc, Tab and the arrows; no Ctrl/Alt/Shift/Win there.
+- [ ] Turn Wi-Fi off and on with Ctrl armed: after reconnecting, nothing is armed.
+
 ## 9. Known limits (expected, not failures)
 
 Development transport: unencrypted HTTP, pairing lost when the host restarts, no text transfer and no

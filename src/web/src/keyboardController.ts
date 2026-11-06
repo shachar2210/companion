@@ -12,7 +12,7 @@
 // - Nothing is queued: without the keyboard (disconnected, or not over HTTPS) nothing is sent.
 
 import { Composer, SENTINEL } from './compose'
-import { MODIFIERS, graphemes, keyForCharacter, orderModifiers, type ActionDefinition, type KeyName, type Modifier } from './keys'
+import { graphemes, keyForCharacter, orderModifiers, type ActionDefinition, type KeyName, type Modifier } from './keys'
 import { ModifierLatches, type Latches } from './modifiers'
 import type { AppId } from './protocol'
 
@@ -174,6 +174,8 @@ export class KeyboardController {
         return
       }
       for (const seq of seqs) this.track(seq)
+      // Shift armed alone types text as it is (iOS has its own Shift), but that text was its next key: it ends.
+      this.latches.consume()
     }
     if (step.lineBreak) this.restartLine()
   }
@@ -199,24 +201,36 @@ export class KeyboardController {
     this.restartLine()
   }
 
-  /** A shortcut from the catalog: its own chords, whatever is latched. */
+  /**
+   * A shortcut from the catalog: its own chords, never combined with armed modifiers. It ends them, so a
+   * modifier armed before is never left waiting to surprise the next key.
+   */
   runAction(action: ActionDefinition, app?: AppId): void {
+    this.latches.consume()
     const seq = this.port.runAction(action, app)
     if (seq === null) return
     this.track(seq, app)
     this.restartLine()
   }
 
-  /** A tap on a modifier: releases it if it is held on the PC, otherwise one-shot → locked → off. */
+  /** A tap on a modifier in the palette: releases it if it is held on the PC, otherwise arms or disarms it for the next key. */
   tapModifier(modifier: Modifier): void {
     if (this.held.includes(modifier)) {
       this.setHeld(modifier, false)
       return
     }
-    this.latches.tap(modifier, this.timers.now())
+    this.latches.toggle(modifier)
   }
 
-  /** A long press on a modifier: hold it down on the PC (Alt+Tab switcher, Shift+click) until tapped. */
+  /** The palette closed: nothing stays armed for a key the user can no longer see coming. */
+  disarm(): void {
+    this.latches.clear()
+  }
+
+  /**
+   * Holds a modifier down on the PC until it is tapped (input.key_hold). No button offers it since the
+   * palette replaced the key strip; kept for the protocol and its release guarantees.
+   */
   pressAndHoldModifier(modifier: Modifier): void {
     if (this.held.includes(modifier)) return
     this.setHeld(modifier, true)
@@ -401,5 +415,3 @@ export class KeyboardController {
   }
 }
 
-/** Every modifier, for the strip. */
-export const STRIP_MODIFIERS: readonly Modifier[] = MODIFIERS

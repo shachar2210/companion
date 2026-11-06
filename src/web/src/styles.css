@@ -1533,7 +1533,7 @@ button {
 /*
  * Typing: the whole app is pinned to the visible area above the keyboard (src/web/src/viewport.ts).
  * S2 showed that Safari covers the page with the keyboard and then scrolls it, so the app follows
- * visualViewport instead of 100dvh. The touchpad takes the height the compose row and the keys leave;
+ * visualViewport instead of 100dvh. The touchpad takes the height the compose row leaves;
  * the status bar gives way (the compose row's dot shows the connection).
  */
 :root[data-typing] .app {
@@ -1605,10 +1605,10 @@ button {
 }
 
 /*
- * Keyboard mode (M1.2): takes the mouse buttons' row like Transfer. The text field, then a row of
- * keys styled like the iPhone's own, on the page itself (no card), so they look the same whether
- * the keyboard is open or not. While the field has the focus the app is pinned above the keyboard
- * (the typing rules above).
+ * Keyboard mode (M1.2): takes the mouse buttons' row like Transfer. One row: the status dot, the text
+ * field, … (the palette) and Done, styled like the iPhone's keys, on the page itself (no card). Esc, Tab,
+ * the arrows and the modifiers live in the palette, not in a row of their own. While the field has the
+ * focus the app is pinned above the keyboard (the typing rules above).
  */
 .keyboard-panel {
   display: grid;
@@ -1640,17 +1640,12 @@ button {
   margin: 0;
 }
 
-.keyboard-panel .key-strip {
-  gap: 5px;
-  margin: 0;
-}
-
 .keyboard-panel .compose-field::placeholder {
   color: var(--muted);
 }
 
 .compose-button,
-.keyboard-panel .strip-key,
+.modifier-key,
 .more-key {
   min-width: 0;
   border: 0;
@@ -1681,55 +1676,96 @@ button {
   color: var(--accent);
 }
 
-.keyboard-panel .strip-key {
-  height: 44px;
-  padding: 0;
-  font-size: 16px;
-}
-
-.keyboard-panel .strip-modifier {
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.keyboard-panel .strip-key[data-pressed],
 .more-key[data-pressed] {
   background: var(--key-pressed);
 }
 
-/* Modifiers: an outline for the next key only, filled when locked, filled and underlined when held on the PC. */
-.keyboard-panel .strip-modifier[data-latch='once'] {
-  box-shadow: inset 0 0 0 2px var(--accent);
-  color: var(--accent);
-}
-
-.keyboard-panel .strip-modifier[data-latch='locked'],
-.keyboard-panel .strip-modifier[data-latch='held'] {
-  background: var(--accent);
-  color: var(--accent-text);
-}
-
-.keyboard-panel .strip-modifier[data-latch='held'] {
-  box-shadow: inset 0 -4px 0 color-mix(in srgb, var(--accent-text) 60%, transparent);
-}
-
-.keyboard-panel[data-disabled] .key-strip,
 .keyboard-panel[data-disabled] .compose-more {
   opacity: 0.45;
 }
 
-/* More keys and shortcuts: a sheet over the touchpad, so the keyboard below stays open. */
-.keyboard-more {
-  position: absolute;
-  inset: 4px;
-  z-index: 3;
+/*
+ * The palette (keyboard mode's …): the pad area becomes a column with the palette on top, as tall as its
+ * open page needs (up to what leaves the touchpad its minimum; then the page scrolls inside), and the
+ * touchpad below with the rest. Siblings, never stacked, and no backdrop: a touch outside the palette
+ * lands on the touchpad, which keeps working while the palette is open. Same width and corners as the
+ * touchpad, so no strip of the pad shows around it.
+ */
+.pad-area[data-palette] {
+  --pad-min: clamp(64px, 34%, 140px);
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(var(--pad-min), 1fr);
   gap: 6px;
+}
+
+.pad-area[data-palette] > .touchpad {
+  position: relative;
+  inset: auto;
+  grid-row: 2;
+  min-height: 0;
+}
+
+.keyboard-more {
+  grid-row: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  overflow: hidden;
   padding: 6px;
-  border-radius: calc(var(--radius) - 6px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
   background: var(--surface);
-  box-shadow: 0 10px 30px rgb(0 0 0 / 0.22);
+}
+
+.keyboard-more > .keyboard-more-tabs,
+.keyboard-more > .modifier-row {
+  flex: none;
+}
+
+.keyboard-more > .keyboard-more-grid {
+  flex: 0 1 auto;
+  min-height: 0;
+}
+
+/* Ctrl, Alt, Shift, Win for the next key: outlined while armed; the hint says what the next key will be. */
+.modifier-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(44px, 58px)) minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+}
+
+.modifier-key {
+  height: 34px;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.modifier-key[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 16%, var(--key));
+  box-shadow: inset 0 0 0 2px var(--accent);
+  color: var(--accent);
+}
+
+.modifier-key:disabled {
+  opacity: 0.45;
+}
+
+.modifier-hint {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.25;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.modifier-hint[data-armed] {
+  color: var(--accent);
+  font-weight: 600;
 }
 
 .keyboard-more-tabs {
@@ -1774,7 +1810,7 @@ button {
   color: var(--muted);
 }
 
-/* Rows of 38 px: three fit over the touchpad the emoji keyboard leaves (keyboardUi.test.ts). */
+/* Rows of 38 px; a page taller than the palette may be scrolls inside it (keyboardUi.test.ts). */
 .keyboard-more-grid {
   display: grid;
   grid-auto-rows: 38px;
@@ -1821,7 +1857,7 @@ button {
   }
 }
 
-/* Typing without room for the touchpad leaves no room for the More sheet either. */
+/* Typing without room for the touchpad leaves no room for the palette either. */
 :root[data-typing][data-pad='hidden'] .compose-more {
   visibility: hidden;
 }

@@ -56,6 +56,8 @@ export function App({ connection, diagnostics, lab }: { connection: HostConnecti
   const keyboardOpenRef = useRef(keyboardOpen)
   const composeField = useRef<HTMLTextAreaElement | null>(null)
   const [padArea, setPadArea] = useState<HTMLElement | null>(null)
+  // Keyboard mode's palette takes the top of the pad area while it is open; the touchpad keeps the rest.
+  const [paletteOpen, setPaletteOpen] = useState(false)
   const keyboard = useMemo(() => new KeyboardController(connection, KEYBOARD_TIMERS), [connection])
 
   useEffect(() => {
@@ -196,14 +198,14 @@ export function App({ connection, diagnostics, lab }: { connection: HostConnecti
         diagnosticEvents={settings.diagnostics ? diagnosticsSnapshot.total : null}
         onOpenSettings={() => setSettingsOpen(true)}
       />
-      <main className="pad-area" ref={setPadArea}>
+      <main className="pad-area" ref={setPadArea} data-palette={paletteOpen ? 'open' : undefined}>
         <Touchpad connection={connection} diagnostics={diagnostics} settings={settings} actions={touchpadActions} />
         <ConnectionPanel snapshot={snapshot} connection={connection} />
       </main>
       {lab ? (
         <Suspense fallback={null}>{lab === 'layout' ? <LayoutLab connection={connection} /> : <LabPanel connection={connection} />}</Suspense>
       ) : panel === 'keyboard' ? (
-        <KeyboardPanel connection={connection} keyboard={keyboard} padArea={padArea} fieldRef={composeField} onDone={closePanel} appPage={appPage} />
+        <KeyboardPanel connection={connection} keyboard={keyboard} padArea={padArea} fieldRef={composeField} onDone={closePanel} appPage={appPage} onPaletteChange={setPaletteOpen} />
       ) : panel === 'transfer' ? (
         <TransferSheet
           connection={connection}

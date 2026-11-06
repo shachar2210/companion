@@ -1,28 +1,22 @@
-// The key strip's modifier latches (M1.2, Safari-independent): tap a modifier once to apply it to the
-// next key only (one-shot), tap it twice quickly to lock it until it is tapped again. The latches
-// live on the phone: modifiers go out with each key as one atomic chord, so nothing stays held on
-// the PC because of them. (Holding a modifier on the PC is input.key_hold, a separate, explicit act.)
+// Modifiers for the next key (keyboard mode's palette): tap Ctrl, Alt, Shift or Win to arm it, and the next
+// key (pressed in the palette or typed on the iPhone keyboard) goes out with it as one atomic chord; then
+// every armed modifier ends. Tap again to disarm. There is no lock and no long press: nothing is ever held
+// down on the PC because of these (holding a modifier is input.key_hold, a separate, explicit act).
+//
+// Before, on the key strip, a quick double tap locked a modifier and a long press held it on the PC; real-iPhone use found
+// both confusing (a long-pressed Win, released alone, opened Start by surprise), so they are gone.
 
 import { MODIFIERS, orderModifiers, type Modifier } from './keys'
 
-export type LatchState = 'off' | 'once' | 'locked'
+export type LatchState = 'off' | 'once'
 
 export type Latches = Readonly<Record<Modifier, LatchState>>
 
 export const NO_LATCHES: Latches = { ctrl: 'off', alt: 'off', shift: 'off', win: 'off' }
 
-/** A second tap within this time locks the modifier, like double-tapping Shift on iOS. */
-export const DOUBLE_TAP_MS = 400
-
 export class ModifierLatches {
   private latches: Latches = NO_LATCHES
-  private lastTap: { modifier: Modifier; at: number } | null = null
   private readonly listeners = new Set<() => void>()
-  private readonly doubleTapMs: number
-
-  constructor(doubleTapMs = DOUBLE_TAP_MS) {
-    this.doubleTapMs = doubleTapMs
-  }
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
@@ -31,39 +25,29 @@ export class ModifierLatches {
 
   getSnapshot = (): Latches => this.latches
 
-  /** Off → one-shot; one-shot → locked on a quick second tap, otherwise off; locked → off. */
-  tap(modifier: Modifier, now: number): void {
-    const current = this.latches[modifier]
-    const quick = this.lastTap !== null && this.lastTap.modifier === modifier && now - this.lastTap.at <= this.doubleTapMs
-    const next: LatchState = current === 'off' ? 'once' : current === 'once' && quick ? 'locked' : 'off'
-    this.lastTap = next === 'once' ? { modifier, at: now } : null
-    this.set({ ...this.latches, [modifier]: next })
+  /** Off → armed for the next key; armed → off. */
+  toggle(modifier: Modifier): void {
+    this.set({ ...this.latches, [modifier]: this.latches[modifier] === 'off' ? 'once' : 'off' })
   }
 
-  /** The modifiers that apply to the next key, in press order. */
+  /** The modifiers armed for the next key, in press order. */
   get active(): Modifier[] {
     return orderModifiers(MODIFIERS.filter((m) => this.latches[m] !== 'off'))
   }
 
-  /** A key went out with the active modifiers: one-shot ones end, locked ones stay. */
+  /** A key went out with the armed modifiers (or a shortcut ran): they all end. */
   consume(): void {
-    if (!MODIFIERS.some((m) => this.latches[m] === 'once')) return
-    const next = { ...this.latches }
-    for (const m of MODIFIERS) if (next[m] === 'once') next[m] = 'off'
-    this.lastTap = null
-    this.set(next)
+    this.clear()
   }
 
   /** One modifier off (it is now held on the PC instead). */
   unlatch(modifier: Modifier): void {
     if (this.latches[modifier] === 'off') return
-    if (this.lastTap?.modifier === modifier) this.lastTap = null
     this.set({ ...this.latches, [modifier]: 'off' })
   }
 
-  /** Everything off: the session ended, or the keyboard closed. */
+  /** Everything off: the palette closed, keyboard mode ended, or the session ended. */
   clear(): void {
-    this.lastTap = null
     if (MODIFIERS.some((m) => this.latches[m] !== 'off')) this.set(NO_LATCHES)
   }
 

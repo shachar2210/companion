@@ -1,15 +1,13 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
+import { useEffect, useState, useSyncExternalStore, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import type { HostConnection } from '../connection'
 import type { KeyboardController } from '../keyboardController'
-import { HOLD_MS, STRIP, availability, placeholder, type ActionSet, type StripItem } from '../keyboardUi'
-import type { LatchState } from '../modifiers'
+import { availability, placeholder, type ActionSet } from '../keyboardUi'
 import { tone } from '../statusTone'
 import { useTypingLayout } from '../useTypingLayout'
 import type { LayoutOptions } from '../viewport'
 import { ActionLibrary, KeyboardNotice } from './ActionLibrary'
-import { usePress } from '../usePress'
-import { KeyButton, Press } from './Press'
+import { Press } from './Press'
 
 /**
  * Pinned above the keyboard only while it is really open: iOS can hide it without a blur, and the
@@ -20,27 +18,46 @@ const TYPING_OPTIONS: LayoutOptions = { requireKeyboard: true }
 interface KeyboardPanelProps {
   connection: HostConnection
   keyboard: KeyboardController
-  /** The touchpad's area: the More sheet and notices appear over it. */
+  /** The touchpad's area: the palette takes its top, notices appear over it. */
   padArea: HTMLElement | null
   fieldRef: RefObject<HTMLTextAreaElement | null>
   /** Back to the touchpad: keyboard mode ends. */
   onDone: () => void
-  /** The active profile's app actions (M1.5), first in the More sheet; null for General. */
+  /** The active profile's app actions (M1.5), first in the palette; null for General. */
   appPage: ActionSet | null
+  /** The palette opened or closed: the pad area lays it out above the touchpad (App owns the pad area). */
+  onPaletteChange: (open: boolean) => void
 }
 
 /**
  * Keyboard mode (M1.2): the iPhone keyboard types into a one-line text field whose changes go to the
- * PC (keyboardController.ts), with a key strip, modifiers and a More sheet of shortcuts and keys.
+ * PC (keyboardController.ts). One row: the field, … for the palette of shortcuts and keys, and Done.
  * While the field has the focus, the app is pinned above the keyboard with a compact touchpad
  * (useTypingLayout). Every button acts on touch-down and cancels it, so it never takes the field's
  * focus and the keyboard stays open (verified on the owner's iPhone in S2 and S2b).
+ *
+ * The palette (…) sits at the top of the touchpad's area as a sibling of the touchpad, never over it: the
+ * pad area becomes a column (palette, then the pad, data-palette), so the palette is as tall as the open
+ * page needs and the rest stays a working touchpad. No backdrop: a touch on the pad is the pad's.
  */
-export function KeyboardPanel({ connection, keyboard, padArea, fieldRef, onDone, appPage }: KeyboardPanelProps) {
+export function KeyboardPanel({ connection, keyboard, padArea, fieldRef, onDone, appPage, onPaletteChange }: KeyboardPanelProps) {
   const snapshot = useSyncExternalStore(connection.subscribe, connection.getSnapshot)
   const state = useSyncExternalStore(keyboard.subscribe, keyboard.getSnapshot)
   const store = useTypingLayout(undefined, TYPING_OPTIONS)
   const [more, setMore] = useState(false)
+  const closeMore = () => {
+    setMore(false)
+    keyboard.disarm() // Nothing stays armed for a key the user can no longer see coming.
+  }
+
+  // The pad area lays out the palette above the touchpad while it is open (styles.css: .pad-area[data-palette]),
+  // and back to the whole touchpad when it closes or keyboard mode ends.
+  const paletteOpen = Boolean(padArea) && more
+  useEffect(() => {
+    if (!paletteOpen) return
+    onPaletteChange(true)
+    return () => onPaletteChange(false)
+  }, [paletteOpen, onPaletteChange])
   const status = snapshot.status
   const ready = status.kind === 'ready'
   const usable = availability(ready, ready && status.secure, ready && status.features.includes('keyboard'))
@@ -118,7 +135,7 @@ export function KeyboardPanel({ connection, keyboard, padArea, fieldRef, onDone,
             </span>
           )}
         </div>
-        <Press className="compose-button compose-more" label="More keys and shortcuts" pressed={more} onDown={() => setMore(!more)}>
+        <Press className="compose-button compose-more" label="More keys and shortcuts" pressed={more} onDown={() => (more ? closeMore() : setMore(true))}>
           <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
             <circle cx="5" cy="12" r="2" fill="currentColor" />
             <circle cx="12" cy="12" r="2" fill="currentColor" />
@@ -130,17 +147,18 @@ export function KeyboardPanel({ connection, keyboard, padArea, fieldRef, onDone,
         </Press>
       </div>
 
-      <div className="key-strip" role="toolbar" aria-label="Keys">
-        {STRIP.map((item) => (
-          <StripButton key={item.kind === 'key' ? item.key : item.modifier} item={item} keyboard={keyboard} latch={item.kind === 'modifier' ? state.latches[item.modifier] : 'off'} held={item.kind === 'modifier' && state.held.includes(item.modifier)} disabled={disabled} />
-        ))}
-      </div>
-
       {padArea &&
         more &&
         createPortal(
-          <div className="keyboard-more" role="dialog" aria-label="More keys and shortcuts">
-            <ActionLibrary keyboard={keyboard} disabled={disabled} quick={appPage ?? undefined} hints={false} onClose={() => setMore(false)} />
+          <div className="keyboard-more" role="region" aria-label="More keys and shortcuts">
+            <ActionLibrary
+              keyboard={keyboard}
+              disabled={disabled}
+              quick={appPage ?? undefined}
+              hints={false}
+              onClose={closeMore}
+              modifiers={{ latches: state.latches, onTap: (modifier) => keyboard.tapModifier(modifier) }}
+            />
           </div>,
           padArea,
         )}
@@ -149,62 +167,3 @@ export function KeyboardPanel({ connection, keyboard, padArea, fieldRef, onDone,
     </section>
   )
 }
-
-interface StripButtonProps {
-  item: StripItem
-  keyboard: KeyboardController
-  latch: LatchState
-  held: boolean
-  disabled: boolean
-}
-
-function StripButton({ item, keyboard, latch, held, disabled }: StripButtonProps) {
-  return item.kind === 'key' ? (
-    <KeyButton keyName={item.key} label={item.label} name={item.name} repeat={item.repeat} keyboard={keyboard} disabled={disabled} className="strip-key" />
-  ) : (
-    <ModifierButton item={item} keyboard={keyboard} latch={latch} held={held} disabled={disabled} />
-  )
-}
-
-function ModifierButton({ item, keyboard, latch, held, disabled }: { item: Extract<StripItem, { kind: 'modifier' }>; keyboard: KeyboardController; latch: LatchState; held: boolean; disabled: boolean }) {
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const long = useRef(false)
-  const [pressed, setPressed] = useState(false)
-  useEffect(() => () => {
-    if (timer.current !== null) clearTimeout(timer.current)
-  }, [])
-  const handlers = usePress(
-    () => {
-      setPressed(true)
-      long.current = false
-      timer.current = setTimeout(() => {
-        timer.current = null
-        long.current = true
-        keyboard.pressAndHoldModifier(item.modifier)
-      }, HOLD_MS)
-    },
-    (cancelled) => {
-      if (timer.current !== null) clearTimeout(timer.current)
-      timer.current = null
-      setPressed(false)
-      if (!long.current && !cancelled) keyboard.tapModifier(item.modifier)
-    },
-  )
-  const state = held ? 'held' : latch
-  return (
-    <button
-      type="button"
-      className="strip-key strip-modifier"
-      tabIndex={-1}
-      aria-label={`${item.name}${state === 'off' ? '' : state === 'once' ? ', next key' : state === 'locked' ? ', locked' : ', held down on the PC'}`}
-      aria-pressed={state !== 'off'}
-      disabled={disabled}
-      data-latch={state}
-      data-pressed={pressed || undefined}
-      {...handlers}
-    >
-      {item.label}
-    </button>
-  )
-}
-

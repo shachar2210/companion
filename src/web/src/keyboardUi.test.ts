@@ -1,18 +1,36 @@
 import { describe, expect, it } from 'vitest'
 import { generalEntries } from './actions'
 import { KEYBOARD_ERRORS, MODIFIERS, isAction, isKeyName } from './keys'
-import { MORE_PAGES, STRIP, availability, noticeText, placeholder } from './keyboardUi'
+import { MODIFIER_BUTTONS, MORE_PAGES, armedHint, availability, noticeText, placeholder } from './keyboardUi'
 import { TYPING_METRICS } from './viewport'
 
-describe('the key strip', () => {
-  it('has the ten keys of the plan: Esc, Tab, the four modifiers and the arrows', () => {
-    expect(STRIP.map((item) => item.label)).toEqual(['Esc', 'Tab', 'Ctrl', 'Alt', '⇧', '⊞', '←', '↑', '↓', '→'])
-    expect(STRIP.flatMap((item) => (item.kind === 'modifier' ? [item.modifier] : []))).toEqual([...MODIFIERS])
-    for (const item of STRIP) if (item.kind === 'key') expect(isKeyName(item.key), item.label).toBe(true)
+describe('the palette instead of a key strip', () => {
+  const keysPage = MORE_PAGES.find((page) => page.id === 'keys')!
+
+  it('keeps every key the strip had: Esc, Tab and the arrows first on the Keys page', () => {
+    const keys = keysPage.items.flatMap((item) => (item.kind === 'key' ? [item.key] : []))
+    expect(keys.slice(0, 6)).toEqual(['Escape', 'Tab', 'ArrowLeft', 'ArrowUp', 'ArrowDown', 'ArrowRight'])
+    expect(keysPage.items.slice(0, 6).map((item) => item.label)).toEqual(['Esc', 'Tab', '←', '↑', '↓', '→'])
+    // Tab, the arrows and the editing keys repeat while held, like a keyboard; Esc doesn't.
+    for (const item of keysPage.items) if (item.kind === 'key') expect(item.repeat, item.label).toBe(['Tab', 'ArrowLeft', 'ArrowUp', 'ArrowDown', 'ArrowRight', 'Delete', 'Home', 'End', 'PageUp', 'PageDown'].includes(item.key))
   })
 
-  it('names every key for VoiceOver', () => {
-    for (const item of STRIP) expect(item.name.length).toBeGreaterThan(1)
+  it('offers the four modifiers for the next key, above the pages with keys only', () => {
+    expect(MODIFIER_BUTTONS.map((b) => b.modifier)).toEqual([...MODIFIERS])
+    for (const b of MODIFIER_BUTTONS) expect(b.name.length).toBeGreaterThan(2)
+    expect(MORE_PAGES.filter((page) => page.modifiers).map((page) => page.id)).toEqual(['keys', 'function'])
+  })
+
+  it('says what an armed modifier does, and where Start is when only Win is armed', () => {
+    expect(armedHint([])).toBe('For the next key:')
+    expect(armedHint(['ctrl', 'shift'])).toBe('Ctrl+Shift + next key')
+    expect(armedHint(['win'])).toBe('Win + next key (Start: Shortcuts)')
+    expect(armedHint(['win', 'shift'])).toBe('Win+Shift + next key')
+  })
+
+  it('keeps Start as one tap in Shortcuts: Win pressed and released alone, in one batch', () => {
+    const start = MORE_PAGES.find((page) => page.id === 'shortcuts')!.items.find((item) => item.kind === 'action' && item.entry.id === 'start')
+    expect(start?.kind === 'action' && start.action).toEqual({ kind: 'keys', chords: [['win']] })
   })
 })
 

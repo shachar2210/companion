@@ -1,5 +1,5 @@
-// What the keyboard panel shows (M1.2), kept apart from React so it can be tested: the key strip,
-// the More sheet's pages, and the words for notices and states.
+// What the keyboard panel shows (M1.2), kept apart from React so it can be tested: the palette's
+// pages and modifiers, and the words for notices and states.
 
 import { catalogEntry, catalogGroup, type CatalogEntry } from './actions'
 import { appName } from './apps'
@@ -7,23 +7,23 @@ import type { AppId } from './protocol'
 import type { KeyboardNotice } from './keyboardController'
 import { isModifier, type ActionDefinition, type KeyName, type Modifier } from './keys'
 
-export type StripItem =
-  | { kind: 'key'; key: KeyName; label: string; name: string; repeat: boolean }
-  | { kind: 'modifier'; modifier: Modifier; label: string; name: string }
-
-/** One row under the text field, about the size of iOS keyboard keys on a 393 pt wide iPhone. */
-export const STRIP: readonly StripItem[] = [
-  { kind: 'key', key: 'Escape', label: 'Esc', name: 'Escape', repeat: false },
-  { kind: 'key', key: 'Tab', label: 'Tab', name: 'Tab', repeat: true },
-  { kind: 'modifier', modifier: 'ctrl', label: 'Ctrl', name: 'Control' },
-  { kind: 'modifier', modifier: 'alt', label: 'Alt', name: 'Alt' },
-  { kind: 'modifier', modifier: 'shift', label: '⇧', name: 'Shift' },
-  { kind: 'modifier', modifier: 'win', label: '⊞', name: 'Windows key' },
-  { kind: 'key', key: 'ArrowLeft', label: '←', name: 'Left arrow', repeat: true },
-  { kind: 'key', key: 'ArrowUp', label: '↑', name: 'Up arrow', repeat: true },
-  { kind: 'key', key: 'ArrowDown', label: '↓', name: 'Down arrow', repeat: true },
-  { kind: 'key', key: 'ArrowRight', label: '→', name: 'Right arrow', repeat: true },
+/** The modifiers the palette can arm for the next key (Win is the Windows logo key). */
+export const MODIFIER_BUTTONS: readonly { modifier: Modifier; label: string; name: string }[] = [
+  { modifier: 'ctrl', label: 'Ctrl', name: 'Control' },
+  { modifier: 'alt', label: 'Alt', name: 'Alt' },
+  { modifier: 'shift', label: 'Shift', name: 'Shift' },
+  { modifier: 'win', label: 'Win', name: 'Windows key' },
 ]
+
+/**
+ * The line beside the modifiers: what the armed ones will do. Win alone never opens Start (Shortcuts ›
+ * Start does, in one tap), so the hint says where Start is when only Win is armed.
+ */
+export function armedHint(armed: readonly Modifier[]): string {
+  if (armed.length === 0) return 'For the next key:'
+  const names = armed.map((m) => MODIFIER_NAMES[m]).join('+')
+  return armed.length === 1 && armed[0] === 'win' ? `${names} + next key (Start: Shortcuts)` : `${names} + next key`
+}
 
 /**
  * One button of the action library. An action carries the keys it presses (the catalog's, or the user's
@@ -39,6 +39,8 @@ export interface MorePage {
   /** Grid columns for the page. */
   columns: number
   items: readonly MoreItem[]
+  /** Keyboard mode shows the modifiers (Ctrl, Alt, Shift, Win for the next key) above this page's keys. */
+  modifiers?: boolean
 }
 
 const keys = (list: [KeyName, string][], repeat = false): MoreItem[] => list.map(([key, label]) => ({ kind: 'key', key, label, repeat }))
@@ -56,15 +58,20 @@ export function shortLabel(entry: CatalogEntry): string {
 
 const actions = (group: string): MoreItem[] => catalogGroup(group).map((entry) => actionItem(entry))
 
-/** The More sheet: shortcuts, the keys the strip has no room for, F-keys and media keys. */
+/**
+ * The palette behind keyboard mode's … button (and the Actions panel's library): shortcuts (with Start),
+ * the keys the iPhone keyboard doesn't have (Esc, Tab and the arrows first), F-keys and media keys.
+ */
 export const MORE_PAGES: readonly MorePage[] = [
   { id: 'shortcuts', label: 'Shortcuts', columns: 4, items: [...actions('edit'), ...actions('windows')] },
   {
     id: 'keys',
     label: 'Keys',
-    columns: 4,
+    columns: 7,
+    modifiers: true,
     items: [
-      ...keys([['Delete', 'Del'], ['Home', 'Home'], ['End', 'End'], ['PageUp', 'PgUp'], ['PageDown', 'PgDn']], true),
+      ...keys([['Escape', 'Esc']]),
+      ...keys([['Tab', 'Tab'], ['ArrowLeft', '←'], ['ArrowUp', '↑'], ['ArrowDown', '↓'], ['ArrowRight', '→'], ['Delete', 'Del'], ['Home', 'Home'], ['End', 'End'], ['PageUp', 'PgUp'], ['PageDown', 'PgDn']], true),
       ...keys([['Insert', 'Ins'], ['PrintScreen', 'PrtSc'], ['ContextMenu', 'Menu']]),
     ],
   },
@@ -72,6 +79,7 @@ export const MORE_PAGES: readonly MorePage[] = [
     id: 'function',
     label: 'F1–F12',
     columns: 6,
+    modifiers: true,
     items: keys(Array.from({ length: 12 }, (_, i): [KeyName, string] => [`F${i + 1}` as KeyName, `F${i + 1}`])),
   },
   { id: 'media', label: 'Media', columns: 3, items: actions('media') },
@@ -126,9 +134,6 @@ export function shortcutHint(action: ActionDefinition): string | null {
   })
   return chords.includes(null) ? null : chords.join(', ')
 }
-
-/** Long press on a modifier: hold it down on the PC. */
-export const HOLD_MS = 500
 
 /** Arrows, Tab, Delete and the page keys repeat while pressed, like a keyboard. */
 export const REPEAT_DELAY_MS = 400
