@@ -85,6 +85,12 @@ public sealed class DeviceRegistry
     private readonly IDeviceStore? _store;
     private readonly Lock _gate = new();
     private readonly Dictionary<string, Entry> _devices = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Devices revoked in this run (M1.4): their id and secret hash, so a phone that presents a revoked
+    /// credential hears "revoked" instead of "unknown". Memory only and bounded; it grants nothing.
+    /// </summary>
+    private readonly Queue<(string DeviceId, byte[] SecretHash)> _revoked = new();
     private bool _suspended;
     private bool _notDurable;
     private bool _resumed;
@@ -285,6 +291,30 @@ public sealed class DeviceRegistry
         return device;
     }
 
+    /// <summary>The most revoked credentials remembered (<see cref="WasRevoked"/>); older ones are forgotten.</summary>
+    public const int RevokedMemory = 32;
+
+    /// <summary>
+    /// True if this exact credential (id and secret) belonged to a device revoked since the host started,
+    /// so its phone is told "revoked" rather than "unknown" (M1.4). Only the holder of the secret learns
+    /// it; after a restart, or once <see cref="RevokedMemory"/> newer revocations pushed it out, the
+    /// credential is just unknown. Never authenticates anything.
+    /// </summary>
+    public bool WasRevoked(string deviceId, string secret)
+    {
+        var presentedHash = SecureTokens.Hash(secret);
+        lock (_gate)
+        {
+            var found = false;
+            foreach (var (id, hash) in _revoked)
+            {
+                found |= id == deviceId && CryptographicOperations.FixedTimeEquals(hash, presentedHash);
+            }
+
+            return found;
+        }
+    }
+
     /// <summary>False for every device while trust is suspended.</summary>
     public bool IsTrusted(string deviceId)
     {
@@ -322,9 +352,15 @@ public sealed class DeviceRegistry
         RevocationResult result;
         lock (_gate)
         {
-            result = _devices.Remove(deviceId, out var entry)
-                ? PersistRevocation([entry.ToDevice(_policy)])
-                : new RevocationResult([], CurrentPersistence(), null);
+            if (_devices.Remove(deviceId, out var entry))
+            {
+                Remember(entry);
+                result = PersistRevocation([entry.ToDevice(_policy)]);
+            }
+            else
+            {
+                result = new RevocationResult([], CurrentPersistence(), null);
+            }
         }
 
         Notify(null);
@@ -338,6 +374,11 @@ public sealed class DeviceRegistry
         lock (_gate)
         {
             IReadOnlyList<TrustedDevice> removed = [.. _devices.Values.Select(e => e.ToDevice(_policy))];
+            foreach (var entry in _devices.Values)
+            {
+                Remember(entry);
+            }
+
             _devices.Clear();
             result = PersistRevocation(removed);
         }
@@ -370,6 +411,16 @@ public sealed class DeviceRegistry
     }
 
     /// <summary>Saves after a removal; on failure suspends trust and invalidates the old store. Call under the lock.</summary>
+    /// <summary>Notes a revoked device for <see cref="WasRevoked"/>. Call under the lock.</summary>
+    private void Remember(Entry entry)
+    {
+        _revoked.Enqueue((entry.DeviceId, entry.SecretHash));
+        while (_revoked.Count > RevokedMemory)
+        {
+            _revoked.Dequeue();
+        }
+    }
+
     private RevocationResult PersistRevocation(IReadOnlyList<TrustedDevice> removed)
     {
         if (_store is null)

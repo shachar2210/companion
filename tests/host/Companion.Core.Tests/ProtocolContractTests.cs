@@ -5,6 +5,7 @@ using System.Text.Json.Serialization.Metadata;
 using Companion.Core.Actions;
 using Companion.Core.Input;
 using Companion.Core.Keyboard;
+using Companion.Core.Pairing;
 using Companion.Core.Protocol;
 using Companion.Core.Transfers;
 
@@ -299,6 +300,20 @@ public sealed class ProtocolContractTests
 
         Assert.Equal(ProtocolConstants.PairingCodeDigits, pairing.GetProperty("codeDigits").GetInt32());
         Assert.Equal(ProtocolConstants.MaxPairingCodeAttempts, pairing.GetProperty("maxCodeAttempts").GetInt32());
+    }
+
+    [Fact]
+    public void Pairing_refusals_match_the_fixtures_and_fit_a_close_reason()
+    {
+        var names = Fixtures.GetProperty("pairing").GetProperty("refusals").GetProperty("names").EnumerateArray().Select(n => n.GetString()).ToArray();
+
+        Assert.Equal(names, PairingRefusals.All.Select(PairingRefusals.WireName));
+        foreach (var refusal in PairingRefusals.All)
+        {
+            var reason = PairingRefusals.CloseReason(refusal);
+            Assert.StartsWith(PairingRefusals.WireName(refusal) + ": ", reason, StringComparison.Ordinal);
+            Assert.True(System.Text.Encoding.UTF8.GetByteCount(reason) <= 123, $"close reasons are limited to 123 bytes: {reason}");
+        }
     }
 
     private static void AssertMatches(JsonElement expected, ClientMessage actual)

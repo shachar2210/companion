@@ -69,7 +69,7 @@ public sealed class TrustTests
         Assert.Equal("Phone B", Assert.Single(host.Server.RevokeDevice(b.DeviceId).Removed).Name);
         await phoneA.PingAsync(1);
         Assert.Equal("pong", (await phoneA.ReceiveAsync()).GetProperty("type").GetString());
-        Assert.Equal(CloseCodes.AuthFailed, await host.AuthenticateExpectingCloseAsync(b.DeviceId, b.Secret));
+        Assert.Equal(CloseCodes.Revoked, await host.AuthenticateExpectingCloseAsync(b.DeviceId, b.Secret)); // M1.4: told "revoked", still refused.
 
         // Revoking A, while it holds a button, disconnects it at once and releases the button.
         await phoneA.ButtonAsync("left", "down");
@@ -77,7 +77,7 @@ public sealed class TrustTests
         host.Server.RevokeDevice(a.DeviceId);
         Assert.Equal(CloseCodes.Revoked, await phoneA.ReceiveCloseAsync());
         await Eventually.TrueAsync(() => !host.Server.Input.AnyButtonHeld, "the revoked session's button was released");
-        Assert.Equal(CloseCodes.AuthFailed, await host.AuthenticateExpectingCloseAsync(a.DeviceId, a.Secret));
+        Assert.Equal(CloseCodes.Revoked, await host.AuthenticateExpectingCloseAsync(a.DeviceId, a.Secret));
 
         await b.Client.DisposeAsync();
         await a.Client.DisposeAsync();

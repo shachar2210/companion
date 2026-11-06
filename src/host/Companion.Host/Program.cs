@@ -240,6 +240,7 @@ server.TransferFinished += report =>
 server.TextInjecting += () => ui.PauseCommands(TimeSpan.FromSeconds(3));
 server.Pairing.AttemptStarted += ui.OnPairingRequested;
 server.Pairing.TicketWithdrawn += ui.ShowPairingWithdrawn;
+server.Pairing.Refused += ui.ShowPairingRefused;
 server.Sessions.Activated += c => ui.Success($"  Controller connected: \"{c.Device?.Name}\" from {c.RemoteAddress}");
 server.Sessions.Ended += c => ui.Info($"  Controller disconnected: \"{c.Device?.Name}\" ({c.EndReason}); its buttons were released.");
 
@@ -269,7 +270,7 @@ if (tls is not null && dnsKeeper is not null)
     // The keeper checks the name itself (and fixes it if needed), so its outcome replaces the plain check.
     dnsFirst = await dnsKeeper.SyncAsync(dnsStop.Token);
     networkNotes = [.. networkNotes, .. TlsAdvice.Describe(tls.HostName, tls.NotAfter, null, DateTimeOffset.UtcNow, null),
-        new(dnsFirst.Status is DnsSyncStatus.Failed or DnsSyncStatus.Skipped, $"DNS         {dnsFirst.Message}")];
+        new(dnsFirst.Status is DnsSyncStatus.Failed or DnsSyncStatus.Skipped or DnsSyncStatus.Filtered, $"DNS         {dnsFirst.Message}")];
 }
 else if (tls is not null)
 {
@@ -316,7 +317,7 @@ if (dnsKeeper is not null)
             case DnsSyncStatus.InSync or DnsSyncStatus.Updated:
                 ui.Success(line);
                 break;
-            case DnsSyncStatus.Failed:
+            case DnsSyncStatus.Failed or DnsSyncStatus.Filtered:
                 ui.Warn(line);
                 break;
             default:

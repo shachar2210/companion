@@ -438,12 +438,14 @@ public sealed class ControlConnection : ITransferChannel
         // A client pairing again proves its earlier credential, so the new device replaces that record
         // instead of orphaning it. A proof that doesn't verify is ignored: this is then a new device.
         var replaces = request.Replaces is { } proof ? _devices.Verify(proof.DeviceId, proof.Secret) : null;
+        PairingRefusal refusal;
         var attempt = request.Token is { } token
-            ? _pairing.TryRedeem(token, request.DeviceName, RemoteAddress, replaces)
-            : _pairing.TryRedeemCode(request.Code!, request.DeviceName, RemoteAddress, replaces);
+            ? _pairing.TryRedeem(token, request.DeviceName, RemoteAddress, replaces, out refusal)
+            : _pairing.TryRedeemCode(request.Code!, request.DeviceName, RemoteAddress, replaces, out refusal);
         if (attempt is null)
         {
-            RequestClose(CloseCodes.PairingInvalid, "pairing code is invalid, expired or already used");
+            // The reason starts with the refusal's wire name, so the phone can say what to do (M1.4).
+            RequestClose(CloseCodes.PairingInvalid, PairingRefusals.CloseReason(refusal));
             return;
         }
 
@@ -527,6 +529,13 @@ public sealed class ControlConnection : ITransferChannel
 
         if (device is null)
         {
+            // A phone that was away when the PC revoked it is told so, like one revoked while connected (M1.4).
+            if (_devices.WasRevoked(request.DeviceId, request.Secret))
+            {
+                RequestClose(CloseCodes.Revoked, "access was revoked on the PC");
+                return;
+            }
+
             RequestClose(CloseCodes.AuthFailed, "this phone is not paired with this PC; pair again");
             return;
         }

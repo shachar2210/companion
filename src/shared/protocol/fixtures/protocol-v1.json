@@ -63,7 +63,17 @@
   "pairing": {
     "$comment": "pair.request carries exactly one of 'token' (from the QR code) or 'code' (the codeDigits ASCII digits shown on the PC, for typing). Both redeem the same single-use, short-lived ticket, and either way the PC user approves the request. After maxCodeAttempts wrong codes the ticket is withdrawn until the PC shows a new one; a wrong token or code closes with pairingInvalid. The optional 'replaces' proves the client's earlier credential (deviceId and secret, as in auth.request): on approval the host replaces that device instead of adding one, so pairing the same client again leaves no orphaned record. A 'replaces' that doesn't verify is ignored, never reported.",
     "codeDigits": 8,
-    "maxCodeAttempts": 5
+    "maxCodeAttempts": 5,
+    "refusals": {
+      "$comment": "M1.4: the reason of a pairingInvalid close starts with one of these names, then ': ' and words for logs (e.g. 'expired: the pairing code has expired'). Clients read the name before the first ':' and treat anything else as a generic refusal. no_code: no code is showing on the PC; expired: its 5 minutes are over; used: already redeemed; replaced: a QR token that isn't the current one (an older QR code); wrong_code: a typed code that doesn't match (counts against the ticket); withdrawn: too many wrong codes withdrew it. None carries a token or code.",
+      "names": ["no_code", "expired", "used", "replaced", "wrong_code", "withdrawn"],
+      "examples": [
+        { "reason": "expired: the pairing code has expired", "refusal": "expired" },
+        { "reason": "wrong_code: the typed code doesn't match", "refusal": "wrong_code" },
+        { "reason": "pairing code is invalid, expired or already used", "refusal": null },
+        { "reason": "", "refusal": null }
+      ]
+    }
   },
   "closeCodes": {
     "protocolError": 4000,

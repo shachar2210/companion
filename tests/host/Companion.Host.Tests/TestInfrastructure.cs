@@ -498,6 +498,9 @@ internal sealed class PhoneClient : IAsyncDisposable
         }
     }
 
+    /// <summary>The reason the host gave in its close frame (after <see cref="ReceiveCloseAsync"/>).</summary>
+    public string? CloseReason => _socket.CloseStatusDescription;
+
     /// <summary>Drops the TCP connection without a close handshake, like a phone losing Wi-Fi.</summary>
     public void Abort() => _socket.Abort();
 

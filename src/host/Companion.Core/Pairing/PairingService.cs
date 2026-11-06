@@ -30,6 +30,64 @@ public enum PairingMethod
 }
 
 /// <summary>
+/// Why a pairing ticket couldn't be redeemed (M1.4), so the phone can say what to do instead of only
+/// "invalid". Sent as the reason of the <see cref="Protocol.CloseCodes.PairingInvalid"/> close (wire
+/// names in <see cref="PairingRefusals"/>). None of them reveals a token or code: they tell a client
+/// whether a pairing code is showing on the PC, which anyone on the LAN can try anyway.
+/// </summary>
+public enum PairingRefusal
+{
+    /// <summary>No pairing code is showing: none since the host started, or the PC withdrew it (full list).</summary>
+    NoCode,
+
+    /// <summary>The current code's five minutes are over.</summary>
+    Expired,
+
+    /// <summary>The last code was already redeemed (by this phone or another one).</summary>
+    Used,
+
+    /// <summary>A QR token that isn't the current one: an older QR code, after P showed a new one.</summary>
+    Replaced,
+
+    /// <summary>A typed code that doesn't match the current one; it counts against the ticket.</summary>
+    WrongCode,
+
+    /// <summary>Too many wrong codes withdrew the ticket (this one may have been the last).</summary>
+    Withdrawn,
+}
+
+/// <summary>The wire names of <see cref="PairingRefusal"/> (protocol fixtures, <c>pairing.refusals</c>).</summary>
+public static class PairingRefusals
+{
+    public static readonly IReadOnlyList<PairingRefusal> All = Enum.GetValues<PairingRefusal>();
+
+    public static string WireName(PairingRefusal refusal) => refusal switch
+    {
+        PairingRefusal.NoCode => "no_code",
+        PairingRefusal.Expired => "expired",
+        PairingRefusal.Used => "used",
+        PairingRefusal.Replaced => "replaced",
+        PairingRefusal.WrongCode => "wrong_code",
+        PairingRefusal.Withdrawn => "withdrawn",
+        _ => throw new ArgumentOutOfRangeException(nameof(refusal)),
+    };
+
+    /// <summary>
+    /// The close reason for a refusal: the wire name first (what the phone reads), then words for logs.
+    /// Well under the 123-byte limit of a WebSocket close reason.
+    /// </summary>
+    public static string CloseReason(PairingRefusal refusal) => $"{WireName(refusal)}: " + refusal switch
+    {
+        PairingRefusal.NoCode => "no pairing code is showing on the PC",
+        PairingRefusal.Expired => "the pairing code has expired",
+        PairingRefusal.Used => "the pairing code was already used",
+        PairingRefusal.Replaced => "this QR code is no longer the current one",
+        PairingRefusal.WrongCode => "the typed code doesn't match",
+        _ => "too many wrong codes withdrew the pairing code",
+    };
+}
+
+/// <summary>
 /// A redeemed pairing ticket waiting for the PC user's decision. The same <see cref="ConfirmationCode"/>
 /// is shown on the phone and on the PC, so the user can tell their own request from a racing one.
 /// </summary>
@@ -97,11 +155,17 @@ public sealed class PairingService(TimeProvider time, TimeSpan ticketLifetime)
     private PairingTicket? _ticket;
     private int _wrongCodes;
 
+    /// <summary>Why there is no ticket now: what a redemption is told while <see cref="_ticket"/> is null.</summary>
+    private PairingRefusal _noTicket = PairingRefusal.NoCode;
+
     /// <summary>Raised (outside any lock) when a ticket is redeemed and needs a decision.</summary>
     public event Action<PairingAttempt>? AttemptStarted;
 
     /// <summary>Raised (outside any lock) when too many wrong codes withdrew the ticket.</summary>
     public event Action? TicketWithdrawn;
+
+    /// <summary>Raised (outside any lock) for every refused redemption, with how it was tried. Never carries the token or code.</summary>
+    public event Action<PairingRefusal, PairingMethod>? Refused;
 
     public PairingTicket IssueTicket()
     {
@@ -120,47 +184,77 @@ public sealed class PairingService(TimeProvider time, TimeSpan ticketLifetime)
     /// already used. The ticket is consumed even if the attempt is later denied, so a denied or
     /// abandoned request can never be retried with the same QR code.
     /// </summary>
-    public PairingAttempt? TryRedeem(string token, string deviceName, string remoteAddress, TrustedDevice? replaces = null)
+    public PairingAttempt? TryRedeem(string token, string deviceName, string remoteAddress, TrustedDevice? replaces = null) =>
+        TryRedeem(token, deviceName, remoteAddress, replaces, out _);
+
+    /// <inheritdoc cref="TryRedeem(string, string, string, TrustedDevice?)"/>
+    /// <param name="refusal">Why it was refused, when it returns null.</param>
+    public PairingAttempt? TryRedeem(string token, string deviceName, string remoteAddress, TrustedDevice? replaces, out PairingRefusal refusal)
     {
-        PairingAttempt attempt;
+        PairingAttempt? attempt = null;
+        refusal = default;
         lock (_gate)
         {
             var now = time.GetUtcNow();
-            if (_ticket is null || now >= _ticket.ExpiresAt || !SecureTokens.FixedTimeEquals(_ticket.Token, token))
+            if (Unusable(now) is { } unusable)
             {
-                return null;
+                refusal = unusable;
             }
+            else if (!SecureTokens.FixedTimeEquals(_ticket!.Token, token))
+            {
+                // Wrong tokens don't count against the ticket: 128 bits can't be guessed.
+                refusal = PairingRefusal.Replaced;
+            }
+            else
+            {
+                attempt = Consume(deviceName, remoteAddress, now, PairingMethod.QrCode, replaces);
+            }
+        }
 
-            attempt = Consume(deviceName, remoteAddress, now, PairingMethod.QrCode, replaces);
+        if (attempt is null)
+        {
+            Refused?.Invoke(refusal, PairingMethod.QrCode);
+            return null;
         }
 
         return Started(attempt);
     }
 
     /// <summary>
-    /// Redeems the typed <paramref name="code"/>, like <see cref="TryRedeem"/>. A wrong code counts
-    /// against the ticket; the last allowed one withdraws it (<see cref="TicketWithdrawn"/>).
+    /// Redeems the typed <paramref name="code"/>, like <see cref="TryRedeem(string, string, string, TrustedDevice?)"/>.
+    /// A wrong code counts against the ticket; the last allowed one withdraws it (<see cref="TicketWithdrawn"/>).
     /// </summary>
-    public PairingAttempt? TryRedeemCode(string code, string deviceName, string remoteAddress, TrustedDevice? replaces = null)
+    public PairingAttempt? TryRedeemCode(string code, string deviceName, string remoteAddress, TrustedDevice? replaces = null) =>
+        TryRedeemCode(code, deviceName, remoteAddress, replaces, out _);
+
+    /// <inheritdoc cref="TryRedeemCode(string, string, string, TrustedDevice?)"/>
+    /// <param name="refusal">Why it was refused, when it returns null.</param>
+    public PairingAttempt? TryRedeemCode(string code, string deviceName, string remoteAddress, TrustedDevice? replaces, out PairingRefusal refusal)
     {
         PairingAttempt? attempt = null;
         var withdrawn = false;
+        refusal = default;
         lock (_gate)
         {
             var now = time.GetUtcNow();
-            if (_ticket is null || now >= _ticket.ExpiresAt)
+            if (Unusable(now) is { } unusable)
             {
-                return null;
+                refusal = unusable;
             }
-
-            if (SecureTokens.FixedTimeEquals(_ticket.Code, code))
+            else if (SecureTokens.FixedTimeEquals(_ticket!.Code, code))
             {
                 attempt = Consume(deviceName, remoteAddress, now, PairingMethod.TypedCode, replaces);
             }
             else if (++_wrongCodes >= ProtocolConstants.MaxPairingCodeAttempts)
             {
                 _ticket = null;
+                _noTicket = PairingRefusal.Withdrawn;
                 withdrawn = true;
+                refusal = PairingRefusal.Withdrawn;
+            }
+            else
+            {
+                refusal = PairingRefusal.WrongCode;
             }
         }
 
@@ -169,8 +263,20 @@ public sealed class PairingService(TimeProvider time, TimeSpan ticketLifetime)
             TicketWithdrawn?.Invoke();
         }
 
-        return attempt is null ? null : Started(attempt);
+        if (attempt is null)
+        {
+            Refused?.Invoke(refusal, PairingMethod.TypedCode);
+            return null;
+        }
+
+        return Started(attempt);
     }
+
+    /// <summary>Why no ticket can be redeemed at <paramref name="now"/>, or null while the current one is usable. Call under the lock.</summary>
+    private PairingRefusal? Unusable(DateTimeOffset now) =>
+        _ticket is null ? _noTicket
+        : now >= _ticket.ExpiresAt ? PairingRefusal.Expired
+        : null;
 
     /// <summary>Wrong codes typed against the current ticket (for tests and the console).</summary>
     public int WrongCodes
@@ -202,6 +308,7 @@ public sealed class PairingService(TimeProvider time, TimeSpan ticketLifetime)
         lock (_gate)
         {
             _ticket = null;
+            _noTicket = PairingRefusal.NoCode;
         }
     }
 
@@ -212,6 +319,7 @@ public sealed class PairingService(TimeProvider time, TimeSpan ticketLifetime)
         lock (_gate)
         {
             _ticket = null;
+            _noTicket = PairingRefusal.NoCode;
             pending = [.. _pending];
         }
 
@@ -225,6 +333,7 @@ public sealed class PairingService(TimeProvider time, TimeSpan ticketLifetime)
     private PairingAttempt Consume(string deviceName, string remoteAddress, DateTimeOffset now, PairingMethod method, TrustedDevice? replaces)
     {
         _ticket = null;
+        _noTicket = PairingRefusal.Used;
         var attempt = new PairingAttempt(deviceName, remoteAddress, SecureTokens.CreateSixDigitCode(), now, method, replaces);
         _pending.Add(attempt);
         return attempt;

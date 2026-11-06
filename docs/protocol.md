@@ -145,6 +145,36 @@ A Home Screen web app has its own storage, so it pairs by itself, without Safari
   - A client forgets a credential only when the PC refuses that same device. A newer credential,
     saved by another page of the same app, survives.
 
+## Why a pairing failed, and revoked credentials (M1.4)
+
+- **Refusal reasons.** A `4003` close carries the reason in its close frame: a name from the fixtures'
+  `pairing.refusals`, then `: ` and words for logs (`expired: the pairing code has expired`). The client
+  reads the name before the first `:`; an older host's reason (only words) reads as no reason.
+
+  | Name | When |
+  |---|---|
+  | `no_code` | No code is showing on the PC: none since the host started, or the PC withdrew it (full list) |
+  | `expired` | The current code's 5 minutes are over (even if the code itself is right) |
+  | `used` | The last code was already redeemed (approved, denied or abandoned) |
+  | `replaced` | A QR token that isn't the current one: an older QR code, after P showed a new one |
+  | `wrong_code` | A typed code that doesn't match; it counts against the ticket |
+  | `withdrawn` | Too many wrong codes withdrew the ticket (the fifth wrong code already says so) |
+
+  None carries a token or code. They tell a client whether a code is showing on the PC, which anyone
+  on the LAN can find out by trying one; the limits, single use and approval on the PC are unchanged.
+- **Revoked, not unknown.** The host remembers the id and secret hash of up to 32 devices revoked since
+  it started, in memory only. A client that presents one of those credentials (the exact secret) gets
+  `4007` instead of `4002`, so an app that was in the background when the PC revoked it shows
+  "Access revoked". After a restart it gets `4002` again. Either way the credential is refused.
+- **The client never retries a used code.** A pairing the user started (scanned in the app, or typed)
+  always ends with an answer: approved, refused (with the reason), declined, timed out,
+  `pairing_unreachable` (no connection opened, so the code wasn't sent and still works), or
+  `pairing_interrupted` (the connection dropped after the code went out, or the app was hidden
+  meanwhile: it may be used up). It doesn't fall back to signing in with an older credential behind the
+  user's back.
+- **Connect timeout.** A connection that hasn't opened after 8 s counts as failed, so no state can sit
+  on "Connecting" for the minute or more a WebSocket can take to give up.
+
 ## Text transfer (M1.1)
 
 Explicit, user-initiated text transfer both ways. Nothing is sent automatically and nothing is kept
@@ -281,14 +311,14 @@ chooses the file name and never overwrites a file (`write_failed` if it can't wr
 | 4000 | protocol error | stop; offer "Try again" |
 | 4001 | unsupported protocol version | stop; offer "Reload" |
 | 4002 | unknown/expired device credential | forget credential; ask to pair |
-| 4003 | pairing token invalid, expired or used | ask to scan a new QR (or authenticate if already paired) |
+| 4003 | pairing token or code refused; the reason starts with a refusal name (M1.4) | say why and offer to pair again (a QR link that came with a sign-in: authenticate) |
 | 4004 | pairing denied/cancelled on the PC | ask to pair again |
 | 4005 | pairing not approved in time | ask to pair again |
 | 4006 | another session took control | stop; offer "Take control" |
-| 4007 | access revoked on the PC | forget credential; ask to pair |
+| 4007 | access revoked on the PC (also at sign-in, for a credential revoked since the host started) | forget credential; say "Access revoked"; ask to pair |
 | 4008 | rate limited | reconnect with backoff |
 | 4009 | feature not available on this connection | stop; offer "Reconnect" |
-| other / abnormal (1006) | network loss | reconnect with backoff (250 ms → 5 s, jittered) |
+| other / abnormal (1006), or no open within 8 s | network loss, or no answer | reconnect with backoff (250 ms → 5 s, jittered); a pairing the user started stops instead (M1.4) |
 
 ## Versioning
 

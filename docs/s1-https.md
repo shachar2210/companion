@@ -138,6 +138,8 @@ provider, a fake HTTP handler and a fake resolver. No test reaches dynv6 or chan
 | `DNS: … already has … ; waiting for DNS caches` | dynv6 is right; resolvers lag (TTL 60 s) |
 | `DNS  not updating …: this PC isn't verified on an approved network` | Unknown or unapproved network: nothing sent |
 | `DNS: could not reach dynv6 … retrying later` / `… rejected the token (HTTP 401)` | See recovery below |
+| `DNS: dynv6 has … but this network's DNS still returns no address for it …` (M1.4) | dynv6 is right, but this network's resolver answers with nothing: most likely DNS rebinding protection. See [connection-troubleshooting.md](connection-troubleshooting.md) |
+| `DNS: … still resolves to <old>, not <new>, after 3 minutes` (M1.4) | A cache still holds the old address; it clears within minutes |
 
 **Recovery:**
 1. If the host can't update the record (no internet, dynv6 down), it keeps retrying. You can also set
@@ -148,8 +150,9 @@ provider, a fake HTTP handler and a fake resolver. No test reaches dynv6 or chan
    The script refuses any address that isn't private and on this PC's Wi-Fi adapter.
 2. "rejected the token" or "token can't be used": save the token again with `Save-Dynv6Token.ps1`
    (hidden prompt), then restart the host.
-3. "still doesn't resolve … after 3 minutes": wait a minute more, or check that the iPhone's resolver
-   doesn't filter private addresses (iCloud Private Relay, a filtering DNS).
+3. "still resolves to <old>": wait a minute more. "returns no address": the network's DNS filters
+   private addresses; see [connection-troubleshooting.md](connection-troubleshooting.md). The PC and the
+   iPhone can use different resolvers, so test on the iPhone too.
 4. A DHCP reservation on the router avoids address changes altogether (your choice).
 
 **History:** DHCP moved the PC from 192.168.1.18 to .20 on 2026-11-03, and to .21 on 2026-11-04. Both

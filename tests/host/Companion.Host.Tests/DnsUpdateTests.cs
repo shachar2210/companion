@@ -196,7 +196,7 @@ public sealed class DnsAddressKeeperTests
         var keeper = setup.Keeper();
         keeper.Reported += r =>
         {
-            if (r.Message.Contains("still doesn't resolve", StringComparison.Ordinal))
+            if (r.Message.Contains("still resolves to", StringComparison.Ordinal))
             {
                 stop.Cancel();
             }
@@ -205,11 +205,41 @@ public sealed class DnsAddressKeeperTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => keeper.RunAsync(null, stop.Token));
         var expectedPolls = (int)(DnsAddressKeeper.VerifyFor / DnsAddressKeeper.VerifyInterval);
         Assert.Equal(expectedPolls, setup.Delays.Count);
+        // The resolver still returns the old address: a cache, not a filter.
+        Assert.Equal(DnsSyncStatus.Failed, setup.Reports[^1].Status);
+        Assert.Contains($"still resolves to {Old}, not {Pc}", setup.Reports[^1].Message, StringComparison.Ordinal);
 
         // The next check asks the provider again instead of trusting its own write.
         setup.Provider.Calls.Clear();
         await keeper.SyncAsync(TestContext.Current.CancellationToken);
         Assert.Equal(["get"], setup.Provider.Calls);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_resolver_that_never_returns_an_address_is_reported_as_probably_filtering_private_addresses(bool lookupFails)
+    {
+        // M1.4: on the owner's second Wi-Fi the router's DNS returned nothing for the name while dynv6 had
+        // the PC's address. Either a failed lookup or an empty answer looks like that.
+        var setup = new Setup { Resolves = lookupFails ? null : [], LookupsUntilFresh = int.MaxValue };
+        using var stop = new CancellationTokenSource();
+        var keeper = setup.Keeper();
+        keeper.Reported += r =>
+        {
+            if (r.Status == DnsSyncStatus.Filtered)
+            {
+                stop.Cancel();
+            }
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => keeper.RunAsync(null, stop.Token));
+
+        Assert.Equal([DnsSyncStatus.Updated, DnsSyncStatus.Filtered], setup.Reports.Select(r => r.Status));
+        var message = setup.Reports[^1].Message;
+        Assert.Contains($"has {Pc} for {Host}", message, StringComparison.Ordinal);
+        Assert.Contains("DNS rebinding protection", message, StringComparison.Ordinal);
+        Assert.Contains("docs/connection-troubleshooting.md", message, StringComparison.Ordinal);
     }
 
     [Fact]

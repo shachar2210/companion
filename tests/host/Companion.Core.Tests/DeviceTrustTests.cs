@@ -149,6 +149,57 @@ public sealed class DeviceRegistryTests
     }
 
     [Fact]
+    public void A_revoked_credential_is_recognized_as_revoked_but_never_authenticates()
+    {
+        var devices = new DeviceRegistry(_time, DeviceTrustPolicy.Persistent, new MemoryDeviceStore());
+        var revoked = devices.TryAdd("iPhone · Home Screen", pairedSecurely: true)!;
+        var kept = devices.TryAdd("iPhone · Safari", pairedSecurely: true)!;
+        Assert.False(devices.WasRevoked(revoked.Device.DeviceId, revoked.Secret));
+
+        devices.Revoke(revoked.Device.DeviceId);
+
+        Assert.Null(devices.Authenticate(revoked.Device.DeviceId, revoked.Secret));
+        Assert.Null(devices.Verify(revoked.Device.DeviceId, revoked.Secret));
+        Assert.True(devices.WasRevoked(revoked.Device.DeviceId, revoked.Secret));
+        // Only the holder of the secret learns that it was revoked.
+        Assert.False(devices.WasRevoked(revoked.Device.DeviceId, kept.Secret));
+        Assert.False(devices.WasRevoked(kept.Device.DeviceId, kept.Secret));
+
+        devices.RevokeAll();
+        Assert.True(devices.WasRevoked(kept.Device.DeviceId, kept.Secret));
+    }
+
+    [Fact]
+    public void Revoked_credentials_are_remembered_in_memory_only_and_boundedly()
+    {
+        var store = new MemoryDeviceStore();
+        var devices = new DeviceRegistry(_time, DeviceTrustPolicy.Persistent, store);
+        var first = devices.TryAdd("first", pairedSecurely: true)!;
+        devices.Revoke(first.Device.DeviceId);
+
+        // A restart forgets it: the phone then hears "unknown", as before M1.4.
+        Assert.False(new DeviceRegistry(_time, DeviceTrustPolicy.Persistent, store).WasRevoked(first.Device.DeviceId, first.Secret));
+
+        for (var i = 0; i < DeviceRegistry.RevokedMemory; i++)
+        {
+            devices.Revoke(devices.TryAdd($"device {i}", pairedSecurely: true)!.Device.DeviceId);
+        }
+
+        Assert.False(devices.WasRevoked(first.Device.DeviceId, first.Secret));
+    }
+
+    [Fact]
+    public void A_replaced_record_is_not_revoked()
+    {
+        var devices = new DeviceRegistry(_time, DeviceTrustPolicy.Persistent, new MemoryDeviceStore());
+        var old = devices.TryAdd("iPhone", pairedSecurely: true)!;
+
+        devices.TryAdd("iPhone", pairedSecurely: true, replacing: old.Device.DeviceId);
+
+        Assert.False(devices.WasRevoked(old.Device.DeviceId, old.Secret));
+    }
+
+    [Fact]
     public void RevokeAll_forgets_every_device_and_empties_the_store()
     {
         var store = new MemoryDeviceStore();

@@ -41,6 +41,13 @@ internal enum DnsSyncStatus
     /// <summary>Nothing was done: the network isn't verified as approved.</summary>
     Skipped,
 
+    /// <summary>
+    /// The provider has this PC's address, but this PC's resolver keeps returning no address for the name:
+    /// the network's DNS most likely drops private answers (DNS rebinding protection, M1.4). Phones that
+    /// use the same DNS can't find the PC. A hint, not a certainty: the PC and the phone may use different DNS.
+    /// </summary>
+    Filtered,
+
     Failed,
 }
 
@@ -226,10 +233,11 @@ internal sealed class DnsAddressKeeper
     /// <summary>After a change, waits until the system resolver returns this PC's address, and says so.</summary>
     private async Task VerifyAsync(CancellationToken cancellationToken)
     {
+        IReadOnlyList<IPAddress>? resolved = null;
         for (var waited = TimeSpan.Zero; waited < VerifyFor; waited += VerifyInterval)
         {
             await _delay(VerifyInterval, cancellationToken).ConfigureAwait(false);
-            var resolved = await _resolve(_hostName, cancellationToken).ConfigureAwait(false);
+            resolved = await _resolve(_hostName, cancellationToken).ConfigureAwait(false);
             if (resolved is not null && resolved.Contains(_address))
             {
                 Reported?.Invoke(new(DnsSyncStatus.InSync, $"{_hostName} now resolves to this PC ({_address}): phones can connect"));
@@ -239,7 +247,27 @@ internal sealed class DnsAddressKeeper
 
         // Let the next check ask the provider again rather than trust our own write.
         _setByUs = false;
-        Reported?.Invoke(new(DnsSyncStatus.Failed,
-            $"{_hostName} still doesn't resolve to {_address} after {VerifyFor.TotalMinutes:F0} minutes (DNS caching, or a resolver that filters private addresses)"));
+        Reported?.Invoke(Unresolved(resolved));
+    }
+
+    /// <summary>
+    /// What to tell the owner when the provider has this PC's address but the resolver still doesn't
+    /// return it. No address at all, minutes after the change, is what a resolver that drops private
+    /// answers looks like (the owner's second Wi-Fi, M1.4: the router's DNS returned nothing, 1.1.1.1
+    /// the right address). Another address is a cache still holding the old one.
+    /// </summary>
+    internal DnsSyncReport Unresolved(IReadOnlyList<IPAddress>? resolved)
+    {
+        var minutes = $"{VerifyFor.TotalMinutes:F0} minutes";
+        if (resolved is null || resolved.Count == 0)
+        {
+            return new(DnsSyncStatus.Filtered,
+                $"{_provider.Name} has {_address} for {_hostName}, but this network's DNS still returns no address for it after {minutes}. " +
+                "It probably blocks private addresses (\"DNS rebinding protection\"), so phones that use it can't find this PC. " +
+                "Allow the name in the router, or set the phone's DNS for this Wi-Fi to a public resolver: see docs/connection-troubleshooting.md");
+        }
+
+        var seen = string.Join(", ", resolved);
+        return new(DnsSyncStatus.Failed, $"{_hostName} still resolves to {seen}, not {_address}, after {minutes} (a DNS cache holding the old address)");
     }
 }

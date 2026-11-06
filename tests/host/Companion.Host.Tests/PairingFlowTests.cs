@@ -54,6 +54,45 @@ public sealed class PairingFlowTests
     }
 
     [Fact]
+    public async Task A_refused_pairing_tells_the_phone_why_in_the_close_reason()
+    {
+        await using var host = await HostHarness.StartAsync();
+
+        async Task<string?> RefusalAsync(object request)
+        {
+            await using var phone = await host.ConnectAsync();
+            await phone.SendAsync(request);
+            Assert.Equal(CloseCodes.PairingInvalid, await phone.ReceiveCloseAsync());
+            return phone.CloseReason?.Split(':')[0];
+        }
+
+        Assert.Equal("no_code", await RefusalAsync(new { v = 1, type = "pair.request", code = "12345678", deviceName = "iPhone" }));
+        var old = host.Server.Pairing.IssueTicket();
+        var ticket = host.Server.Pairing.IssueTicket();
+        Assert.Equal("replaced", await RefusalAsync(new { v = 1, type = "pair.request", token = old.Token, deviceName = "iPhone" }));
+        var wrong = ticket.Code == "00000000" ? "11111111" : "00000000";
+        Assert.Equal("wrong_code", await RefusalAsync(new { v = 1, type = "pair.request", code = wrong, deviceName = "iPhone" }));
+
+        var (paired, _, _) = await host.PairAsync("iPhone · Safari"); // Issues and uses a new ticket.
+        await paired.DisposeAsync();
+        Assert.Equal("used", await RefusalAsync(new { v = 1, type = "pair.request", code = "12345678", deviceName = "iPhone" }));
+    }
+
+    [Fact]
+    public async Task A_phone_that_was_away_when_the_PC_revoked_it_hears_revoked_not_unknown()
+    {
+        await using var host = await HostHarness.StartAsync();
+        var (phone, deviceId, secret) = await host.PairAsync("iPhone · Home Screen");
+        await phone.DisposeAsync(); // The app is in the background.
+
+        host.Server.RevokeDevice(deviceId);
+
+        Assert.Equal(CloseCodes.Revoked, await host.AuthenticateExpectingCloseAsync(deviceId, secret));
+        Assert.Equal(CloseCodes.AuthFailed, await host.AuthenticateExpectingCloseAsync(deviceId, secret + "x"));
+        Assert.Equal(0, host.Server.Devices.Count);
+    }
+
+    [Fact]
     public async Task Pairing_again_with_proof_of_the_old_credential_replaces_the_record()
     {
         await using var host = await HostHarness.StartAsync();

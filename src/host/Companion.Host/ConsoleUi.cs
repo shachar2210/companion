@@ -474,6 +474,42 @@ internal sealed class ConsoleUi
     public void ShowPairingWithdrawn() =>
         Warn("  Too many wrong pairing codes were typed, so this pairing code no longer works. Press P for a new one.");
 
+    private readonly Dictionary<PairingRefusal, long> _refusalShownAt = [];
+
+    /// <summary>
+    /// A phone tried a code that doesn't work (M1.4): says what to do on the PC. At most one line per
+    /// kind every 10 s, so repeated tries can't flood the window. Never shows the code or token.
+    /// </summary>
+    public void ShowPairingRefused(PairingRefusal refusal, PairingMethod method)
+    {
+        var text = refusal switch
+        {
+            PairingRefusal.Expired => "A phone tried a pairing code that has expired. Press P for a new one.",
+            PairingRefusal.Used => "A phone tried a pairing code that was already used. Press P for a new one.",
+            PairingRefusal.Replaced => "A phone scanned an older QR code. Scan the one shown now, or press P for a new one.",
+            PairingRefusal.WrongCode => "A phone typed a pairing code that doesn't match the one shown.",
+            PairingRefusal.NoCode => "A phone tried to pair, but no pairing code is showing. Press P to show one.",
+            _ => null, // Withdrawn: ShowPairingWithdrawn says it once.
+        };
+        if (text is null)
+        {
+            return;
+        }
+
+        var now = Environment.TickCount64;
+        lock (_gate)
+        {
+            if (_refusalShownAt.TryGetValue(refusal, out var shown) && now - shown < 10_000)
+            {
+                return;
+            }
+
+            _refusalShownAt[refusal] = now;
+        }
+
+        Warn($"  {text}");
+    }
+
     private static void Write(ConsoleColor color, string text)
     {
         Console.ForegroundColor = color;

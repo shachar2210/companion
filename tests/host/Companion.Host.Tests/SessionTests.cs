@@ -211,7 +211,7 @@ public sealed class SessionTests
         Assert.Contains("left up", host.Input.Events);
         await using var again = await host.ConnectAsync();
         await again.SendAsync(new { v = 1, type = "auth.request", deviceId, secret });
-        Assert.Equal(CloseCodes.AuthFailed, await again.ReceiveCloseAsync());
+        Assert.Equal(CloseCodes.Revoked, await again.ReceiveCloseAsync()); // M1.4: told "revoked", still refused.
     }
 
     [Fact]

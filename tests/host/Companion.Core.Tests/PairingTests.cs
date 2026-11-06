@@ -156,6 +156,85 @@ public sealed class PairingServiceTests
     }
 
     [Fact]
+    public void A_refusal_says_why_the_QR_code_or_typed_code_did_not_work()
+    {
+        var refused = new List<(PairingRefusal, PairingMethod)>();
+        _pairing.Refused += (refusal, method) => refused.Add((refusal, method));
+
+        // Nothing shown yet.
+        Assert.Null(_pairing.TryRedeemCode("12345678", "iPhone", "192.168.1.23", null, out var refusal));
+        Assert.Equal(PairingRefusal.NoCode, refusal);
+
+        // An older QR code after P showed a new one; a typed code that doesn't match.
+        var old = _pairing.IssueTicket();
+        var current = _pairing.IssueTicket();
+        Assert.Null(_pairing.TryRedeem(old.Token, "iPhone", "192.168.1.23", null, out refusal));
+        Assert.Equal(PairingRefusal.Replaced, refusal);
+        var wrong = current.Code == "00000000" ? "11111111" : "00000000";
+        Assert.Null(_pairing.TryRedeemCode(wrong, "iPhone", "192.168.1.23", null, out refusal));
+        Assert.Equal(PairingRefusal.WrongCode, refusal);
+
+        // Used up, by either method.
+        Assert.NotNull(_pairing.TryRedeemCode(current.Code, "iPhone", "192.168.1.23", null, out _));
+        Assert.Null(_pairing.TryRedeem(current.Token, "iPhone", "192.168.1.23", null, out refusal));
+        Assert.Equal(PairingRefusal.Used, refusal);
+        Assert.Null(_pairing.TryRedeemCode(current.Code, "iPhone", "192.168.1.23", null, out refusal));
+        Assert.Equal(PairingRefusal.Used, refusal);
+
+        // Expired, even when the code itself is right.
+        var late = _pairing.IssueTicket();
+        _time.Advance(TimeSpan.FromMinutes(5));
+        Assert.Null(_pairing.TryRedeemCode(late.Code, "iPhone", "192.168.1.23", null, out refusal));
+        Assert.Equal(PairingRefusal.Expired, refusal);
+        Assert.Null(_pairing.TryRedeem(late.Token, "iPhone", "192.168.1.23", null, out refusal));
+        Assert.Equal(PairingRefusal.Expired, refusal);
+
+        // The PC withdrew the code (a full device list): no code is showing.
+        _pairing.IssueTicket();
+        _pairing.InvalidateTicket();
+        Assert.Null(_pairing.TryRedeem(late.Token, "iPhone", "192.168.1.23", null, out refusal));
+        Assert.Equal(PairingRefusal.NoCode, refusal);
+
+        Assert.Equal(
+            [
+                (PairingRefusal.NoCode, PairingMethod.TypedCode), (PairingRefusal.Replaced, PairingMethod.QrCode), (PairingRefusal.WrongCode, PairingMethod.TypedCode),
+                (PairingRefusal.Used, PairingMethod.QrCode), (PairingRefusal.Used, PairingMethod.TypedCode), (PairingRefusal.Expired, PairingMethod.TypedCode),
+                (PairingRefusal.Expired, PairingMethod.QrCode), (PairingRefusal.NoCode, PairingMethod.QrCode),
+            ],
+            refused);
+    }
+
+    [Fact]
+    public void The_fifth_wrong_code_and_every_try_after_it_are_refused_as_withdrawn()
+    {
+        var ticket = _pairing.IssueTicket();
+        var wrong = ticket.Code == "00000000" ? "11111111" : "00000000";
+        var refusal = PairingRefusal.NoCode;
+        for (var i = 0; i < ProtocolConstants.MaxPairingCodeAttempts; i++)
+        {
+            Assert.Null(_pairing.TryRedeemCode(wrong, "attacker", "192.168.1.66", null, out refusal));
+        }
+
+        Assert.Equal(PairingRefusal.Withdrawn, refusal);
+        Assert.Null(_pairing.TryRedeemCode(ticket.Code, "iPhone", "192.168.1.23", null, out refusal));
+        Assert.Equal(PairingRefusal.Withdrawn, refusal);
+        Assert.Null(_pairing.TryRedeem(ticket.Token, "iPhone", "192.168.1.23", null, out refusal));
+        Assert.Equal(PairingRefusal.Withdrawn, refusal);
+    }
+
+    [Fact]
+    public void Close_reasons_carry_the_refusal_name_but_never_a_code_or_token()
+    {
+        var ticket = _pairing.IssueTicket();
+        foreach (var refusal in PairingRefusals.All)
+        {
+            var reason = PairingRefusals.CloseReason(refusal);
+            Assert.DoesNotContain(ticket.Code, reason, StringComparison.Ordinal);
+            Assert.DoesNotContain(ticket.Token, reason, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public async Task Reset_cancels_pending_attempts_and_the_current_ticket()
     {
         var attempt = _pairing.TryRedeem(_pairing.IssueTicket().Token, "iPhone", "192.168.1.23")!;

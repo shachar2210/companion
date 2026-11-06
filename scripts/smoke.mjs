@@ -191,8 +191,8 @@ try {
   pass('X then 1 revoked the device and disconnected it with 4007')
   const stale = await connectPhone(`ws://127.0.0.1:${port}/ws`)
   stale.send({ type: 'auth.request', deviceId: approved.deviceId, secret: approved.secret })
-  if ((await stale.closed) !== 4002) fail('revoked credential was accepted')
-  pass('revoked credential rejected with 4002')
+  if ((await stale.closed) !== 4007) fail('a revoked credential should be refused as revoked (4007, M1.4)')
+  pass('revoked credential refused with 4007 (revoked, not unknown: M1.4)')
   if (host.output().includes(approved.secret)) fail('the device secret appeared in the host output')
   pass('the device secret never appeared in the host output')
 
