@@ -505,6 +505,45 @@ reach, Access revoked while closed, and the DNS case.
       the row doesn't change under your finger, and the action goes only to its own app.
 - [ ] Landscape: the row gets slimmer with the rest of the layout.
 
+## 8k. The desktop app (M1.6)
+
+Build it with `npm.cmd run publish:desktop` and quit any console host first (both use port 47615).
+
+**Starting**
+- [ ] Double-click `dist\companion\Companion.exe`: no console window. An icon appears in the
+      notification area (^ next to the clock). *Note:* how long until it appears.
+- [ ] Windows Firewall asks once for this `Companion.exe`: allow Private networks only.
+- [ ] Hover the icon: "Companion · Running on “<your network>”". Right-click: the status, "No phone
+      connected", Pair a new device…, Settings and devices…, Quit Companion.
+- [ ] Double-click `Companion.exe` again: the running copy's window opens; Task Manager shows one
+      `Companion.exe`.
+
+**Your iPhone, already paired**
+- [ ] Open the Home Screen app: it connects as before (same trusted devices). The icon gets a green
+      dot; the menu says "Connected: iPhone · Home Screen".
+- [ ] Touchpad, keyboard, Transfer, the action row: as before. Notepad is enough.
+
+**Pairing without a console**
+- [ ] Window › Pair a device › New code: a QR code, the 8-digit code and a countdown.
+- [ ] On the iPhone (Settings › Connection › Pair again, or another app), Scan QR code: the window comes
+      forward with the request, the phone's name, "scanned the QR code", and a 6-digit code that matches
+      the iPhone. **Deny**: the iPhone says it was declined.
+- [ ] New code, Enter code on the iPhone, **Approve**: paired; Devices lists it.
+- [ ] Type an old or wrong code: the window explains it, as the iPhone does.
+- [ ] Devices › Revoke… a test entry: it asks first, then disconnects that phone ("Access revoked").
+
+**Settings and lifecycle**
+- [ ] Settings › Start with Windows: tick it, sign out and in: the icon appears without a window. Untick
+      it: the next sign-in doesn't start Companion.
+- [ ] Rename the certificate folder temporarily and Restart the host: red icon, a clear message, no
+      HTTP. Put it back, Try again.
+- [ ] Start the console host first, then Companion.exe: "another Companion is using the port", nothing
+      crashes or gets closed. Quit the console host, Try again.
+- [ ] Sleep the PC, wake it: the iPhone reconnects by itself.
+- [ ] With a phone connected and Drag lock on, Quit Companion: the PC's mouse button is released and
+      the icon disappears.
+- [ ] Optional, for an hour: Task Manager › Details › `Companion.exe` CPU and memory. *Note* them.
+
 ## 9. Known limits (expected, not failures)
 
 Development transport: unencrypted HTTP, pairing lost when the host restarts, no text transfer and no

@@ -1,7 +1,7 @@
 # Companion: notes for Claude Code
 
 Phone-to-PC companion: a Windows host (C#/.NET 10) plus a phone web client (React/TS/Vite) talking over
-one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: `docs/m0-report.md`, `docs/m0.5-report.md`, then `docs/m1.0a-report.md`, `docs/m1.1-report.md`, `docs/m1.2-keyboard.md`, `docs/m1.3-report.md`, `docs/m1.4-report.md` and `docs/m1.5-report.md` (plan: `docs/m1-plan.md`; later phases: `docs/m1.5-profiles-proposal.md`).
+one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: `docs/m0-report.md`, `docs/m0.5-report.md`, then `docs/m1.0a-report.md`, `docs/m1.1-report.md`, `docs/m1.2-keyboard.md`, `docs/m1.3-report.md`, `docs/m1.4-report.md`, `docs/m1.5-report.md` and `docs/m1.6-report.md` (plan: `docs/m1-plan.md`; later phases: `docs/m1.5-profiles-proposal.md`; the desktop app: `docs/desktop.md`).
 
 ## Commands (run from the repo root)
 
@@ -9,6 +9,8 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
 - `npm install`: once (npm workspaces; `src/web` is the only workspace).
 - `npm test`: all tests (.NET via `scripts/dotnet.mjs`, then web typecheck + oxlint + vitest).
 - `npm run smoke` / `npm run check:browser`: end-to-end checks of the real host (dry run, loopback).
+- `npm run publish:desktop`: the portable desktop app (`dist/companion/Companion.exe`, self-contained);
+  `npm run measure:idle` checks it and measures idle CPU and memory (dry run, loopback, temp state).
 - `npm run dev -- --dry-run --address 127.0.0.1`: run locally without moving the real mouse or binding the LAN.
 - `npm run dev -- --tls-cert <fullchain.pem> --tls-key <key.pem>`: HTTPS/WSS instead (`docs/s1-https.md`);
   `npm run check:browser -- --tls-cert … --tls-key …` runs the browser check over HTTPS.
@@ -162,6 +164,22 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   typing never run on a session's receive loop, and parts stay stop-and-wait (at most one ~16 KB
   part ahead of pointer input). The host splits and escapes text exactly like `JSON.stringify`.
 
+- Desktop app (M1.6, `docs/desktop.md`): `Companion.exe` (`src/host/Companion.Desktop`) and the console
+  host are front ends over one `HostRuntime` (Companion.Host). There is no second server, pairing system or
+  security path.
+  - **Changing the host:** change `HostRuntime`; keep the console's output lines (the checks parse them).
+  - **Pairing:** requests are decided only by the owner's click (Approve or Deny), never automatically.
+  - **HTTPS:** a missing or bad certificate fails visibly, never falling back to HTTP. `--insecure-dev-http`
+    only when passed explicitly.
+  - **Start with Windows:** off by default; one HKCU Run value, changed only by the user. Tests use their
+    own registry key, never the real Run key.
+  - **One instance:** per session, a session-local mutex; a port clash is reported, never resolved by
+    stopping a process.
+  - **No loops:** restarts happen only on the user's request or a settled Windows network change; there
+    are no retry loops or polling of its own, and nothing keeps the PC awake.
+  - **Errors:** unexpected errors go to Activity and `desktop-errors.log` (type, message, stack), never
+    secrets.
+
 ## Testing on this machine
 
 - Don't run the host on the LAN address yourself: it triggers a Windows Firewall prompt and moves the
@@ -173,6 +191,9 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
 - If the owner's host is running, its build output is locked: set `COMPANION_CHECK_ARTIFACTS=<dir>`
   (outside the repository) for `npm test`, the smoke test and the browser check. They then build into
   that folder and serve the web client from it, leaving `bin/`, `obj/` and `wwwroot` alone.
+- Never run the published `Companion.exe` against the LAN or port 47615 yourself: use
+  `npm run measure:idle` (loopback, dry run, a temp state folder; it ends only the process it started), and
+  never register a real Start with Windows entry.
 - **Never touch the user's clipboard.** Tests use `FakeClipboard`; the real `Win32Clipboard` is tested
   only inside the non-interactive window station of `IsolatedClipboardStation` (its guards skip the
   tests rather than write anywhere else); `--dry-run` uses an in-memory clipboard; the browser check

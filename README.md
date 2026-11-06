@@ -35,6 +35,10 @@ npm run dev              # or: npm run dev -- --dry-run   (prints input instead 
 PowerShell says "running scripts is disabled"? Use `npm.cmd run dev`, or see
 [execution policy](docs/development.md#prerequisites).
 
+**Everyday use (M1.6):** `npm run publish:desktop` builds `dist\companion\Companion.exe`, a
+notification-area app with the same host and no console: pairing, devices and Start with Windows are in its
+window ([desktop.md](docs/desktop.md)).
+
 Scan the QR code in the console with the iPhone camera, check that the codes match, then press **Y** on the PC.
 If the phone can't connect, check that both are on the same Wi-Fi, that the network profile is
 **Private**, and the [firewall setup](docs/development.md#connecting-a-real-iphone).
@@ -46,6 +50,8 @@ If the phone can't connect, check that both are on the same Wi-Fi, that the netw
 | `npm run smoke` | End-to-end test of the real host process (dry run, loopback only) |
 | `npm run check:browser` | Real UI in headless Chrome/Edge with touch emulation (dry run) |
 | `npm run web:dev` | Vite dev server for UI work on the PC |
+| `npm run publish:desktop` | The portable desktop app: `dist\companion\Companion.exe` ([desktop.md](docs/desktop.md)) |
+| `npm run measure:idle` | Checks the published app and measures idle CPU and memory |
 
 ## Repository layout
 
@@ -54,7 +60,8 @@ docs/                    spec, architecture, protocol, security, HTTPS options, 
 src/host/
   Companion.Core/        protocol, input dispatcher, pairing, trust, rate limits (pure, cross-platform)
   Companion.Windows/     SendInput adapter, network profile probe
-  Companion.Host/        Kestrel server, WebSocket sessions, console UI (serves src/web's build)
+  Companion.Host/        Kestrel server, WebSocket sessions, HostRuntime, console UI (serves src/web's build)
+  Companion.Desktop/     Companion.exe: notification-area app over the same HostRuntime (M1.6)
 src/web/                 React + TypeScript + Vite phone client
 src/shared/protocol/     protocol contract fixtures used by both test suites
 tests/host/              xUnit test projects
