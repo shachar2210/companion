@@ -1,7 +1,7 @@
 # Companion: notes for Claude Code
 
 Phone-to-PC companion: a Windows host (C#/.NET 10) plus a phone web client (React/TS/Vite) talking over
-one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: `docs/m0-report.md`, `docs/m0.5-report.md`, then `docs/m1.0a-report.md`, `docs/m1.1-report.md`, `docs/m1.2-keyboard.md` and `docs/m1.3-report.md` (plan: `docs/m1-plan.md`).
+one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: `docs/m0-report.md`, `docs/m0.5-report.md`, then `docs/m1.0a-report.md`, `docs/m1.1-report.md`, `docs/m1.2-keyboard.md`, `docs/m1.3-report.md` and `docs/m1.4-report.md` (plan: `docs/m1-plan.md`; next: `docs/m1.5-profiles-proposal.md`, not approved yet).
 
 ## Commands (run from the repo root)
 
@@ -54,7 +54,7 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   like `clipboard` (TLS only; the internal `CompanionServerOptions.Features` lets host tests drop
   features). A key or chord is one atomic `SendInput` batch; only `input.key_hold` leaves a modifier
   down, tracked by the `InputLease` and released (masked with key 0xE8) on every end path. No text,
-  Paste or Type it while the session holds a modifier. Keyboard input is applied on the receive loop in
+  Paste on PC or Type on PC while the session holds a modifier. Keyboard input is applied on the receive loop in
   arrival order, pauses console commands first, and is never queued or replayed by the phone. Text and
   key names never reach logs (records redact them in `ToString`; the dry run prints counts).
 - Keyboard answers and edit contexts: the host answers every keyboard message exactly once, in order
@@ -62,7 +62,7 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   context to the focused window and control and closes it on anything that can move the PC's caret:
   - any mouse button change or drag start;
   - keys, holds, actions and `release_all`;
-  - Paste and Type it;
+  - Paste on PC and Type on PC;
   - a focus change, any refusal, and the lease's end.
 
   Edits of a closed or older context are refused with `context_changed`. A new input path that can
@@ -104,6 +104,23 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
     device's credential.
   - **The in-app scanner** accepts only this origin's `/#pair=` link. It runs the camera only while
     open and keeps no frames.
+- Connection and pairing answers (M1.4, `docs/protocol.md#why-a-pairing-failed-and-revoked-credentials-m14`):
+  - **Refusals:** a `4003` close reason starts with a name from the fixtures' `pairing.refusals`. It
+    never carries a token or code, and the limits, single use and approval are unchanged.
+  - **Revoked:** the host remembers revoked credentials (id plus secret hash, at most 32) in memory
+    only, to answer `4007` instead of `4002`. They never authenticate anything.
+  - **The phone, while pairing:**
+    - a pairing the user started always ends with an answer; it never silently signs in with an
+      older credential instead;
+    - it never resends a code that already went out (`pairing_interrupted`).
+  - **The phone, while connecting:**
+    - an attempt that hasn't opened in 8 s fails, so no state shows an endless "Connecting";
+    - network failures never forget a credential;
+    - "Pair again" keeps the credential until a new pairing is approved.
+  - **Words:** the card's text lives in `connectionView.ts` (tested). Status words come from
+    `statusTone.ts` `phase()`, shared by the status bar, the card and Settings.
+  - **DNS:** the host only reports a resolver that hides the PC's private address. Nothing changes
+    the iPhone's DNS, the router, the firewall or trusted networks (`docs/connection-troubleshooting.md`).
 - Home Screen app (M1.3): `public/sw.js` is registered over HTTPS only.
   - It caches only the app shell: the page, `/assets/`, the icons and the manifest.
   - It must never see or keep secrets, credentials, clipboard text or typing; those stay on the
@@ -114,6 +131,13 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   Actions, compact mouse buttons) and one panel at a time sit under it. Latency and diagnostics live
   in Settings › Developer. Quick actions are an `ActionSet` (data), the place for app-specific sets
   later. Keep the DEV · HTTP label.
+- Interface (M1.4):
+  - **Words:** Actions press keys on the PC, and the quick ones show their shortcut (Copy · Ctrl+C).
+    Transfer moves text: Get from PC, Copy to iPhone; Copy to PC, Paste on PC, Type on PC.
+  - **Settings:** Touchpad, Gestures, Controls, Connection (always present: status, PC, address,
+    security, Try again, Pair again, Forget this PC), Developer.
+  - **Panels:** Actions and Transfer stay under about half the screen, so the pad stays usable.
+  - **Landscape:** the rows get slimmer.
 - Text transfer (M1.1): only on an explicit tap (no clipboard listener, no polling); every transfer
   message needs the `clipboard` feature; nothing is delivered until a transfer is complete; every
   session end path aborts the `TransferSession` before the lease is disposed. Clipboard work and

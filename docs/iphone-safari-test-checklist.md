@@ -172,13 +172,13 @@ clipboard icon next to ⚙ in the status bar. The touchpad stays usable above it
 - [ ] Type a few lines (Hebrew, English, emoji) in the field, **Copy to PC**, then press Ctrl+V on the PC:
       identical text.
 - [ ] **Paste from iPhone** (tap Paste in the iOS bubble) fills the field from the iPhone clipboard.
-- [ ] **Paste in PC app**: the text appears in Notepad at once.
-- [ ] **Type it** with two lines: typed, and the line break pressed Enter.
-- [ ] Repeat Paste in PC app into Chrome (a page's text box), Word or another app you use. Note any app
+- [ ] **Paste on PC**: the text appears in Notepad at once.
+- [ ] **Type on PC** with two lines: typed, and the line break pressed Enter.
+- [ ] Repeat Paste on PC into Chrome (a page's text box), Word or another app you use. Note any app
       where it fails.
-- [ ] Focus the Companion console window on the PC, then **Paste in PC app**: no console command runs (no
+- [ ] Focus the Companion console window on the PC, then **Paste on PC**: no console command runs (no
       revoke, no quit); the text is simply swallowed.
-- [ ] Optional: with an app running as administrator focused (e.g. Task Manager), Paste in PC app says the
+- [ ] Optional: with an app running as administrator focused (e.g. Task Manager), Paste on PC says the
       text is on the PC clipboard but was not pasted.
 
 **Large text and the touchpad**
@@ -360,7 +360,7 @@ empty document is enough for the input items.
 - [ ] Close the Home Screen app (swipe it away) and open it again: it reconnects without pairing.
 - [ ] Restart the iPhone, open the app: still paired, reconnects.
 - [ ] Restart the host on the PC: the app shows **Reconnecting…**, then reconnects by itself.
-- [ ] Stop the host (**Q**) and open the app: it opens anyway and says **PC unavailable**. Start the
+- [ ] Stop the host (**Q**) and open the app: it opens anyway and says **Can't reach `<PC>`** (M1.4; it said PC unavailable before). Start the
       host again: it reconnects within a few seconds, without tapping anything.
 - [ ] On the PC, revoke this device (**X**): the app says **Access revoked** and offers to pair again
       in place, with no need to reinstall the icon.
@@ -387,11 +387,64 @@ empty document is enough for the input items.
       touchpad), This PC (paired with, Forget this PC), Developer (latency, diagnostics).
 - [ ] Rotate to landscape and back on the main screen: nothing overflows or hides the bottom row.
 
+## 8i. Connection, pairing and polish (M1.4)
+
+Same setup as §8h, in the **Home Screen app**. Nothing here types into an app; Notepad is enough for
+the last section.
+
+**Pairing answers** (Settings › Connection › Forget this PC first, to start from the Connect screen)
+- [ ] An **old QR code**: press P twice on the PC, then scan a photo or screenshot of the *first*
+      code. The app says **That's an older QR code**, and the console says a phone scanned an older
+      QR code.
+- [ ] A **used code**: pair with a code, Forget this PC, then type the same code again: **This code
+      was already used**, the field empties, and the console says the same.
+- [ ] An **expired code**: wait 5 minutes after pressing P, then type it: **This code has expired**.
+- [ ] A **typo**: **That code doesn't match**, the digits stay to correct. Tap **Pair** again with
+      the same typo: the message visibly arrives again (no "nothing happened").
+- [ ] **Checking…** shows on the Pair button while the code is checked, with **Cancel** under it.
+- [ ] While **Approve on your PC** shows, swipe the app away and reopen it: **Pairing was
+      interrupted** (press P for a new code), and no prompt waits on the PC.
+
+**No endless "Connecting"**
+- [ ] Stop the host (**Q**) and open the app. It says **Can't reach `<PC>`** within about 10 seconds,
+      without a spinner, and offers **Try again**, **Pair again** and **Can't connect?** (the
+      checklist). Start the host: it reconnects by itself.
+- [ ] Turn the PC's Wi-Fi off, or put the PC to sleep, with the app open: **Reconnecting…**, then
+      **Can't reach**. *Note:* how long until it says so.
+- [ ] **Try again** shows Connecting… and then Can't reach again (host still off): something
+      visibly happens on every tap.
+- [ ] **Pair again** shows the ways to pair and **Use the current pairing**. That link reconnects with
+      the pairing it had: nothing was forgotten.
+- [ ] Revoke this app on the PC (**X**) **while the app is closed**, then open it: **Access revoked**
+      (before M1.4 it said "Pair again"). Restart the host and repeat: then it says **Pair again**
+      (expected: the PC forgets revocations when it restarts).
+- [ ] Settings › Connection: status, PC, Address (`<name>.dynv6.net:47615`), Security; **Try again**
+      and **Pair again** when not connected; **Forget this PC**.
+
+**DNS** (only on a network whose router hides private addresses, like your second Wi-Fi)
+- [ ] With the iPhone on the router's DNS, the app says **Can't reach**, and the checklist's last item
+      names `<name>.dynv6.net`. The PC console shows `this network's DNS still returns no address` about
+      3 minutes after start, if the PC uses that router's DNS too. *Note:* whether it did.
+- [ ] With the iPhone's DNS for that Wi-Fi set to 1.1.1.1 (Settings › Wi-Fi › ⓘ › Configure DNS),
+      it connects. Set it back afterwards if you prefer.
+
+**Polish**
+- [ ] **Actions › Quick** shows each action's keys (Copy · Ctrl+C, … Desktop · Win+D).
+- [ ] **Transfer:** From PC has **Get from PC**, then **Copy to iPhone**; To PC has **Copy to PC**,
+      **Paste on PC** and **Type on PC**. Is the difference from Actions › Copy clear without reading
+      the notes?
+- [ ] The three dock buttons (Keyboard, Transfer, Actions) highlight the same way when open.
+- [ ] Landscape: the status line and the dock get slimmer and the dock shows icons only; the
+      touchpad keeps most of the screen; Transfer and Actions scroll inside themselves.
+- [ ] Dark mode looks consistent: no bright edges, and the cards and Settings use the same surfaces.
+- [ ] Unchanged: pointer feel, taps, tap-and-drag, scrolling, pinch, the keyboard (a tap on the pad
+      keeps it open), Transfer.
+
 ## 9. Known limits (expected, not failures)
 
 Development transport: unencrypted HTTP, pairing lost when the host restarts, no text transfer and no
 keyboard. A new IP means a new origin (pair again); elevated windows and UAC prompts don't accept
-injected input. Get PC clipboard can't recognize sensitive text from apps that set no privacy marker.
+injected input. Get from PC can't recognize sensitive text from apps that set no privacy marker.
 Typing or clicking on the PC itself, in the same text field, isn't seen by the phone: its next
 correction applies at the PC's caret.
 
