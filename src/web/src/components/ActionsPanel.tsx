@@ -14,7 +14,9 @@ interface ActionsPanelProps {
 /**
  * Actions (M1.3), from touchpad mode without opening the keyboard: the quick actions first, then the
  * complete library. They run through the keyboard controller, so answers and refusals work as in
- * keyboard mode, and they need the keyboard feature (HTTPS).
+ * keyboard mode, and they need the keyboard feature (HTTPS). Every one of them presses keys on the PC;
+ * moving text to or from this phone is Transfer's job (M1.4 keeps the two apart: the quick actions
+ * show their shortcut, e.g. Copy · Ctrl+C).
  */
 export function ActionsPanel({ connection, keyboard, padArea }: ActionsPanelProps) {
   const snapshot = useSyncExternalStore(connection.subscribe, connection.getSnapshot)

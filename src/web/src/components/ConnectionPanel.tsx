@@ -1,8 +1,9 @@
-import { Suspense, lazy, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { Suspense, lazy, useRef, useState, type FormEvent } from 'react'
 import { createPortal, flushSync } from 'react-dom'
-import type { ConnectionSnapshot, HostConnection, StopReason } from '../connection'
+import type { ConnectionSnapshot, HostConnection } from '../connection'
+import { ACTION_LABELS, connectionCard, type CardAction, type ConnectionCard } from '../connectionView'
 import { formatPairingCode, parsePairingCode } from '../pairing'
-import { BLIP_ATTEMPTS } from '../statusTone'
+import { ConnectionHelp } from './ConnectionHelp'
 
 // The camera view and its QR decoder load only when the user taps Scan QR code.
 const QrScanner = lazy(() => import('./QrScanner'))
@@ -13,139 +14,96 @@ interface ConnectionPanelProps {
 }
 
 /**
- * Covers the touchpad (without moving it) whenever there is no usable session, and says why. Every
- * state that needs pairing offers both ways to pair from inside the app (M1.3): scanning the PC's QR
- * code with the app's own camera view, or typing the code the PC shows.
+ * Covers the touchpad (without moving it) whenever there is no usable session, and says why
+ * (connectionView.ts has the words for every state). Every state that needs pairing offers both ways
+ * to pair from inside the app: the app's own QR scanner, or the code the PC shows (M1.3). The pairing
+ * controls stay in place while a code is checked, and every answer re-announces itself, even the same
+ * one twice (M1.4: a stale code used to look like nothing happened).
  */
 export function ConnectionPanel({ snapshot, connection }: ConnectionPanelProps) {
-  const { status } = snapshot
-  switch (status.kind) {
-    case 'ready':
-    case 'suspended':
-      return null
-    case 'connecting':
-      return (
-        <Panel title={snapshot.knownHost ? `Connecting to ${snapshot.knownHost}…` : 'Connecting…'} busy>
-          <p>Companion talks to the host on your PC over your Wi-Fi.</p>
-        </Panel>
-      )
-    case 'awaiting_approval':
-      return (
-        <Panel title="Approve on your PC">
-          <p className="pair-code" aria-label={`Code ${status.code.split('').join(' ')}`}>
-            {status.code.slice(0, 3)} {status.code.slice(3)}
-          </p>
-          <p>Check that the Companion window on your PC shows the same code, then press Y there.</p>
-        </Panel>
-      )
-    case 'reconnecting':
-      return status.attempt <= BLIP_ATTEMPTS ? (
-        <Panel title="Reconnecting…" busy>
-          <p>The connection to {snapshot.knownHost ?? 'your PC'} dropped for a moment.</p>
-        </Panel>
-      ) : (
-        <Panel title="PC unavailable" tone="warn" busy>
-          <p>
-            Companion keeps trying. Check that {snapshot.knownHost ?? 'the PC'} is on, the Companion host is running, and this
-            iPhone is on the same Wi-Fi.
-          </p>
-          <div className="panel-actions">
-            <button type="button" className="panel-action primary" onClick={() => connection.retryNow()}>
-              Retry now
-            </button>
-          </div>
-        </Panel>
-      )
-    case 'stopped':
-      return <Stopped reason={status.reason} connection={connection} paired={snapshot.paired} />
-  }
+  const card = connectionCard(snapshot)
+  if (!card) return null
+  return (
+    <section className="overlay" aria-live="polite" aria-busy={card.busy || undefined}>
+      <div className="overlay-card" data-tone={card.tone}>
+        {card.busy ? <span className="overlay-spinner" aria-hidden="true" /> : card.tone === 'warn' && <span className="overlay-mark" aria-hidden="true" />}
+        {/* Keyed by the stop count, so the same outcome twice still visibly arrives again. */}
+        <div className="overlay-message" key={snapshot.stops}>
+          <h1>{card.title}</h1>
+          {card.code && (
+            <p className="pair-code" aria-label={`Code ${card.code.split('').join(' ')}`}>
+              {card.code.slice(0, 3)} {card.code.slice(3)}
+            </p>
+          )}
+          {card.text && <p className="overlay-text">{card.text}</p>}
+        </div>
+        {card.pair && <PairActions connection={connection} pair={card.pair} stops={snapshot.stops} />}
+        <CardActions actions={card.actions} secondaryOnly={card.pair !== undefined} connection={connection} />
+        {card.help && <ConnectionHelp />}
+      </div>
+    </section>
+  )
 }
 
-const PAIRING: Partial<Record<StopReason, { title: string; text: string; tone?: Tone }>> = {
-  not_paired: { title: 'Connect to your PC', text: 'The Companion window on your PC shows a QR code and an 8-digit code. Use either one, once.' },
-  auth_failed: {
-    title: 'Pair again',
-    text: 'Your PC no longer recognizes this app: it was removed there, wasn’t used for 90 days, or the PC ran the development mode. Pair once more.',
-    tone: 'warn',
-  },
-  revoked: { title: 'Access revoked', text: 'This app was removed on your PC. Pair again to keep using it.', tone: 'warn' },
-  pairing_invalid: { title: 'QR code expired', text: 'That QR code was already used or has expired. On the PC, press P for a new one.', tone: 'warn' },
-  code_invalid: {
-    title: 'That code didn’t work',
-    text: 'Check the digits, or press P on the PC for a new code. After 5 wrong codes the PC needs a new one.',
-    tone: 'warn',
-  },
-  pairing_denied: { title: 'Pairing was declined', text: 'It was denied or cancelled on the PC. Try again when you’re ready.', tone: 'warn' },
-  pairing_timeout: { title: 'Not approved in time', text: 'Approve with Y in the Companion window within a minute. Try again when you’re ready.', tone: 'warn' },
-}
-
-function Stopped({ reason, connection, paired }: { reason: StopReason; connection: HostConnection; paired: boolean }) {
-  const pairing = PAIRING[reason]
-  if (pairing) {
-    return (
-      <Panel title={pairing.title} tone={pairing.tone}>
-        <p>{pairing.text}</p>
-        {/* A new reason starts fresh; after a wrong code, code entry is open again with an empty field. */}
-        <PairActions key={reason} connection={connection} paired={paired} initial={reason === 'code_invalid' ? 'code' : 'choose'} />
-      </Panel>
-    )
+function CardActions({ actions, secondaryOnly, connection }: { actions: readonly CardAction[]; secondaryOnly: boolean; connection: HostConnection }) {
+  if (actions.length === 0) return null
+  const run = (action: CardAction) => {
+    switch (action) {
+      case 'retry':
+        connection.retryNow()
+        break
+      case 'pair-again':
+        connection.requestPairing()
+        break
+      case 'cancel-pairing':
+        connection.cancelPairing()
+        break
+      case 'keep-pairing':
+      case 'take-control':
+      case 'reconnect':
+        connection.start()
+        break
+      case 'reload':
+        window.location.reload()
+        break
+    }
   }
-  switch (reason) {
-    case 'replaced':
-      return (
-        <Panel title="Another device took control">
-          <p>Only one phone or tab can control the PC at a time.</p>
-          <div className="panel-actions">
-            <button type="button" className="panel-action primary" onClick={() => connection.start()}>
-              Take control
-            </button>
-          </div>
-        </Panel>
-      )
-    case 'unsupported_version':
-      return (
-        <Panel title="Update needed">
-          <p>The host on your PC was updated. Reload to get the matching app.</p>
-          <div className="panel-actions">
-            <button type="button" className="panel-action primary" onClick={() => window.location.reload()}>
-              Reload
-            </button>
-          </div>
-        </Panel>
-      )
-    case 'feature_unavailable':
-      return (
-        <Panel title="Not available here">
-          <p>The PC doesn’t allow this feature on this connection. Keyboard and clipboard need HTTPS on an approved network.</p>
-          <div className="panel-actions">
-            <button type="button" className="panel-action primary" onClick={() => connection.start()}>
-              Reconnect
-            </button>
-          </div>
-        </Panel>
-      )
-    default:
-      return (
-        <Panel title="Something went wrong">
-          <p>The PC rejected a message from this app.</p>
-          <div className="panel-actions">
-            <button type="button" className="panel-action primary" onClick={() => connection.start()}>
-              Try again
-            </button>
-          </div>
-        </Panel>
-      )
-  }
+  const [first, ...rest] = actions
+  const links = secondaryOnly ? actions : rest
+  return (
+    <>
+      {!secondaryOnly && first && (
+        <div className="panel-actions">
+          <button type="button" className="panel-action primary" onClick={() => run(first)}>
+            {ACTION_LABELS[first]}
+          </button>
+        </div>
+      )}
+      {links.map((action) => (
+        <button key={action} type="button" className="panel-link" onClick={() => run(action)}>
+          {ACTION_LABELS[action]}
+        </button>
+      ))}
+    </>
+  )
 }
 
 /** The camera works only in a secure context (HTTPS), where the browser offers it. */
 const cameraAvailable = () => typeof window !== 'undefined' && window.isSecureContext && typeof navigator.mediaDevices?.getUserMedia === 'function'
 
-function PairActions({ connection, paired, initial }: { connection: HostConnection; paired: boolean; initial: 'choose' | 'code' }) {
-  const [mode, setMode] = useState<'choose' | 'code' | 'scan'>(initial)
+function PairActions({ connection, pair, stops }: { connection: HostConnection; pair: NonNullable<ConnectionCard['pair']>; stops: number }) {
+  const [mode, setMode] = useState<'choose' | 'code' | 'scan'>(pair.start)
   const [code, setCode] = useState('')
+  const [seenStops, setSeenStops] = useState(stops)
   const input = useRef<HTMLInputElement>(null)
   const digits = parsePairingCode(code)
+  const checking = pair.checking
+
+  // A new answer: a code that can't work again is cleared, so the next one starts from an empty field.
+  if (seenStops !== stops) {
+    setSeenStops(stops)
+    if (pair.clearCode) setCode('')
+  }
 
   // Rendered synchronously, so the field can take the focus within the tap (iOS opens its keyboard then).
   const enterCode = () => {
@@ -154,7 +112,7 @@ function PairActions({ connection, paired, initial }: { connection: HostConnecti
   }
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    if (digits) connection.pairWithCode(digits)
+    if (digits && !checking) connection.pairWithCode(digits)
   }
 
   if (mode === 'code') {
@@ -173,15 +131,18 @@ function PairActions({ connection, paired, initial }: { connection: HostConnecti
           placeholder="0000 0000"
           maxLength={9}
           value={code}
+          readOnly={checking !== null}
           onChange={(event) => setCode(formatPairingCode(event.target.value))}
         />
         <div className="panel-actions">
-          <button type="submit" className="panel-action primary" disabled={!digits}>
-            Pair
+          <button type="submit" className="panel-action primary" disabled={!digits || checking !== null} aria-busy={checking === 'code' || undefined}>
+            {checking === 'code' ? 'Checking…' : 'Pair'}
           </button>
-          <button type="button" className="panel-action" onClick={() => setMode('choose')}>
-            Back
-          </button>
+          {checking === null && (
+            <button type="button" className="panel-action" onClick={() => setMode('choose')}>
+              Back
+            </button>
+          )}
         </div>
       </form>
     )
@@ -191,40 +152,29 @@ function PairActions({ connection, paired, initial }: { connection: HostConnecti
     <>
       <div className="panel-actions">
         {cameraAvailable() && (
-          <button type="button" className="panel-action primary" onClick={() => setMode('scan')}>
-            Scan QR code
+          <button type="button" className="panel-action primary" disabled={checking !== null} onClick={() => setMode('scan')}>
+            {checking === 'qr' ? 'Checking…' : 'Scan QR code'}
           </button>
         )}
-        <button type="button" className={cameraAvailable() ? 'panel-action' : 'panel-action primary'} onClick={enterCode}>
+        <button type="button" className={cameraAvailable() ? 'panel-action' : 'panel-action primary'} disabled={checking !== null} onClick={enterCode}>
           Enter code
         </button>
       </div>
-      {paired && (
-        <button type="button" className="panel-link" onClick={() => connection.start()}>
-          Reconnect with the current pairing
-        </button>
-      )}
       {mode === 'scan' &&
         createPortal(
           <Suspense fallback={<div className="scanner" aria-busy="true" />}>
-            <QrScanner onToken={(token) => connection.pairWithToken(token)} onCancel={() => setMode('choose')} onUseCode={enterCode} />
+            <QrScanner
+              onToken={(token) => {
+                // The camera is off already; close the view so the card shows the check and its answer.
+                setMode('choose')
+                connection.pairWithToken(token)
+              }}
+              onCancel={() => setMode('choose')}
+              onUseCode={enterCode}
+            />
           </Suspense>,
           document.body,
         )}
     </>
-  )
-}
-
-type Tone = 'warn'
-
-function Panel({ title, children, tone, busy }: { title: string; children: ReactNode; tone?: Tone; busy?: boolean }) {
-  return (
-    <section className="overlay" aria-live="polite" aria-busy={busy || undefined}>
-      <div className="overlay-card" data-tone={tone}>
-        {busy && <span className="overlay-spinner" aria-hidden="true" />}
-        <h1>{title}</h1>
-        {children}
-      </div>
-    </section>
   )
 }

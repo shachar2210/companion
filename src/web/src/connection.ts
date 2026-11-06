@@ -9,19 +9,28 @@ import {
   MAX_SCROLL_DELTA,
   MAX_ZOOM_STEPS,
   encodeClientMessage,
+  pairingRefusal,
   parseHostMessage,
   type ButtonState,
   type ClientMessage,
   type MouseButton,
+  type PairingRefusal,
 } from './protocol'
 
 export type StopReason =
   | 'not_paired'
+  /** The user asked to pair again (Settings, the unreachable card); the current credential stays until a new one is approved. */
+  | 'pairing_requested'
+  /** The scanned QR code was refused (why, if the PC said: the status's `refusal`). */
   | 'pairing_invalid'
-  /** The typed pairing code was wrong, expired or withdrawn after too many wrong ones. */
+  /** The typed pairing code was refused: wrong, expired, used, or withdrawn after too many wrong ones. */
   | 'code_invalid'
   | 'pairing_denied'
   | 'pairing_timeout'
+  /** Pairing couldn't reach the PC at all; the code wasn't sent, so it still works. */
+  | 'pairing_unreachable'
+  /** The connection dropped after the code was sent (it may be used up), e.g. while waiting for approval. */
+  | 'pairing_interrupted'
   | 'auth_failed'
   | 'revoked'
   | 'replaced'
@@ -33,9 +42,14 @@ export type ConnectionStatus =
   | { kind: 'connecting' }
   | { kind: 'awaiting_approval'; code: string }
   | { kind: 'ready'; hostName: string; secure: boolean; features: readonly string[] }
-  | { kind: 'reconnecting'; attempt: number; retryInMs: number }
+  /**
+   * Waiting between attempts (or, after the first, while one is under way). `lost`: a session was
+   * ready since the last start, so this is a reconnection; `timedOut`: the last attempt got no answer
+   * at all within CONNECT_TIMEOUT_MS. Which of PC off, wrong network or DNS, the browser doesn't say.
+   */
+  | { kind: 'reconnecting'; attempt: number; retryInMs: number; lost: boolean; timedOut: boolean }
   | { kind: 'suspended' }
-  | { kind: 'stopped'; reason: StopReason }
+  | { kind: 'stopped'; reason: StopReason; refusal?: PairingRefusal }
 
 /** The PC's answer to one keyboard message: applied (error null), or refused with a code (never the text). */
 export interface KeyboardAnswer {
@@ -59,6 +73,10 @@ export interface ConnectionSnapshot {
   latency: LatencySummary | null
   /** The latest keyboard refusal in this session; the PC's text may no longer match what was typed. */
   keyboardRefusal: KeyboardRefusal | null
+  /** A pairing the user started in the app, until it is approved or ends: how it was started. */
+  pairing: 'qr' | 'code' | null
+  /** Counts every stop, so the same outcome twice in a row still reads as a new answer (M1.4). */
+  stops: number
 }
 
 /** The parts of a WebSocket the connection uses; tests substitute a fake. */
@@ -72,7 +90,8 @@ export interface SocketLike {
 export interface SocketEvents {
   open(): void
   message(data: unknown): void
-  close(code: number): void
+  /** `reason`: the close frame's reason text (a pairing refusal starts with its name). */
+  close(code: number, reason?: string): void
 }
 
 export type SocketFactory = (url: string, events: SocketEvents) => SocketLike
@@ -93,6 +112,15 @@ const OPEN = 1
 const DEFAULT_HEARTBEAT_MS = 2000
 const DEAD_AFTER_MS = 5000
 const MAX_BACKOFF_MS = 5000
+/**
+ * An attempt that hasn't opened by now has failed (M1.4). A socket can otherwise sit in CONNECTING
+ * for a minute or more (no answer to the TCP handshake: the PC is off, or the name points to an
+ * address on another network), which showed as an endless "Connecting…". On a LAN, a working PC
+ * answers in well under a second, even over TLS.
+ */
+export const CONNECT_TIMEOUT_MS = 8000
+/** A pairing the user started stops after this many failed attempts instead of retrying behind a spinner. */
+const PAIRING_ATTEMPTS = 3
 /** Above this much unsent data, motion keeps accumulating instead of queueing behind a slow link. */
 const MAX_BUFFERED_BYTES = 8 * 1024
 
@@ -100,7 +128,7 @@ const browserSocket: SocketFactory = (url, events) => {
   const socket = new WebSocket(url)
   socket.onopen = () => events.open()
   socket.onmessage = (event) => events.message(event.data)
-  socket.onclose = (event) => events.close(event.code)
+  socket.onclose = (event) => events.close(event.code, event.reason)
   return socket
 }
 
@@ -161,6 +189,14 @@ export class HostConnection {
   private hostHeartbeatMs = DEFAULT_HEARTBEAT_MS
   private heartbeat: ReturnType<typeof setInterval> | null = null
   private retryTimer: ReturnType<typeof setTimeout> | null = null
+  private openTimer: ReturnType<typeof setTimeout> | null = null
+  /** This connection sent pair.request: from here on, the ticket may be used up. */
+  private pairingSent = false
+  /** The page was hidden after a pair.request went out; on return, say so rather than retry a used code. */
+  private pairingInterrupted = false
+  /** A session was ready since the last start(): a failure now is a reconnection. */
+  private everReady = false
+  private stops = 0
 
   constructor(options: ConnectionOptions) {
     this.options = options
@@ -169,7 +205,7 @@ export class HostConnection {
     this.now = options.now ?? (() => performance.now())
     this.random = options.random ?? Math.random
     const stored = options.credentials.load()
-    this.snapshot = { status: { kind: 'connecting' }, paired: stored !== null, knownHost: stored?.hostName ?? null, latency: null, keyboardRefusal: null }
+    this.snapshot = { status: { kind: 'connecting' }, paired: stored !== null, knownHost: stored?.hostName ?? null, latency: null, keyboardRefusal: null, pairing: null, stops: 0 }
     this.transfers = new TransferClient(
       { send: (message) => this.send(message), bufferedAmount: () => this.socket?.bufferedAmount ?? 0 },
       {
@@ -220,40 +256,68 @@ export class HostConnection {
       return
     }
     this.attempt = 0
+    this.everReady = false
     this.connect()
   }
 
   /** Pairs now with a QR code read inside the app; a stored credential is presented as the one it replaces. */
   pairWithToken(token: string): void {
-    this.pairing = { token, afterAuth: false }
-    this.attempt = 0
-    this.connect()
+    this.beginPairing({ token, afterAuth: false })
   }
 
   /** Pairs now with the code typed from the PC screen (digits only, see pairing.ts). */
   pairWithCode(code: string): void {
-    this.pairing = { code, afterAuth: false }
-    this.attempt = 0
-    this.connect()
+    this.beginPairing({ code, afterAuth: false })
+  }
+
+  /**
+   * Shows the ways to pair without forgetting anything (M1.4: Settings › Pair again, and the card
+   * when the PC can't be reached). The stored credential keeps working until a new pairing is
+   * approved, and pairing again replaces its record on the PC.
+   */
+  requestPairing(): void {
+    this.releaseAll()
+    this.pairing = null
+    this.stop('pairing_requested')
+  }
+
+  /**
+   * Stops a pairing the user started (while checking the code or waiting for approval). The PC
+   * cancels a pending request when the connection closes; its code is used up by then.
+   */
+  cancelPairing(): void {
+    if (!this.explicitPairing()) return
+    this.pairing = null
+    this.stop(this.options.credentials.load() ? 'pairing_requested' : 'not_paired')
   }
 
   /** The page was hidden: release everything and disconnect. resume() reconnects. */
   suspend(): void {
     const kind = this.snapshot.status.kind
     if (kind === 'stopped' || kind === 'suspended') return
+    // A code already sent may be used up by now (the PC cancels a pending request when the phone leaves).
+    if (this.pairingSent && this.explicitPairing()) {
+      this.pairing = null
+      this.pairingInterrupted = true
+    }
     this.releaseAll()
     this.teardown()
     this.setStatus({ kind: 'suspended' })
   }
 
   resume(): void {
-    if (this.snapshot.status.kind === 'suspended') this.start()
-    else this.retryNow()
+    if (this.snapshot.status.kind !== 'suspended') this.retryNow()
+    else if (this.pairingInterrupted) this.stop('pairing_interrupted')
+    else this.start()
   }
 
-  /** Skips the remaining backoff delay, e.g. when the network comes back. */
+  /**
+   * Tries again now (the Try again button, or the network came back): skips the backoff delay and
+   * starts the count over, so the card shows "Connecting" again until this try has an answer.
+   */
   retryNow(): void {
     if (this.snapshot.status.kind !== 'reconnecting') return
+    this.attempt = 0
     this.connect()
   }
 
@@ -262,6 +326,19 @@ export class HostConnection {
     this.pairing = null
     this.update({ paired: false, knownHost: null })
     this.stop('not_paired')
+  }
+
+  private beginPairing(pairing: PendingPairing): void {
+    this.pairing = pairing
+    this.pairingInterrupted = false
+    this.attempt = 0
+    this.everReady = false
+    this.connect()
+  }
+
+  /** A pairing is under way that the user started (not a QR link that only signs in first). */
+  private explicitPairing(): boolean {
+    return this.pairing !== null && !(this.pairing.afterAuth && this.options.credentials.load())
   }
 
   dispose(): void {
@@ -425,17 +502,24 @@ export class HostConnection {
 
   private connect(): void {
     this.teardown()
+    this.pairingSent = false
     if (this.attempt === 0) this.setStatus({ kind: 'connecting' })
     this.seq = 0
     const socket: SocketLike = this.createSocket(this.options.url, {
       open: () => socket === this.socket && this.onOpen(),
       message: (data) => socket === this.socket && this.onMessage(data),
-      close: (code) => socket === this.socket && this.onClose(code),
+      close: (code, reason) => socket === this.socket && this.onClose(code, reason),
     })
     this.socket = socket
+    this.openTimer = setTimeout(() => {
+      this.openTimer = null
+      if (socket === this.socket) this.failed(true)
+    }, CONNECT_TIMEOUT_MS)
   }
 
   private onOpen(): void {
+    if (this.openTimer) clearTimeout(this.openTimer)
+    this.openTimer = null
     this.lastHeard = this.now()
     const credential = this.options.credentials.load()
     const pairing = this.pairing
@@ -444,6 +528,7 @@ export class HostConnection {
       // Pairing again from an app that holds a credential proves it, so the PC replaces that record.
       const replaces = credential ? { deviceId: credential.deviceId, secret: credential.secret } : undefined
       const deviceName = this.options.deviceName
+      this.pairingSent = true
       this.send(pairing.token !== undefined ? { type: 'pair.request', token: pairing.token, deviceName, replaces } : { type: 'pair.request', code: pairing.code!, deviceName, replaces })
     } else if (credential) {
       this.deviceId = credential.deviceId
@@ -475,6 +560,7 @@ export class HostConnection {
         this.options.credentials.save({ deviceId: message.deviceId, secret: message.secret, pairedAt: Date.now() })
         this.deviceId = message.deviceId
         this.pairing = null
+        this.pairingSent = false
         this.update({ paired: true })
         break
       case 'transfer.text':
@@ -493,6 +579,7 @@ export class HostConnection {
         this.features = message.features
         this.update({ keyboardRefusal: null, knownHost: message.hostName })
         this.ready = true
+        this.everReady = true
         this.attempt = 0
         this.hostHeartbeatMs = message.heartbeatIntervalMs
         this.startHeartbeat()
@@ -516,7 +603,10 @@ export class HostConnection {
     }
   }
 
-  private onClose(code: number): void {
+  private onClose(code: number, reason?: string): void {
+    // Read before anything changes: whether this was a pairing the user started, and whether its code went out.
+    const explicit = this.explicitPairing()
+    const sent = this.pairingSent
     this.teardown()
     switch (code) {
       case CloseCode.authFailed:
@@ -540,9 +630,11 @@ export class HostConnection {
       case CloseCode.pairingInvalid: {
         const typed = this.pairing?.code !== undefined
         this.pairing = null
-        // A stale QR code does not matter if this phone is already paired.
-        if (this.options.credentials.load()) this.scheduleReconnect()
-        else this.stop(typed ? 'code_invalid' : 'pairing_invalid')
+        // A stale QR link that came along with a sign-in doesn't matter. A pairing the user started
+        // always gets its answer, even when an older credential is stored (M1.4: it used to fall back
+        // to signing in silently, which looked like nothing happened).
+        if (!explicit && this.options.credentials.load()) this.scheduleReconnect()
+        else this.stop(typed ? 'code_invalid' : 'pairing_invalid', pairingRefusal(reason) ?? undefined)
         return
       }
       case CloseCode.pairingDenied:
@@ -567,8 +659,30 @@ export class HostConnection {
         this.stop('feature_unavailable')
         return
       default:
-        this.scheduleReconnect()
+        this.failed(false, explicit, sent)
     }
+  }
+
+  /**
+   * The connection failed without an answer from the PC: closed, dropped, silent, or (timedOut) never
+   * opened in time. A paired app keeps trying with backoff and keeps its credential. A pairing the user
+   * started stops instead, saying whether its code went out: a sent code may be used up.
+   */
+  private failed(timedOut: boolean, explicit = this.explicitPairing(), sent = this.pairingSent): void {
+    this.teardown()
+    if (explicit) {
+      if (sent) {
+        this.pairing = null
+        this.stop('pairing_interrupted')
+        return
+      }
+      if (timedOut || this.attempt + 1 >= PAIRING_ATTEMPTS) {
+        this.pairing = null
+        this.stop('pairing_unreachable')
+        return
+      }
+    }
+    this.scheduleReconnect(timedOut)
   }
 
   private startHeartbeat(): void {
@@ -579,28 +693,30 @@ export class HostConnection {
       if (this.now() - this.lastHeard > deadAfter) {
         // Nothing heard, not even a pong: the link is dead even if the browser has not noticed yet
         // (e.g. Wi-Fi dropped). The host's idle timeout releases any held buttons on its side.
-        this.teardown()
-        this.scheduleReconnect()
+        this.failed(false)
         return
       }
       this.send({ type: 'ping', t: this.now() })
     }, intervalMs)
   }
 
-  private scheduleReconnect(): void {
+  private scheduleReconnect(timedOut = false): void {
     this.attempt += 1
     const base = Math.min(MAX_BACKOFF_MS, 250 * 2 ** (this.attempt - 1))
     const retryInMs = Math.round(base * (0.75 + this.random() * 0.5))
-    this.setStatus({ kind: 'reconnecting', attempt: this.attempt, retryInMs })
+    this.setStatus({ kind: 'reconnecting', attempt: this.attempt, retryInMs, lost: this.everReady, timedOut })
     this.retryTimer = setTimeout(() => {
       this.retryTimer = null
       this.connect()
     }, retryInMs)
   }
 
-  private stop(reason: StopReason): void {
+  private stop(reason: StopReason, refusal?: PairingRefusal): void {
     this.teardown()
-    this.setStatus({ kind: 'stopped', reason })
+    this.pairingSent = false
+    if (reason !== 'pairing_interrupted') this.pairingInterrupted = false
+    this.stops += 1
+    this.update({ status: refusal ? { kind: 'stopped', reason, refusal } : { kind: 'stopped', reason }, stops: this.stops })
   }
 
   /** Drops the socket and all per-connection state. Its events are ignored from here on. */
@@ -614,8 +730,10 @@ export class HostConnection {
     this.backlogSince = null
     if (this.heartbeat) clearInterval(this.heartbeat)
     if (this.retryTimer) clearTimeout(this.retryTimer)
+    if (this.openTimer) clearTimeout(this.openTimer)
     this.heartbeat = null
     this.retryTimer = null
+    this.openTimer = null
     if (socket && socket.readyState <= OPEN) socket.close(1000)
   }
 
@@ -624,7 +742,8 @@ export class HostConnection {
   }
 
   private update(partial: Partial<ConnectionSnapshot>): void {
-    this.snapshot = { ...this.snapshot, ...partial }
+    const pairing = this.explicitPairing() ? (this.pairing!.code !== undefined ? 'code' : 'qr') : null
+    this.snapshot = { ...this.snapshot, ...partial, pairing }
     for (const listener of this.listeners) listener()
   }
 }

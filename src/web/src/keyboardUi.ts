@@ -3,7 +3,7 @@
 
 import { catalogEntry, catalogGroup, type CatalogEntry } from './actions'
 import type { KeyboardNotice } from './keyboardController'
-import type { KeyName, Modifier } from './keys'
+import { isModifier, type ActionDefinition, type KeyName, type Modifier } from './keys'
 
 export type StripItem =
   | { kind: 'key'; key: KeyName; label: string; name: string; repeat: boolean }
@@ -85,6 +85,30 @@ export function quickActions(_context: { app?: string } = {}): ActionSet {
   return { id: 'quick', label: 'Quick', items }
 }
 
+const MODIFIER_NAMES: Readonly<Record<Modifier, string>> = { ctrl: 'Ctrl', alt: 'Alt', shift: 'Shift', win: 'Win' }
+const KEY_SHORT: Readonly<Partial<Record<KeyName, string>>> = {
+  Escape: 'Esc', ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Delete: 'Del', Backspace: '⌫', Enter: 'Enter', Space: 'Space',
+  PageUp: 'PgUp', PageDown: 'PgDn', Insert: 'Ins', PrintScreen: 'PrtSc', ContextMenu: 'Menu',
+  Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\', Semicolon: ';', Quote: "'", Backquote: '`', Comma: ',', Period: '.', Slash: '/',
+}
+
+/**
+ * The shortcut an action presses on the PC, as Windows writes it ("Ctrl+C", "Alt+Tab", "Win+D"), or
+ * null for keys that have no keyboard spelling worth showing (media keys). Shown under a quick action
+ * (M1.4) so it reads as something done on the PC, not on this phone.
+ */
+export function shortcutHint(action: ActionDefinition): string | null {
+  const chords = action.chords.map((chord) => {
+    const parts = chord.map((part) => {
+      if (isModifier(part)) return MODIFIER_NAMES[part]
+      if (part.startsWith('Media') || part.startsWith('Audio')) return null
+      return KEY_SHORT[part] ?? part.replace(/^Key|^Digit/, '')
+    })
+    return parts.includes(null) ? null : parts.join('+')
+  })
+  return chords.includes(null) ? null : chords.join(', ')
+}
+
 /** Long press on a modifier: hold it down on the PC. */
 export const HOLD_MS = 500
 
@@ -109,7 +133,7 @@ export function noticeText(notice: KeyboardNotice): string {
     case 'no-key':
       return 'There’s no key for that in a shortcut.'
     case 'paste':
-      return 'Pasting here isn’t sent: use Transfer › Paste in PC app.'
+      return 'Pasting here isn’t sent: use Transfer › Paste on PC.'
   }
 }
 

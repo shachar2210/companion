@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fixtures from '../../shared/protocol/fixtures/protocol-v1.json'
-import { HostConnection, type SocketEvents, type SocketLike } from './connection'
+import { CONNECT_TIMEOUT_MS, HostConnection, type SocketEvents, type SocketLike } from './connection'
+import { phase } from './statusTone'
 import { createCredentialStore } from './credentials'
 import { Diagnostics } from './diagnostics'
 
@@ -36,9 +37,9 @@ class FakeSocket implements SocketLike {
     this.events.message(JSON.stringify({ v: 1, ...message }))
   }
 
-  serverClose(code: number): void {
+  serverClose(code: number, reason?: string): void {
     this.readyState = 3
-    this.events.close(code)
+    this.events.close(code, reason)
   }
 
   types(): unknown[] {
@@ -272,6 +273,243 @@ describe('pairing from inside the app (M1.3)', () => {
   })
 })
 
+describe('connection and pairing reliability (M1.4)', () => {
+  const SESSION = { type: 'session.ready', sessionId: 's1', hostName: 'DESKTOP-1', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000, secure: true, features: [] }
+  const NEW = { deviceId: 'Nw4pQ7vN0aLm4RtY8sWc1g', secret: 'Nn7Kq2Lx9Vn4Pz8Wm1Rt5Ys3Hd6Fg0Ac2Ue9Io7Mk4Q' }
+
+  it('gives up on a socket that never opens, instead of showing Connecting forever', () => {
+    const t = setup({ paired: true })
+    t.connection.start()
+    expect(t.status()).toEqual({ kind: 'connecting' })
+    vi.advanceTimersByTime(CONNECT_TIMEOUT_MS - 1)
+    expect(t.status()).toEqual({ kind: 'connecting' })
+    vi.advanceTimersByTime(1)
+    expect(t.status()).toEqual({ kind: 'reconnecting', attempt: 1, retryInMs: 250, lost: false, timedOut: true })
+    expect(phase(t.status())).toBe('unreachable')
+    expect(t.sockets[0]!.closedWith).toBe(1000)
+    // It keeps trying, and keeps the credential.
+    vi.advanceTimersByTime(250)
+    expect(t.sockets).toHaveLength(2)
+    expect(t.credentials.load()).not.toBeNull()
+  })
+
+  it('reads a quick failure at start as connecting, and only then as unreachable', () => {
+    const t = setup({ paired: true })
+    t.connection.start()
+    const phases = []
+    for (let i = 0; i < 3; i++) {
+      t.socket().serverClose(1006)
+      phases.push(phase(t.status()))
+      vi.runOnlyPendingTimers()
+    }
+    expect(phases).toEqual(['connecting', 'connecting', 'unreachable'])
+  })
+
+  it('reads a dropped session as reconnecting, then unreachable', () => {
+    const t = ready()
+    t.socket().serverClose(1006)
+    expect(phase(t.status())).toBe('reconnecting')
+    vi.advanceTimersByTime(250)
+    t.socket().serverClose(1006)
+    expect(phase(t.status())).toBe('reconnecting')
+    vi.advanceTimersByTime(500)
+    t.socket().serverClose(1006)
+    expect(phase(t.status())).toBe('unreachable')
+  })
+
+  it('Try again connects right away and starts the count over', () => {
+    const t = setup({ paired: true })
+    t.connection.start()
+    vi.advanceTimersByTime(CONNECT_TIMEOUT_MS)
+    expect(phase(t.status())).toBe('unreachable')
+    t.connection.retryNow()
+    expect(t.sockets).toHaveLength(2)
+    expect(t.status()).toEqual({ kind: 'connecting' })
+    t.socket().open()
+    t.socket().receive(SESSION)
+    expect(t.status()).toMatchObject({ kind: 'ready' })
+  })
+
+  it('never forgets the credential over network failures, however many', () => {
+    const t = setup({ paired: true })
+    t.connection.start()
+    for (let i = 0; i < 20; i++) {
+      if (i % 2) t.socket().serverClose(1006)
+      else vi.advanceTimersByTime(CONNECT_TIMEOUT_MS)
+      vi.runOnlyPendingTimers()
+    }
+    expect(t.credentials.load()).toMatchObject({ deviceId: CREDENTIAL.deviceId })
+    expect(t.connection.getSnapshot().paired).toBe(true)
+    expect(t.status()).toMatchObject({ kind: 'reconnecting' })
+  })
+
+  it('says why the PC refused a code, and stays quiet about an older host’s reason', () => {
+    const t = setup()
+    t.connection.pairWithCode('48210937')
+    t.socket().open()
+    t.socket().serverClose(4003, 'expired: the pairing code has expired')
+    expect(t.status()).toEqual({ kind: 'stopped', reason: 'code_invalid', refusal: 'expired' })
+
+    t.connection.pairWithToken(TOKEN)
+    t.socket().open()
+    t.socket().serverClose(4003, 'replaced: this QR code is no longer the current one')
+    expect(t.status()).toEqual({ kind: 'stopped', reason: 'pairing_invalid', refusal: 'replaced' })
+
+    t.connection.pairWithCode('48210937')
+    t.socket().open()
+    t.socket().serverClose(4003, 'pairing code is invalid, expired or already used')
+    expect(t.status()).toEqual({ kind: 'stopped', reason: 'code_invalid' })
+  })
+
+  it('answers a pairing the user started even when an older credential is stored (it used to sign in silently)', () => {
+    const t = ready()
+    t.connection.pairWithToken(TOKEN)
+    t.socket().open()
+    t.socket().serverClose(4003, 'used: the pairing code was already used')
+    expect(t.status()).toEqual({ kind: 'stopped', reason: 'pairing_invalid', refusal: 'used' })
+    vi.advanceTimersByTime(60_000)
+    expect(t.sockets).toHaveLength(2) // No silent sign-in behind the answer.
+    expect(t.credentials.load()).toMatchObject({ deviceId: CREDENTIAL.deviceId }) // Still there for Use the current pairing.
+  })
+
+  it('counts every answer, so the same refusal twice still reads as new', () => {
+    const t = setup()
+    const before = t.connection.getSnapshot().stops
+    for (let i = 0; i < 2; i++) {
+      t.connection.pairWithCode('48210937')
+      t.socket().open()
+      t.socket().serverClose(4003, 'wrong_code: the typed code doesn’t match')
+    }
+    expect(t.connection.getSnapshot().stops).toBe(before + 2)
+    expect(t.status()).toEqual({ kind: 'stopped', reason: 'code_invalid', refusal: 'wrong_code' })
+  })
+
+  it('stops a pairing that can’t reach the PC, and says its code wasn’t used', () => {
+    const t = setup()
+    t.connection.pairWithCode('48210937')
+    vi.advanceTimersByTime(CONNECT_TIMEOUT_MS)
+    expect(t.status()).toEqual({ kind: 'stopped', reason: 'pairing_unreachable' })
+    expect(t.sockets).toHaveLength(1)
+
+    // Quick failures: a few tries, then the same answer, never an endless spinner.
+    t.connection.pairWithCode('48210937')
+    for (let i = 0; i < 3; i++) {
+      t.socket().serverClose(1006)
+      vi.runOnlyPendingTimers()
+    }
+    expect(t.status()).toEqual({ kind: 'stopped', reason: 'pairing_unreachable' })
+    expect(t.sockets).toHaveLength(4)
+    expect(t.sockets.every((s) => !s.sent.some((m) => m.type === 'pair.request'))).toBe(true)
+  })
+
+  it('never resends a code after the connection dropped with it: pairing was interrupted', () => {
+    const t = setup()
+    t.connection.pairWithCode('48210937')
+    t.socket().open()
+    t.socket().serverClose(1006)
+    expect(t.status()).toEqual({ kind: 'stopped', reason: 'pairing_interrupted' })
+    vi.advanceTimersByTime(60_000)
+    expect(t.sockets).toHaveLength(1)
+  })
+
+  it('a silent link while waiting for approval interrupts pairing too', () => {
+    const t = setup()
+    t.connection.pairWithToken(TOKEN)
+    t.socket().open()
+    t.socket().receive({ type: 'pair.pending', code: '482913', expiresInMs: 60000 })
+    expect(phase(t.status())).toBe('approval')
+    vi.advanceTimersByTime(6000)
+    expect(t.status()).toEqual({ kind: 'stopped', reason: 'pairing_interrupted' })
+  })
+
+  it('hiding the app while waiting for approval says so on return, without resending the code', () => {
+    const t = setup()
+    t.connection.pairWithCode('48210937')
+    t.socket().open()
+    t.socket().receive({ type: 'pair.pending', code: '482913', expiresInMs: 60000 })
+    t.connection.suspend()
+    t.connection.resume()
+    expect(t.status()).toEqual({ kind: 'stopped', reason: 'pairing_interrupted' })
+    expect(t.sockets).toHaveLength(1)
+  })
+
+  it('hiding the app before the code went out pairs on return', () => {
+    const t = setup()
+    t.connection.pairWithCode('48210937')
+    t.connection.suspend()
+    t.connection.resume()
+    t.socket().open()
+    expect(t.socket().sent[0]).toMatchObject({ type: 'pair.request', code: '48210937' })
+  })
+
+  it('tells the card how a pairing the user started is going', () => {
+    const t = setup()
+    t.connection.pairWithCode('48210937')
+    expect(t.connection.getSnapshot().pairing).toBe('code')
+    t.socket().open()
+    t.socket().receive({ type: 'pair.pending', code: '482913', expiresInMs: 60000 })
+    expect(t.connection.getSnapshot().pairing).toBe('code')
+    t.socket().receive({ type: 'pair.approved', ...NEW })
+    expect(t.connection.getSnapshot().pairing).toBeNull()
+
+    // A QR link that only signs in first is not a pairing the user started.
+    const paired = setup({ paired: true })
+    paired.connection.start(TOKEN)
+    expect(paired.connection.getSnapshot().pairing).toBeNull()
+  })
+
+  it('Pair again keeps the current pairing until a new one is approved', () => {
+    const t = ready()
+    t.connection.requestPairing()
+    expect(t.socket().types()).toEqual(['input.release_all'])
+    expect(t.status()).toEqual({ kind: 'stopped', reason: 'pairing_requested' })
+    expect(t.connection.getSnapshot().paired).toBe(true)
+    expect(t.credentials.load()).toMatchObject({ deviceId: CREDENTIAL.deviceId })
+
+    // Use the current pairing.
+    t.connection.start()
+    t.socket().open()
+    expect(t.socket().sent[0]).toMatchObject({ type: 'auth.request', deviceId: CREDENTIAL.deviceId })
+  })
+
+  it('Cancel ends a pairing the user started and goes back to the ways to pair', () => {
+    const t = setup()
+    t.connection.pairWithCode('48210937')
+    t.socket().open()
+    t.socket().receive({ type: 'pair.pending', code: '482913', expiresInMs: 60000 })
+    t.connection.cancelPairing()
+    expect(t.socket().closedWith).toBe(1000)
+    expect(t.status()).toEqual({ kind: 'stopped', reason: 'not_paired' })
+
+    const paired = ready()
+    paired.connection.pairWithCode('48210937')
+    paired.connection.cancelPairing()
+    expect(paired.status()).toEqual({ kind: 'stopped', reason: 'pairing_requested' })
+  })
+
+  it('shows Access revoked when the PC refuses a revoked credential at sign-in', () => {
+    const t = setup({ paired: true })
+    t.connection.start()
+    t.socket().open()
+    t.socket().serverClose(4007)
+    expect(t.status()).toEqual({ kind: 'stopped', reason: 'revoked' })
+    expect(t.credentials.load()).toBeNull()
+    vi.advanceTimersByTime(60_000)
+    expect(t.sockets).toHaveLength(1)
+  })
+
+  it('drops nothing held and sends nothing while stopped for pairing', () => {
+    const t = ready()
+    t.connection.button('left', 'down')
+    t.connection.requestPairing()
+    expect(t.socket().types()).toEqual(['input.button', 'input.release_all'])
+    t.connection.move(5, 5)
+    t.connection.click('left')
+    t.runFrames()
+    expect(t.socket().types()).toEqual(['input.button', 'input.release_all'])
+  })
+})
+
 describe('input path', () => {
   it('coalesces motion into one message per animation frame', () => {
     const t = ready()
@@ -451,15 +689,15 @@ describe('heartbeat and reconnection', () => {
   it('backs off exponentially and resets after a successful session', () => {
     const t = ready()
     t.socket().serverClose(1006)
-    expect(t.status()).toEqual({ kind: 'reconnecting', attempt: 1, retryInMs: 250 })
+    expect(t.status()).toEqual({ kind: 'reconnecting', attempt: 1, retryInMs: 250, lost: true, timedOut: false })
     vi.advanceTimersByTime(250)
     t.socket().serverClose(1006)
-    expect(t.status()).toEqual({ kind: 'reconnecting', attempt: 2, retryInMs: 500 })
+    expect(t.status()).toEqual({ kind: 'reconnecting', attempt: 2, retryInMs: 500, lost: true, timedOut: false })
     vi.advanceTimersByTime(500)
     t.socket().open()
     t.socket().receive({ type: 'session.ready', sessionId: 's2', hostName: 'DESKTOP-1', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000, secure: false, features: [] })
     t.socket().serverClose(1001)
-    expect(t.status()).toEqual({ kind: 'reconnecting', attempt: 1, retryInMs: 250 })
+    expect(t.status()).toEqual({ kind: 'reconnecting', attempt: 1, retryInMs: 250, lost: true, timedOut: false })
   })
 
   it('does not fight another device or tab for control', () => {

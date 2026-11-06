@@ -43,7 +43,7 @@ export function ActionLibrary({ keyboard, disabled, quick, onClose }: ActionLibr
       </div>
       <div className="keyboard-more-grid" data-page={page.id} style={{ gridTemplateColumns: `repeat(${page.columns}, minmax(0, 1fr))` }} role="tabpanel">
         {page.items.map((item) => (
-          <MoreButton key={itemKey(item)} item={item} keyboard={keyboard} disabled={disabled} />
+          <MoreButton key={itemKey(item)} item={item} keyboard={keyboard} disabled={disabled} hint={quick !== undefined && page.id === quick.id} />
         ))}
       </div>
     </>

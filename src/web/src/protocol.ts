@@ -24,6 +24,18 @@ export const TRANSFER_IDLE_TIMEOUT_MS = 30000
 export const PAIRING_CODE_DIGITS = 8
 export const MAX_PAIRING_CODE_ATTEMPTS = 5
 
+/**
+ * Why the PC refused a pairing code (M1.4, fixtures `pairing.refusals`): the name before the first
+ * ':' of a pairingInvalid close reason. An older host sends only words, which read as null.
+ */
+export const PAIRING_REFUSALS = ['no_code', 'expired', 'used', 'replaced', 'wrong_code', 'withdrawn'] as const
+export type PairingRefusal = (typeof PAIRING_REFUSALS)[number]
+
+export function pairingRefusal(reason: string | undefined): PairingRefusal | null {
+  const name = reason?.split(':', 1)[0]?.trim()
+  return PAIRING_REFUSALS.find((refusal) => refusal === name) ?? null
+}
+
 /** A client's earlier credential, proving that pairing again replaces its own device record. */
 export interface DeviceProof {
   deviceId: string

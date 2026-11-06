@@ -50,7 +50,7 @@ export function TransferSheet({ connection, tab, onTabChange, draft, onDraftChan
       ) : (
         <ToPc connection={connection} transfers={transfers} draft={draft} onDraftChange={onDraftChange} />
       )}
-      <p className="transfer-note">Sent only when you tap. Nothing is saved on this phone; text sent to the PC stays out of Windows clipboard history.</p>
+      <p className="transfer-note">Sent only when you tap. Nothing is kept on this iPhone or in Windows clipboard history.</p>
     </section>
   )
 }
@@ -107,7 +107,7 @@ function FromPc({ connection, transfers }: { connection: HostConnection; transfe
           disabled={!available || busy}
           onClick={() => connection.transfers.requestClipboard()}
         >
-          Get PC clipboard
+          Get from PC
         </button>
         {busy && (
           <button type="button" className="text-button" onClick={() => connection.transfers.cancelIncoming()}>
@@ -127,7 +127,7 @@ function FromPc({ connection, transfers }: { connection: HostConnection; transfe
           </p>
           <div className="transfer-actions">
             <button type="button" className="transfer-button primary" onClick={() => void copy(received)}>
-              Copy
+              Copy to iPhone
             </button>
             {canShare && (
               <button type="button" className="transfer-button" onClick={() => void navigator.share({ text: received.text }).catch(() => undefined)}>
@@ -150,7 +150,7 @@ function FromPc({ connection, transfers }: { connection: HostConnection; transfe
           )}
         </>
       ) : (
-        <p className="transfer-placeholder">Copy text on the PC, then tap Get PC clipboard to see it here.</p>
+        <p className="transfer-placeholder">Copy text on the PC, then tap Get from PC: it shows here, ready to copy to this iPhone.</p>
       )}
     </div>
   )
@@ -161,7 +161,7 @@ function IncomingStatus({ incoming }: { incoming: Incoming }) {
     case 'idle':
       return null
     case 'requesting':
-      return <Status tone="busy">Getting the PC clipboard…</Status>
+      return <Status tone="busy">Getting the PC’s clipboard…</Status>
     case 'receiving':
       return <Status tone="busy">Receiving… {Math.round((incoming.received / incoming.parts) * 100)}%</Status>
     case 'failed':
@@ -209,7 +209,7 @@ function ToPc({ connection, transfers, draft, onDraftChange }: {
         dir="auto"
         rows={3}
         value={draft}
-        placeholder="Type or paste text for the PC…"
+        placeholder="Write or paste here, then choose how to send it…"
         aria-label="Text for the PC"
         autoComplete="off"
         onChange={(e) => onDraftChange(e.target.value)}
@@ -239,16 +239,16 @@ function ToPc({ connection, transfers, draft, onDraftChange }: {
           Copy to PC
         </button>
         <button type="button" className="transfer-button primary" disabled={!available || empty || sending} onClick={() => send('paste')}>
-          Paste in PC app
+          Paste on PC
         </button>
         <button type="button" className="transfer-button" disabled={!available || empty || sending || tooLongToType} onClick={() => send('type')}>
-          Type it
+          Type on PC
         </button>
       </div>
       <OutgoingStatus outgoing={outgoing} onCancel={() => connection.transfers.cancel()} />
       <p className="transfer-hint">
-        <b>Paste in PC app</b> also presses Ctrl+V in the focused PC app. <b>Type it</b> types up to {MAX_TYPE_CHARS.toLocaleString()} characters
-        there; line breaks press Enter, which can send or submit.
+        <b>Paste on PC</b> also presses Ctrl+V in the app in front. <b>Type on PC</b> types up to {MAX_TYPE_CHARS.toLocaleString()} characters there;
+        line breaks press Enter, which can send or submit.
       </p>
     </div>
   )
@@ -285,7 +285,7 @@ function OutgoingStatus({ outgoing, onCancel }: { outgoing: Outgoing; onCancel: 
 
 const DONE: Record<TransferDelivery, string> = {
   clipboard: 'Copied to the PC clipboard.',
-  paste: 'Pasted in the PC app (and left on the PC clipboard).',
+  paste: 'Pasted on the PC (and left on its clipboard).',
   type: 'Typed on the PC.',
   lab: 'Saved on the PC.',
 }
@@ -325,7 +325,7 @@ function outgoingError(error: string, bytes?: number): string {
     case 'too_large':
       return `Too large to transfer${bytes ? ` (${formatBytes(bytes)})` : ''}: the limit is 256 KB of text.`
     case 'too_long_to_type':
-      return `Type it works for up to ${MAX_TYPE_CHARS.toLocaleString()} characters. Use Copy to PC or Paste in PC app for longer text.`
+      return `Type on PC works for up to ${MAX_TYPE_CHARS.toLocaleString()} characters. Use Copy to PC or Paste on PC for longer text.`
     case 'modifier_held':
     case 'elevated_target':
     case 'no_target':

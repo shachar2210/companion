@@ -3,6 +3,8 @@ import type { ConnectionSnapshot, HostConnection } from '../connection'
 import { SOURCES, THRESHOLDS, type DiagnosticSource, type Diagnostics, type DiagnosticsSnapshot } from '../diagnostics'
 import { transport } from '../environment'
 import { DEFAULT_SETTINGS, SETTING_RANGES, type Settings } from '../settings'
+import { phase, statusLabel, tone } from '../statusTone'
+import { ConnectionHelp } from './ConnectionHelp'
 
 interface SettingsSheetProps {
   settings: Settings
@@ -15,7 +17,6 @@ interface SettingsSheetProps {
 }
 
 export function SettingsSheet({ settings, snapshot, diagnostics, diagnosticsSnapshot, connection, onChange, onClose }: SettingsSheetProps) {
-  const [confirmForget, setConfirmForget] = useState(false)
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => onChange({ ...settings, [key]: value })
   const latency = snapshot.latency
 
@@ -66,18 +67,6 @@ export function SettingsSheet({ settings, snapshot, diagnostics, diagnosticsSnap
             <Slider label="Zone scroll speed" value={settings.scrollZoneSpeed} range={SETTING_RANGES.scrollZoneSpeed} onChange={(v) => set('scrollZoneSpeed', v)} />
           </>
         )}
-        <Segmented
-          label="Mouse buttons"
-          value={settings.mouseButtons}
-          options={[
-            ['compact', 'Compact'],
-            ['large', 'Large'],
-            ['hidden', 'Hidden'],
-          ]}
-          note={MOUSE_BUTTON_NOTES[settings.mouseButtons]}
-          onChange={(v) => set('mouseButtons', v)}
-        />
-
         <h3 className="sheet-section">Gestures</h3>
         <ul className="gesture-list">
           <li>
@@ -99,31 +88,20 @@ export function SettingsSheet({ settings, snapshot, diagnostics, diagnosticsSnap
           </li>
         </ul>
 
-        {snapshot.paired && (
-          <>
-            <h3 className="sheet-section">This PC</h3>
-            <p className="sheet-note">
-              {snapshot.knownHost ? `Paired with ${snapshot.knownHost}.` : 'Paired with this PC.'} This app remembers the pairing; the PC can remove it in
-              its Companion window (X).
-            </p>
-            {confirmForget ? (
-              <button
-                type="button"
-                className="danger-button"
-                onClick={() => {
-                  connection.forgetPairing()
-                  onClose()
-                }}
-              >
-                Tap again to forget this PC
-              </button>
-            ) : (
-              <button type="button" className="danger-button subtle" onClick={() => setConfirmForget(true)}>
-                Forget this PC
-              </button>
-            )}
-          </>
-        )}
+        <h3 className="sheet-section">Controls</h3>
+        <Segmented
+          label="Mouse buttons"
+          value={settings.mouseButtons}
+          options={[
+            ['compact', 'Compact'],
+            ['large', 'Large'],
+            ['hidden', 'Hidden'],
+          ]}
+          note={MOUSE_BUTTON_NOTES[settings.mouseButtons]}
+          onChange={(v) => set('mouseButtons', v)}
+        />
+
+        <ConnectionSection snapshot={snapshot} connection={connection} onClose={onClose} />
 
         <h3 className="sheet-section">Developer</h3>
         <label className="toggle">
@@ -145,13 +123,88 @@ export function SettingsSheet({ settings, snapshot, diagnostics, diagnosticsSnap
             : 'Round-trip time appears after the first ping (every 2 s while connected).'}
         </p>
         {settings.diagnostics && <DiagnosticsPanel snapshot={diagnosticsSnapshot} diagnostics={diagnostics} />}
-        <p className="sheet-note">{transport(location.protocol).description}</p>
 
         <button type="button" className="text-button" onClick={() => onChange(DEFAULT_SETTINGS)}>
           Reset to defaults
         </button>
       </section>
     </div>
+  )
+}
+
+/**
+ * Settings › Connection (M1.4): what the app is connected to and how, and the ways out of every stuck
+ * state: Try again, Pair again (which keeps the current pairing until the PC approves a new one), and
+ * Forget this PC. Always present, so recovery never depends on the card over the touchpad.
+ */
+function ConnectionSection({ snapshot, connection, onClose }: { snapshot: ConnectionSnapshot; connection: HostConnection; onClose: () => void }) {
+  const [confirmForget, setConfirmForget] = useState(false)
+  const current = phase(snapshot.status)
+  const link = transport(location.protocol)
+  const pairing = snapshot.status.kind === 'stopped' || current === 'approval' || snapshot.pairing !== null
+  const act = (action: () => void) => () => {
+    action()
+    onClose() // The card over the touchpad shows what happens next.
+  }
+  return (
+    <>
+      <h3 className="sheet-section">Connection</h3>
+      <dl className="facts">
+        <div>
+          <dt>Status</dt>
+          <dd>
+            <span className="status-dot" data-tone={tone(snapshot.status)} aria-hidden="true" /> {statusLabel(snapshot)}
+          </dd>
+        </div>
+        {snapshot.knownHost && (
+          <div>
+            <dt>PC</dt>
+            <dd>{snapshot.knownHost}</dd>
+          </div>
+        )}
+        <div>
+          <dt>Address</dt>
+          <dd className="facts-mono">{location.host}</dd>
+        </div>
+        <div>
+          <dt>Security</dt>
+          <dd>{link.secure ? 'Encrypted (HTTPS)' : 'Unencrypted (development)'}</dd>
+        </div>
+      </dl>
+      {!link.secure && (
+        <p className="sheet-note" data-tone="warn">
+          {link.description}
+        </p>
+      )}
+      <div className="sheet-buttons">
+        {(current === 'unreachable' || current === 'reconnecting') && (
+          <button type="button" className="sheet-button primary" onClick={act(() => connection.retryNow())}>
+            Try again
+          </button>
+        )}
+        {snapshot.paired && current !== 'ready' && !pairing && (
+          <button type="button" className="sheet-button" onClick={act(() => connection.requestPairing())}>
+            Pair again
+          </button>
+        )}
+      </div>
+      {current !== 'ready' && <ConnectionHelp />}
+      {snapshot.paired &&
+        (confirmForget ? (
+          <button type="button" className="danger-button" onClick={act(() => connection.forgetPairing())}>
+            Tap again to forget {snapshot.knownHost ?? 'this PC'}
+          </button>
+        ) : (
+          <button type="button" className="danger-button subtle" onClick={() => setConfirmForget(true)}>
+            Forget this PC
+          </button>
+        ))}
+      <p className="sheet-note">
+        {snapshot.paired
+          ? 'This app stays paired until you forget the PC here, or the PC removes it (X in its Companion window).'
+          : 'Not paired yet: use the QR code or the 8-digit code in the Companion window on your PC.'}
+      </p>
+    </>
   )
 }
 

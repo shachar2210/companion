@@ -63,8 +63,8 @@ The rule from the spec: **motion is lossy, button transitions are reliable, clea
                                                                               └─ InputLease ─▶ Ctrl+V / typing batches
 ```
 
-- **Explicit only.** Text moves when the user taps: Get PC clipboard, Copy to PC, Paste in PC app or
-  Type it. There is no clipboard listener and no background synchronization.
+- **Explicit only.** Text moves when the user taps: Get from PC, Copy to PC, Paste on PC or
+  Type on PC. There is no clipboard listener and no background synchronization.
 - **Never blocks input.** A session's receive loop only validates and assembles parts; clipboard
   calls run on the clipboard thread and typing runs in 64-character chunks through the dispatcher,
   whose lock is held per chunk, so pointer input and button releases interleave. Parts go one at a
@@ -93,7 +93,7 @@ The rule from the spec: **motion is lossy, button transitions are reliable, clea
 - **One message, one batch.** A key with its modifiers, a whole action, or an edit (Backspaces plus up
   to 64 characters) is one `SendInput` batch, so nothing stays down and nothing interleaves.
 - **Ordered with the touchpad.** Keyboard input is applied on the receive loop, like mouse input; the
-  dispatcher lock serializes it with Type it running on another thread.
+  dispatcher lock serializes it with Type on PC running on another thread.
 - **Held modifiers belong to the lease**, like mouse buttons, and are released on every end path.
 - **Refusals are reported** (`input.refused`, a code), never retried.
 - **Actions** are typed definitions from a closed set (`Core/Actions`), validated when parsed; the
@@ -131,7 +131,7 @@ decides. `InputDispatcher` serializes all injection behind one lock (SendInput i
 | Text sent to the PC is kept out of clipboard history (M1.1) | It may be a password from the phone; the user chose to send it, not to keep it in Win+V history or synced devices. | Owner may prefer history; one line to change. |
 | Keyboard input on the receive loop, one `SendInput` batch per message (M1.2) | Text, keys and clicks reach the PC in the order sent; a batch can't be interleaved and leaves nothing held. Batches stay ≤ 256 events. | — |
 | Pairing inside the app: the same ticket as a QR token or an 8-digit typed code (M1.3) | The Home Screen app has its own storage, and the Camera app opens Safari. A typed code works without a camera; 5 tries per ticket and approval on the PC keep it safe | QR scanning only, or a longer code |
-| A conservative service worker, HTTPS only (M1.3) | The installed app must open and say "PC unavailable" when the PC is off. Caching only the static shell, network-first, keeps secrets out and versions fresh | No service worker (Safari's error page) |
+| A conservative service worker, HTTPS only (M1.3) | The installed app must open and say it can't reach the PC when the PC is off. Caching only the static shell, network-first, keeps secrets out and versions fresh | No service worker (Safari's error page) |
 | The dock: modes and compact mouse buttons in one row (M1.3) | Touchpad first, every mode one tap away, one panel at a time; approved in the M1 plan | Separate rows; buttons in the status bar |
 | Typing as a reconciled line with edit contexts and answers (M1.2) | Safari reports the field's value reliably but not its event types (S2). Diffing the value against what was sent survives autocorrect and predictions. Contexts and answers keep a late correction from deleting text the phone never typed. | One Backspace per grapheme cluster until S3 measures the Windows apps. |
 | Get, then Copy (two taps) on the phone (M1.1) | Safari allows clipboard writes only inside a tap; fetching inside the same tap needs `ClipboardItem` with a promise, which is less predictable. | A one-tap "Get and copy" later. |
@@ -149,4 +149,4 @@ decides. `InputDispatcher` serializes all injection behind one lock (SendInput i
 | UIPI / secure desktop | Injected input cannot reach elevated windows, UAC prompts or the lock screen | Try Task Manager, UAC prompt | Documented; untested |
 | Instant tap-drag press placement | The drag press must not become a double click, and should land on the tapped item | Opt-in real-Windows test; checklist §2b | Planner unit-tested. The real-Windows test passes on the dev PC (125%, one monitor; rectangles not DPI-scaled). Works on the owner's iPhone, except in apps that count clicks themselves: Chrome's address bar may select by word. Multiple monitors untested |
 | Trusted HTTPS for a LAN device | Needed for Clipboard API, WebCrypto, PWA features and confidentiality | Spike (see HTTPS doc) | Personal use solved in S1: a free dynv6 hostname and a Let's Encrypt certificate, HTTPS/WSS verified on the owner's iPhone ([s1-https.md](s1-https.md)). M1.0a gating and M1.1 text transfer build on it. Approach for distribution open |
-| Clipboard and paste behavior in real apps | Paste and Type it must work in common apps; privacy markers vary by app | iPhone checklist §8d; opt-in manual checks | Adapter tested against a real Windows clipboard in an isolated window station (round trip, markers, busy, oversized). Paste/typing batches unit-tested. Both transfer directions verified on the owner's iPhone (2026-11-03) |
+| Clipboard and paste behavior in real apps | Paste and Type on PC must work in common apps; privacy markers vary by app | iPhone checklist §8d; opt-in manual checks | Adapter tested against a real Windows clipboard in an isolated window station (round trip, markers, busy, oversized). Paste/typing batches unit-tested. Both transfer directions verified on the owner's iPhone (2026-11-03) |

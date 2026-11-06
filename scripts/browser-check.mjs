@@ -416,9 +416,11 @@ try {
     await tapText('Enter code')
     await cdp('Input.insertText', { text: wrong })
     await tapText('Pair')
-    await until(`${overlayTitle} === 'That code didn’t work'`, 'the wrong-code message')
+    await until(`${overlayTitle} === 'That code doesn’t match'`, 'the wrong-code message')
     if (host.output().slice(mark).includes('Pairing request from')) throw new Error('a wrong code must not reach the approval prompt')
-    pass('a wrong code is refused before any approval prompt, and the app says so')
+    if (await evaluate("document.querySelector('.pair-code-input')?.value") !== wrong.slice(0, 4) + ' ' + wrong.slice(4)) throw new Error('a mistyped code should stay in the field to correct')
+    await screenshot('1d-wrong-code.png')
+    pass('a wrong code is refused before any approval prompt; the app says it doesn’t match and keeps it to correct (M1.4)')
 
     // 3. The QR code in the PC console, read by the app's own camera view (a stand-in camera shows it).
     mark = host.output().length
@@ -481,6 +483,41 @@ try {
     const after = await devicesNow()
     if (after.length !== listed.length) throw new Error(`the device list changed from ${listed.length} to ${after.length} entries`)
     pass(`a QR link opened by an app that is already paired signs in and adds no device record (${after.length} trusted, names: ${after.map((l) => l.trim().replace(/^\d+\. /, '').split('   ')[0]).join(', ')})`)
+
+    // 5. M1.4: a code that was already used says so, here and in the PC console, and clears the field.
+    mark = host.output().length
+    host.press('p')
+    const [, spent] = await host.waitFor((o) => /Enter code\):\s+(\d{4} \d{4})/.exec(o.slice(mark)), 'a pairing code to use up')
+    await cdp('Page.navigate', { url: `${host.baseUrl}/` })
+    await until(`${statusText}.startsWith('Connected')`, 'the paired app')
+    const usedUp = await evaluate(`(async () => {
+      const socket = new WebSocket(location.origin.replace('http', 'ws') + '/ws')
+      await new Promise((resolve) => socket.addEventListener('open', resolve, { once: true }))
+      socket.send(JSON.stringify({ v: 1, type: 'pair.request', code: ${JSON.stringify(spent.replace(' ', ''))}, deviceName: 'Other phone' }))
+      return new Promise((resolve) => socket.addEventListener('message', (e) => resolve(JSON.parse(e.data).type), { once: true }))
+    })()`)
+    if (usedUp !== 'pair.pending') throw new Error(`another phone should have redeemed the code, got ${usedUp}`)
+    host.press('n') // The PC declines that other phone; the code is used up either way.
+    await freshInstall()
+    await tapText('Enter code')
+    await cdp('Input.insertText', { text: spent.replace(' ', '') })
+    await tapText('Pair')
+    await until(`${overlayTitle} === 'This code was already used'`, 'the used-code message')
+    await until("document.querySelector('.pair-code-input')?.value === ''", 'the field cleared for a new code')
+    await host.waitFor((o) => o.slice(mark).includes('A phone tried a pairing code that was already used. Press P for a new one.'), 'the PC console to say so too')
+    await screenshot('1e-used-code.png')
+    pass('a used code: the app says it was already used and to press P on the PC, clears the field, and the PC console says the same (M1.4)')
+
+    // The steps below expect a paired app: pair again with a fresh code, from the same card.
+    mark = host.output().length
+    host.press('p')
+    const [, fresh] = await host.waitFor((o) => /Enter code\):\s+(\d{4} \d{4})/.exec(o.slice(mark)), 'a fresh pairing code')
+    await evaluate("document.querySelector('.pair-code-input').focus()")
+    await cdp('Input.insertText', { text: fresh.replace(' ', '') })
+    await tapText('Pair')
+    await host.waitFor((o) => o.slice(mark).includes('(typed the pairing code)'), 'the approval prompt')
+    host.press('y')
+    await until(`${statusText}.startsWith('Connected')`, 'paired again')
   }
 
   step('Reload reconnects with the stored credential')
@@ -490,10 +527,14 @@ try {
   await sleep(300)
   await screenshot('6-settings.png')
   const sections = await evaluate("[...document.querySelectorAll('.sheet-section')].map((h) => h.textContent)")
-  if (!['Touchpad', 'Gestures', 'This PC', 'Developer'].every((s) => sections.includes(s)) || !(await evaluate("document.querySelectorAll('.gesture-list li').length >= 4"))) {
-    throw new Error(`Settings should hold the gestures and the developer details, got sections ${sections.join(', ')}`)
+  if (sections.join(',') !== 'Touchpad,Gestures,Controls,Connection,Developer' || !(await evaluate("document.querySelectorAll('.gesture-list li').length >= 4"))) {
+    throw new Error(`Settings should be Touchpad, Gestures, Controls, Connection, Developer; got ${sections.join(', ')}`)
   }
-  pass('reconnected without pairing again; Settings holds the gesture help, this PC and the developer details')
+  const facts = await evaluate("[...document.querySelectorAll('.facts dt')].map((d) => d.textContent).join(',')")
+  if (facts !== 'Status,PC,Address,Security' || !(await evaluate("[...document.querySelectorAll('.sheet button')].some((b) => b.textContent.trim() === 'Forget this PC')"))) {
+    throw new Error(`Settings › Connection should show status, PC, address and security, and Forget this PC; got ${facts}`)
+  }
+  pass('reconnected without pairing again; Settings: Touchpad, Gestures, Controls, Connection (status, PC, address, security, Forget this PC) and Developer')
 
   step('Diagnostics')
   await evaluate("[...document.querySelectorAll('.toggle')].find((t) => t.textContent.startsWith('Diagnostics')).querySelector('input').click()")
@@ -543,20 +584,20 @@ try {
     await host.waitFor((o) => o.includes(`[dry-run] PC clipboard set (${canary.split('\n').length - 1 + canary.length} characters)`), 'the text on the (dry-run) PC clipboard')
     pass('Copy to PC: Hebrew, emoji, quotes and line breaks reach the PC clipboard (CR LF line breaks)')
 
-    await clickInSheet('Paste in PC app')
-    await done('Pasted in the PC app')
+    await clickInSheet('Paste on PC')
+    await done('Pasted on the PC')
     await host.waitFor((o) => o.includes('[dry-run] paste (Ctrl+V)'), 'Ctrl+V on the PC')
-    await clickInSheet('Type it')
+    await clickInSheet('Type on PC')
     await done('Typed on the PC.')
     await host.waitFor((o) => o.includes('[dry-run] typed '), 'typing on the PC')
     await screenshot('8-transfer-to-pc.png')
-    pass('Paste in PC app presses Ctrl+V; Type it types; each is its own explicit button')
+    pass('Paste on PC presses Ctrl+V; Type on PC types; each is its own explicit button')
 
     await clickInSheet('From PC')
-    await clickInSheet('Get PC clipboard')
+    await clickInSheet('Get from PC')
     await until(`document.querySelector('.transfer-text')?.textContent === ${JSON.stringify(canary)}`, 'the PC clipboard text on the phone')
     if ((await evaluate("document.querySelector('.transfer-text').innerHTML")).includes('<b>')) throw new Error('received text was rendered as HTML')
-    await clickInSheet('Copy', { gesture: true })
+    await clickInSheet('Copy to iPhone', { gesture: true })
     await done('Copied. You can paste it anywhere')
     const copied = await evaluate('window.__phoneClipboard')
     if (copied !== canary) throw new Error(`the phone clipboard holds ${JSON.stringify(copied)}`)
@@ -564,7 +605,7 @@ try {
     await colorScheme('dark')
     await screenshot('10-transfer-from-pc-dark.png')
     await colorScheme('light')
-    pass('Get PC clipboard shows the exact text as plain text (no HTML); Copy puts it on the phone clipboard')
+    pass('Get from PC shows the exact text as plain text (no HTML); Copy to iPhone puts it on the phone clipboard')
 
     const url = 'https://example.com/path?q=1&x=%D7%90'
     await clickInSheet('To PC')
@@ -574,7 +615,7 @@ try {
     await clickInSheet('Copy to PC')
     await done('Copied to the PC clipboard.')
     await clickInSheet('From PC')
-    await clickInSheet('Get PC clipboard')
+    await clickInSheet('Get from PC')
     await until(`document.querySelector('.transfer-sheet a')?.href === ${JSON.stringify(url)}`, 'an Open link for the URL')
     const link = await evaluate("(() => { const a = document.querySelector('.transfer-sheet a'); return { target: a.target, rel: a.rel } })()")
     if (link.target !== '_blank' || !link.rel.includes('noopener')) throw new Error(`unsafe link ${JSON.stringify(link)}`)
@@ -618,18 +659,18 @@ try {
     await tapAt("document.querySelector('.actions-toggle')")
     await until("document.querySelector('.actions-panel') !== null && document.querySelector('.actions-toggle').getAttribute('aria-expanded') === 'true'", 'the Actions panel above the dock')
     const tabs = await evaluate("[...document.querySelectorAll('.actions-panel .keyboard-more-tab')].map((b) => b.textContent.trim())")
-    const quick = await evaluate("[...document.querySelectorAll('.actions-panel .keyboard-more-grid[data-page=\"quick\"] button')].map((b) => b.textContent.trim())")
-    if (tabs.join(',') !== 'Quick,Shortcuts,Keys,F1–F12,Media' || quick.join(',') !== 'Copy,Paste,Undo,Select all,Switch app,Desktop') {
+    const quick = await evaluate("[...document.querySelectorAll('.actions-panel .keyboard-more-grid[data-page=\"quick\"] button')].map((b) => b.querySelector('.more-label').textContent + ' ' + b.querySelector('.more-hint').textContent)")
+    if (tabs.join(',') !== 'Quick,Shortcuts,Keys,F1–F12,Media' || quick.join(',') !== 'Copy Ctrl+C,Paste Ctrl+V,Undo Ctrl+Z,Select all Ctrl+A,Switch app Alt+Tab,Desktop Win+D') {
       throw new Error(`unexpected Actions panel: tabs ${tabs.join(', ')}; quick ${quick.join(', ')}`)
     }
     await sleep(300) // The panel's entrance.
     await screenshot('14b-actions.png')
     if (tls) {
       const mark = host.output().length
-      await tapAt("[...document.querySelectorAll('.actions-panel .keyboard-more-grid button')].find((b) => b.textContent.trim() === 'Copy')")
+      await tapAt("[...document.querySelectorAll('.actions-panel .keyboard-more-grid button')].find((b) => b.querySelector('.more-label')?.textContent === 'Copy')")
       await host.waitFor((o) => o.slice(mark).includes('[dry-run] keyboard: 1 shortcut(s), 1 key press(es)'), 'Copy on the PC')
       if (await evaluate("document.activeElement?.tagName === 'TEXTAREA' || document.activeElement?.tagName === 'INPUT'")) throw new Error('Actions must not open the keyboard')
-      pass('the dock opens Actions without the keyboard: the Quick page first (Copy, Paste, Undo, Select all, Switch app, Desktop), then the library; Copy reaches the PC')
+      pass('the dock opens Actions without the keyboard: the Quick page first, each with the keys it presses on the PC (Copy · Ctrl+C …), then the library; Copy reaches the PC')
     } else {
       if (!(await evaluate("document.querySelector('.actions-note')?.textContent.includes('HTTPS') && [...document.querySelectorAll('.actions-panel .more-key')].every((b) => b.disabled)"))) {
         throw new Error('over HTTP the Actions panel must say it needs HTTPS and disable every action')
@@ -1005,12 +1046,38 @@ try {
     await Promise.race([host.exited, sleep(5000)])
     await cdp('Page.reload', {})
     await until("document.querySelector('meta[name=\"companion-served\"][content=\"offline\"]') !== null", 'the cached app, marked offline')
-    await until(`${overlayHeading} === 'PC unavailable'`, 'the app to say the PC is unavailable', 30000)
+    await until(`${overlayHeading}?.startsWith('Can’t reach')`, 'the app to say it can’t reach the PC', 30000)
     await screenshot('19-pc-unavailable.png')
-    pass('with the PC off, the installed app still opens from its cache and says the PC is unavailable (it keeps retrying)')
+    pass('with the PC off, the installed app still opens from its cache and says it can’t reach the PC (it keeps retrying)')
   } else {
     if (await evaluate("navigator.serviceWorker?.controller ?? null") !== null) throw new Error('the development transport must not get a service worker')
     pass('over HTTP no service worker is registered (development transport)')
+    host.press('q') // The PC goes away while the app is open.
+    hostQuit = true
+    await Promise.race([host.exited, sleep(5000)])
+    await until(`${overlayHeading}?.startsWith('Can’t reach')`, 'the app to say it can’t reach the PC', 30000)
+  }
+
+  step('M1.4: the PC can’t be reached: a clear card with Try again, Pair again and the checklist')
+  {
+    const buttons = await evaluate("[...document.querySelectorAll('.overlay button')].map((b) => b.textContent.trim())")
+    if (!buttons.includes('Try again') || !buttons.includes('Pair again')) throw new Error(`the unreachable card should offer Try again and Pair again, got ${buttons.join(', ')}`)
+    if (await evaluate("document.querySelector('.overlay .overlay-spinner') !== null")) throw new Error('the unreachable card must not look like an endless Connecting spinner')
+    await evaluate("document.querySelector('.overlay .connection-help summary').click()")
+    const help = await evaluate("document.querySelector('.overlay .connection-help').textContent")
+    // DNS matters only for a name (HTTPS); the development transport uses the PC's IP address.
+    if (!help.includes('same Wi-Fi') || help.includes('DNS rebinding protection') !== Boolean(tls)) throw new Error(`the checklist should cover Wi-Fi${tls ? ' and DNS' : ' (and no DNS advice for an IP address)'}: ${help}`)
+    await screenshot('20-unreachable-help.png')
+    await evaluate("[...document.querySelectorAll('.overlay button')].find((b) => b.textContent.trim() === 'Try again').click()")
+    await until(`${overlayHeading}?.startsWith('Connecting') || ${overlayHeading}?.startsWith('Can’t reach')`, 'Try again to start over')
+    await until(`${overlayHeading}?.startsWith('Can’t reach')`, 'the card to come back while the PC is still off', 30000)
+    await evaluate("[...document.querySelectorAll('.overlay button')].find((b) => b.textContent.trim() === 'Pair again').click()")
+    await until(`${overlayHeading} === 'Pair again'`, 'the pairing choices')
+    const choices = await evaluate("[...document.querySelectorAll('.overlay button')].map((b) => b.textContent.trim())")
+    if (!choices.includes('Enter code') || !choices.includes('Use the current pairing')) throw new Error(`Pair again should offer the ways to pair and the current pairing, got ${choices.join(', ')}`)
+    if (!(await evaluate("localStorage.getItem('companion.device.v1') !== null"))) throw new Error('Pair again must keep the current credential until a new pairing is approved')
+    await screenshot('21-pair-again.png')
+    pass(`no endless spinner: Can’t reach <PC> with Try again, Pair again (the credential stays) and a checklist that covers Wi-Fi${tls ? ' and DNS' : ''}`)
   }
 
   console.log(`\nBrowser check passed (Chromium ${browserPath.includes('msedge') ? 'Edge' : 'Chrome'}). Screenshots: ${outDir}`)

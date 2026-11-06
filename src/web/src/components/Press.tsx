@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import type { KeyboardController } from '../keyboardController'
-import type { MoreItem } from '../keyboardUi'
+import { shortcutHint, type MoreItem } from '../keyboardUi'
 import type { KeyName } from '../keys'
 import { useRepeatingKey } from '../usePress'
 
@@ -52,14 +52,29 @@ export function KeyButton(props: { keyName: KeyName; label: string; name: string
 }
 
 
-/** One item of the action library: a key (repeating where it makes sense) or a catalog shortcut. */
-export function MoreButton({ item, keyboard, disabled }: { item: MoreItem; keyboard: KeyboardController; disabled: boolean }) {
+/**
+ * One item of the action library: a key (repeating where it makes sense) or a catalog shortcut. With
+ * `hint`, a shortcut shows the keys it presses on the PC under its name (M1.4: "Copy · Ctrl+C" is
+ * plainly a PC action, unlike Transfer's Copy to iPhone).
+ */
+export function MoreButton({ item, keyboard, disabled, hint = false }: { item: MoreItem; keyboard: KeyboardController; disabled: boolean; hint?: boolean }) {
   if (item.kind === 'key') {
     return <KeyButton keyName={item.key} label={item.label} name={item.label} repeat={item.repeat} keyboard={keyboard} disabled={disabled} className="more-key" />
   }
+  const shortcut = hint ? shortcutHint(item.entry.action) : null
   return (
-    <Press className="more-key more-action" label={item.entry.label} disabled={disabled} onDown={() => keyboard.runAction(item.entry.action)}>
-      {item.label}
+    <Press
+      className={shortcut ? 'more-key more-action has-hint' : 'more-key more-action'}
+      label={shortcut ? `${item.entry.label}, ${shortcut}` : item.entry.label}
+      disabled={disabled}
+      onDown={() => keyboard.runAction(item.entry.action)}
+    >
+      <span className="more-label">{item.label}</span>
+      {shortcut && (
+        <small className="more-hint" aria-hidden="true">
+          {shortcut}
+        </small>
+      )}
     </Press>
   )
 }

@@ -49,3 +49,8 @@ export function deviceNameFromUserAgent(userAgent: string, maxTouchPoints = 0): 
   if (/Windows/.test(userAgent)) return 'Windows browser'
   return 'Phone browser'
 }
+
+/** Reached by a name (HTTPS), not by an IP address (the development transport): DNS can be the problem. */
+export function usesDns(hostname: string): boolean {
+  return hostname !== '' && hostname !== 'localhost' && !/^[\d.]+$/.test(hostname) && !hostname.includes(':') && !hostname.startsWith('[')
+}

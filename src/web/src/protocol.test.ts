@@ -10,10 +10,12 @@ import {
   MAX_TYPE_CHARS,
   MAX_PAIRING_CODE_ATTEMPTS,
   PAIRING_CODE_DIGITS,
+  PAIRING_REFUSALS,
   PART_TEXT_BYTES,
   PROTOCOL_VERSION,
   TRANSFER_IDLE_TIMEOUT_MS,
   encodeClientMessage,
+  pairingRefusal,
   parseHostMessage,
   type ClientMessage,
 } from './protocol'
@@ -33,6 +35,13 @@ describe('protocol v1 contract (src/shared/protocol/fixtures/protocol-v1.json)',
   it('agrees on the pairing code', () => {
     expect(PAIRING_CODE_DIGITS).toBe(fixtures.pairing.codeDigits)
     expect(MAX_PAIRING_CODE_ATTEMPTS).toBe(fixtures.pairing.maxCodeAttempts)
+  })
+
+  it('reads why a pairing code was refused from the close reason, and nothing from an older host (M1.4)', () => {
+    expect([...PAIRING_REFUSALS]).toEqual(fixtures.pairing.refusals.names)
+    for (const example of fixtures.pairing.refusals.examples) expect(pairingRefusal(example.reason)).toBe(example.refusal)
+    expect(pairingRefusal(undefined)).toBeNull()
+    expect(pairingRefusal('__proto__: x')).toBeNull()
   })
 
   it('agrees on the per-message limits the host enforces', () => {
