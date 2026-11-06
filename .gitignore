@@ -20,7 +20,17 @@ src/host/Companion.Host/wwwroot/
 *.key
 *.pfx
 *.p12
+*.crt
+*.cer
 *.dpapi
+*.unreadable
+.env
+.env.*
+
+# Companion state and logs (they live in %LOCALAPPDATA%Companion; never copy them here)
+desktop.json
+renewal.json
+*.log
 
 # OS / editors
 .DS_Store
@@ -28,5 +38,5 @@ Thumbs.db
 .idea/
 *.swp
 
-# Portable desktop build (npm run publish:desktop)
+# Portable desktop build and release ZIPs (npm run publish:desktop, npm run package:release)
 dist/

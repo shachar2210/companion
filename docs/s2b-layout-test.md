@@ -84,7 +84,7 @@ A re-run of this page now checks the fix too, because the page uses the app's ow
 
 ## On the iPhone (about 5–10 minutes)
 
-1. In Safari, open `https://companion-example.dynv6.net:47615/?lab=layout`.
+1. In Safari, open `https://<name>.dynv6.net:47615/?lab=layout`.
    - You should see **Connected** and **HTTPS**, the touchpad, and a dashed **Layout test · S2b · dev
      only** panel.
    - Hold the phone in portrait, and keep your keyboard settings as you normally use them.

@@ -8,14 +8,16 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "npm run build --workspace src/web && node scripts/dotnet.mjs build Companion.slnx",
-    "test": "npm run test:host && npm run test:web",
+    "test": "npm run test:host && npm run test:web && npm run test:scripts",
     "test:host": "node scripts/dotnet.mjs test --solution Companion.slnx",
     "test:web": "npm run typecheck --workspace src/web && npm run lint --workspace src/web && npm run test --workspace src/web",
+    "test:scripts": "node --test \"scripts/*.test.mjs\"",
     "smoke": "node scripts/smoke.mjs",
     "check:browser": "node scripts/browser-check.mjs",
     "web:dev": "npm run dev --workspace src/web",
     "publish:desktop": "node scripts/publish-desktop.mjs",
-    "measure:idle": "node scripts/measure-idle.mjs"
+    "measure:idle": "node scripts/measure-idle.mjs",
+    "package:release": "node scripts/package-release.mjs"
   },
   "engines": {
     "node": ">=22.12"

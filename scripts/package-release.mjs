@@ -1,0 +1,102 @@
+// Builds the portable release ZIP for other Windows PCs (M1.7): Companion-<version>-win-x64.zip.
+//
+// Usage: npm run package:release [-- --out <dir>]
+//   Default: dist/release (ignored by Git). Never dist/companion, where a copy may be running.
+//
+// Steps: publish the self-contained app with the phone's web app (publish-desktop.mjs, deterministic build),
+// add README.txt and the third-party notices, check the folder (release-check.mjs: no keys, certificates,
+// settings, logs or build-machine details), zip it, and write the ZIP's SHA-256. Nothing is uploaded or signed.
+import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { homedir, userInfo } from 'node:os'
+import { basename, join, resolve } from 'node:path'
+import { root } from './dotnet.mjs'
+import { checkRelease } from './release-check.mjs'
+
+const arg = (name) => {
+  const i = process.argv.indexOf(name)
+  return i > 0 ? process.argv[i + 1] : null
+}
+
+const version = /<Version>([^<]+)<\/Version>/.exec(readFileSync(join(root, 'Directory.Build.props'), 'utf8'))?.[1]
+if (!version) throw new Error('no <Version> in Directory.Build.props')
+const name = `Companion-${version}-win-x64`
+const out = resolve(arg('--out') ?? join(root, 'dist', 'release'))
+if (resolve(out) === resolve(join(root, 'dist', 'companion'))) throw new Error('dist/companion may hold a running copy: choose another --out')
+const folder = join(out, name)
+const zip = join(out, `${name}.zip`)
+
+const run = (command, args, options = {}) => {
+  console.log(`> ${command} ${args.join(' ')}`)
+  const result = spawnSync(command, args, { stdio: 'inherit', cwd: root, ...options })
+  if (result.status !== 0) process.exit(result.status ?? 1)
+}
+
+rmSync(folder, { recursive: true, force: true })
+rmSync(zip, { force: true })
+mkdirSync(out, { recursive: true })
+
+// 1. The app (self-contained, deterministic paths, English resources only) and the phone's web app.
+run(process.execPath, [join(root, 'scripts', 'publish-desktop.mjs'), '--out', folder, '--release'])
+
+// 2. README.txt and the notices.
+const commit = spawnSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim() || 'unknown'
+writeFileSync(join(folder, 'README.txt'), readFileSync(join(root, 'docs', 'release', 'README.txt'), 'utf8')
+  .replaceAll('{{VERSION}}', version)
+  .replaceAll('{{COMMIT}}', commit))
+
+const notices = [readFileSync(join(root, 'THIRD-PARTY-NOTICES.md'), 'utf8')]
+const licenseOf = (label, ...candidates) => {
+  const file = candidates.find((c) => c && existsSync(c))
+  if (!file) throw new Error(`license text for ${label} not found (looked in ${candidates.join(', ')})`)
+  notices.push(`\n\n======== ${label} ========\n\n${readFileSync(file, 'utf8').trim()}\n`)
+}
+
+const nuget = process.env.NUGET_PACKAGES ?? join(homedir(), '.nuget', 'packages')
+const runtimePack = (id) => {
+  const dir = join(nuget, id)
+  const versions = existsSync(dir) ? readdirSync(dir).filter((v) => v.startsWith('10.')).sort() : []
+  return versions.length ? join(dir, versions.at(-1)) : null
+}
+
+const netRuntime = runtimePack('microsoft.netcore.app.runtime.win-x64')
+const desktopRuntime = runtimePack('microsoft.windowsdesktop.app.runtime.win-x64')
+const aspnetRuntime = runtimePack('microsoft.aspnetcore.app.runtime.win-x64')
+licenseOf('.NET (runtime, MIT)', netRuntime && join(netRuntime, 'LICENSE.TXT'))
+licenseOf('.NET third-party notices', netRuntime && join(netRuntime, 'THIRD-PARTY-NOTICES.TXT'))
+licenseOf('Windows Desktop runtime (Windows Forms, WPF; MIT)', desktopRuntime && join(desktopRuntime, 'LICENSE'), desktopRuntime && join(desktopRuntime, 'LICENSE.TXT'))
+licenseOf('ASP.NET Core runtime (MIT) third-party notices', aspnetRuntime && join(aspnetRuntime, 'THIRD-PARTY-NOTICES.TXT'), aspnetRuntime && join(aspnetRuntime, 'LICENSE.TXT'))
+licenseOf('QRCoder (MIT)', join(nuget, 'qrcoder', '1.8.1', 'LICENSE.txt'))
+licenseOf('React (MIT)', join(root, 'node_modules', 'react', 'LICENSE'))
+licenseOf('React DOM (MIT)', join(root, 'node_modules', 'react-dom', 'LICENSE'))
+licenseOf('scheduler (MIT)', join(root, 'node_modules', 'scheduler', 'LICENSE'))
+licenseOf('jsQR (Apache License 2.0)', join(root, 'node_modules', 'jsqr', 'LICENSE'))
+writeFileSync(join(folder, 'THIRD-PARTY-NOTICES.txt'), notices.join(''))
+if (existsSync(join(root, 'LICENSE'))) {
+  copyFileSync(join(root, 'LICENSE'), join(folder, 'LICENSE.txt'))
+} else {
+  console.warn('\n! No LICENSE file in the repository: choose the project\'s license before publishing (docs/release-checklist.md).')
+}
+
+// 3. Check before anything is zipped. The packager's own user name and e-mail are looked for too (never stored).
+const email = spawnSync('git', ['config', 'user.email'], { cwd: root, encoding: 'utf8' }).stdout.trim()
+const personal = [userInfo().username, email, basename(homedir())].filter((p) => p && p.length >= 3 && !['user', 'admin'].includes(p.toLowerCase()))
+const problems = checkRelease(folder, { personal })
+if (problems.length > 0) {
+  console.error(`\nThe release folder isn't clean:\n  ${problems.join('\n  ')}`)
+  process.exit(1)
+}
+
+// 4. The ZIP (one top-level folder) and its SHA-256.
+run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Compress-Archive -LiteralPath '${folder}' -DestinationPath '${zip}' -CompressionLevel Optimal`])
+const sha256 = createHash('sha256').update(readFileSync(zip)).digest('hex')
+writeFileSync(`${zip}.sha256`, `${sha256}  ${basename(zip)}\n`)
+
+const mb = (bytes) => `${(bytes / 1024 / 1024).toFixed(0)} MB`
+const size = (dir) => readdirSync(dir, { withFileTypes: true }).reduce((sum, e) => sum + (e.isDirectory() ? size(join(dir, e.name)) : statSync(join(dir, e.name)).size), 0)
+console.log(`\nRelease ${version} (${commit}), checked: no keys, certificates, settings, logs or build-machine details.`)
+console.log(`  Folder: ${folder} (${mb(size(folder))})`)
+console.log(`  ZIP:    ${zip} (${mb(statSync(zip).size)})`)
+console.log(`  SHA-256 ${sha256}`)
+console.log('Not signed and not uploaded. See docs/release-checklist.md before publishing.')

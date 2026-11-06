@@ -1,8 +1,10 @@
 // Checks the published desktop app and measures what Companion costs while it waits (M1.6). Read-only
 // for the owner's setup: loopback only, dry-run input, a throwaway state folder, nothing paired for real.
 //
-// Usage: npm run measure:idle [-- --app <folder with Companion.exe>] [--seconds 60]
+// Usage: npm run measure:idle [-- --app <folder with Companion.exe>] [--seconds 60] [--skip-handoff] [--skip-phone]
 //   --app defaults to dist/companion (npm run publish:desktop). Without it, only part 2 runs.
+//   --skip-handoff: don't check the second launch (it opens the first copy's window on this desktop).
+//   --skip-phone: only the desktop app (part 1).
 //
 // 1. The desktop app (Companion.exe --background --dry-run, on 127.0.0.1, with the S1 certificate when
 //    present): it starts without a window, serves the built phone app (no Vite server), refuses a second
@@ -97,11 +99,15 @@ if (existsSync(exe)) {
     if ((await get(base, hostName, script)).status !== 200) throw new Error(`the app's script ${script} is not served`)
     console.log(`  ✓ started without a window and serves the built phone app (${script}) over ${tls ? `HTTPS for ${hostName}` : 'HTTP (no S1 certificate here)'}`)
 
-    const second = spawn(exe, args, { stdio: 'ignore' })
-    const code = await Promise.race([new Promise((resolve) => second.on('exit', resolve)), sleep(15000).then(() => 'still running')])
-    if (code !== 0) throw new Error(`a second launch should hand over to the first and exit (got ${code})`)
-    if ((await get(base, hostName, '/')).status !== 200) throw new Error('the first copy should keep running')
-    console.log('  ✓ a second launch handed over to the first copy and exited; the first kept serving')
+    if (process.argv.includes('--skip-handoff')) {
+      console.log('  (second launch not checked: --skip-handoff)')
+    } else {
+      const second = spawn(exe, args, { stdio: 'ignore' })
+      const code = await Promise.race([new Promise((resolve) => second.on('exit', resolve)), sleep(15000).then(() => 'still running')])
+      if (code !== 0) throw new Error(`a second launch should hand over to the first and exit (got ${code})`)
+      if ((await get(base, hostName, '/')).status !== 200) throw new Error('the first copy should keep running')
+      console.log('  ✓ a second launch handed over to the first copy and exited; the first kept serving')
+    }
 
     await measure(child.pid, 'idle, no phone')
   } finally {
@@ -114,6 +120,7 @@ if (existsSync(exe)) {
 }
 
 // ---- 2. One connected phone (the same host, in the console, over loopback)
+if (process.argv.includes('--skip-phone')) process.exit(0)
 console.log('\n▶ One connected phone (console host, dry run, loopback)')
 buildAll()
 const host = await startDryRunHost()

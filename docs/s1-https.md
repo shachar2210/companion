@@ -133,7 +133,7 @@ provider, a fake HTTP handler and a fake resolver. No test reaches dynv6 or chan
 
 | Line | Meaning |
 |---|---|
-| `DNS  companion-example.dynv6.net points to this PC (…)` | Nothing to do |
+| `DNS  <name>.dynv6.net points to this PC (…)` | Nothing to do |
 | `DNS  updated … on dynv6: old → new (this PC)` | Changed; then `DNS: … now resolves to this PC: phones can connect` |
 | `DNS: … already has … ; waiting for DNS caches` | dynv6 is right; resolvers lag (TTL 60 s) |
 | `DNS  not updating …: this PC isn't verified on an approved network` | Unknown or unapproved network: nothing sent |

@@ -14,6 +14,8 @@ import { join, resolve } from 'node:path'
 import { resolveDotnet, root } from './dotnet.mjs'
 
 const outIndex = process.argv.indexOf('--out')
+// --release (package-release.mjs): a deterministic build, without paths from this machine in the binaries.
+const release = process.argv.includes('--release')
 const out = resolve(outIndex > 0 ? process.argv[outIndex + 1] : join(root, 'dist', 'companion'))
 const isolated = process.env.COMPANION_CHECK_ARTIFACTS ? resolve(process.env.COMPANION_CHECK_ARTIFACTS) : null
 
@@ -28,6 +30,9 @@ run(dotnet, [
   'publish', 'src/host/Companion.Desktop',
   '-c', 'Release', '-r', 'win-x64', '--self-contained', 'true',
   '-p:DebugType=none', '-p:GenerateDocumentationFile=false',
+  // English resources only (the UI is English): no translated framework resource folders.
+  '-p:SatelliteResourceLanguages=en',
+  ...(release ? ['-p:ContinuousIntegrationBuild=true', '-p:Deterministic=true'] : []),
   '-o', out,
   ...(isolated ? ['--artifacts-path', isolated] : []),
   '-nologo', '-v', 'q',

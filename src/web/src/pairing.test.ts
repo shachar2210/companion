@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { formatPairingCode, parsePairingCode, parsePairingLink } from './pairing'
 
-const ORIGIN = 'https://companion-example.dynv6.net:47615'
+const ORIGIN = 'https://pc-example.dynv6.net:47615'
 const TOKEN = 'q3Jx9Vb2LmT0yKf8Hc1sZw'
 
 describe('the typed pairing code', () => {
@@ -34,8 +34,8 @@ describe('a scanned QR code', () => {
     for (const link of [
       `https://other.dynv6.net:47615/#pair=${TOKEN}`,
       `https://192.168.1.21:47615/#pair=${TOKEN}`,
-      `https://companion-example.dynv6.net:47616/#pair=${TOKEN}`,
-      `http://companion-example.dynv6.net:47615/#pair=${TOKEN}`,
+      `https://pc-example.dynv6.net:47616/#pair=${TOKEN}`,
+      `http://pc-example.dynv6.net:47615/#pair=${TOKEN}`,
     ]) {
       expect(parsePairingLink(link, ORIGIN), link).toEqual({ ok: false, reason: 'other-pc' })
     }

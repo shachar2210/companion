@@ -44,7 +44,7 @@ describe('the connection phase and status label (M1.4)', () => {
   })
 
   it('offers the DNS advice only when the page was reached by name', () => {
-    expect(usesDns('companion-example.dynv6.net')).toBe(true)
+    expect(usesDns('pc-example.dynv6.net')).toBe(true)
     expect(usesDns('192.168.1.21')).toBe(false)
     expect(usesDns('127.0.0.1')).toBe(false)
     expect(usesDns('localhost')).toBe(false)

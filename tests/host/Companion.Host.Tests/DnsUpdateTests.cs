@@ -10,7 +10,7 @@ namespace Companion.Host.Tests;
 /// </summary>
 public sealed class DnsAddressKeeperTests
 {
-    private const string Host = "companion-example.dynv6.net";
+    private const string Host = "pc-example.dynv6.net";
     private static readonly IPAddress Pc = IPAddress.Parse("192.168.1.21");
     private static readonly IPAddress Old = IPAddress.Parse("192.168.1.20");
 
@@ -266,7 +266,7 @@ public sealed class DnsAddressKeeperTests
 public sealed class Dynv6ProviderTests
 {
     private const string Token = "TOKEN-CANARY-7f3a9c";
-    private const string Zone = "companion-example.dynv6.net";
+    private const string Zone = "pc-example.dynv6.net";
 
     private sealed class FakeHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
     {
@@ -283,7 +283,7 @@ public sealed class Dynv6ProviderTests
     private static HttpResponseMessage Json(string json, HttpStatusCode code = HttpStatusCode.OK) =>
         new(code) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
 
-    private const string ZoneJson = "{\"name\":\"companion-example.dynv6.net\",\"ipv4address\":\"192.168.1.20\",\"ipv6prefix\":\"\",\"id\":7654321}";
+    private const string ZoneJson = "{\"name\":\"pc-example.dynv6.net\",\"ipv4address\":\"192.168.1.20\",\"ipv6prefix\":\"\",\"id\":4242}";
 
     [Fact]
     public async Task Reads_the_zone_by_name_and_patches_only_its_IPv4_address_over_HTTPS()
@@ -296,9 +296,9 @@ public sealed class Dynv6ProviderTests
         await provider.SetIPv4Async(IPAddress.Parse("192.168.1.21"), TestContext.Current.CancellationToken);
 
         Assert.Equal(new DnsZone(Zone, IPAddress.Parse("192.168.1.20")), zone);
-        Assert.Equal("https://dynv6.com/api/v2/zones/by-name/companion-example.dynv6.net", handler.Requests[0].Uri.ToString());
+        Assert.Equal("https://dynv6.com/api/v2/zones/by-name/pc-example.dynv6.net", handler.Requests[0].Uri.ToString());
         Assert.Equal(HttpMethod.Patch, handler.Requests[1].Method);
-        Assert.Equal("https://dynv6.com/api/v2/zones/7654321", handler.Requests[1].Uri.ToString());
+        Assert.Equal("https://dynv6.com/api/v2/zones/4242", handler.Requests[1].Uri.ToString());
         Assert.Equal("{\"ipv4address\":\"192.168.1.21\"}", handler.Requests[1].Body);
         Assert.All(handler.Requests, r =>
         {
