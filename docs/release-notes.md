@@ -40,6 +40,9 @@ alpha.1 was built only for the developer's own PC, from M1.7. This build also ha
   - Start (the Win key alone) is under Shortcuts.
 - **Revoke and Revoke all work again.** In alpha.1, their confirmation dialog failed to open, so nothing was
   revoked.
+- **No crash at start.** On 2026-11-08, the alpha.1 build crashed at every start on the developer's PC, before
+  showing or logging anything. The cause was the order of two start-up calls. The packaged app is now
+  start-checked before release.
 
 ### Verified so far
 

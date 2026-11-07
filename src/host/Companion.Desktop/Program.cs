@@ -13,7 +13,26 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        TrayApplication? app = null;
         ApplicationConfiguration.Initialize();
+
+        // First, before anything that may create a window handle: WinForms refuses to change the exception mode
+        // once one exists on this thread, and Application.SetColorMode (below) can create one. In that order the
+        // app died at every start, before it could log anything (found 2026-11-08 by the packaged startup check).
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += (_, e) => app?.ReportError(e.Exception);
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            if (e.ExceptionObject is Exception ex)
+            {
+                app?.ReportError(ex);
+            }
+        };
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            app?.ReportError(e.Exception);
+            e.SetObserved();
+        };
 
         // M1.7: Windows' own dark controls (title bars, scroll bars, text boxes) under Companion's dark theme. High
         // contrast keeps the system's colors.
@@ -29,7 +48,6 @@ internal static class Program
         }
 
         // A developer copy with its own options (another port or state folder) doesn't block the normal one.
-        TrayApplication? app = null;
         using var instance = SingleInstance.Claim(
             launch.Overrides is null ? SingleInstance.DefaultName : SingleInstance.DefaultName + ".Dev",
             () => app?.ShowFromOtherLaunch());
@@ -38,21 +56,6 @@ internal static class Program
             instance.SignalFirst();
             return 0;
         }
-
-        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
-        Application.ThreadException += (_, e) => app?.ReportError(e.Exception);
-        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
-        {
-            if (e.ExceptionObject is Exception ex)
-            {
-                app?.ReportError(ex);
-            }
-        };
-        TaskScheduler.UnobservedTaskException += (_, e) =>
-        {
-            app?.ReportError(e.Exception);
-            e.SetObserved();
-        };
 
         using (app = new TrayApplication(launch))
         {

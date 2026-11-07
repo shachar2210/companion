@@ -68,6 +68,9 @@ Use it in order. For a **private** Alpha with friends only D and "Private Alpha"
   - commit;
   - build with `npm.cmd run package:release`;
   - result: `dist\release\Companion-<version>-win-x64.zip` and `.zip.sha256`.
+- [ ] **Start the packaged app** (loopback, dry run, a temporary data folder; your own copy isn't touched):
+      `npm.cmd run measure:idle -- --app dist\release\Companion-<version>-win-x64 --skip-handoff`. Unit tests
+      can't catch a crash in `Program.Main`, so the package must not be shared before this passes.
 - [ ] **The packaging step already checked the folder for** keys, certificates, settings, logs, debug symbols,
       this PC's paths and your git e-mail. It stops if anything is found.
 - [ ] **On a fresh Windows user account or VM**, without Node, .NET or the repository (§8l "fresh PC"):
