@@ -22,7 +22,7 @@ describe('the palette instead of a key strip', () => {
   })
 
   it('says what an armed modifier does, and where Start is when only Win is armed', () => {
-    expect(armedHint([])).toBe('For the next key:')
+    expect(armedHint([])).toBeNull() // Nothing armed: no line at all.
     expect(armedHint(['ctrl', 'shift'])).toBe('Ctrl+Shift + next key')
     expect(armedHint(['win'])).toBe('Win + next key (Start: Shortcuts)')
     expect(armedHint(['win', 'shift'])).toBe('Win+Shift + next key')

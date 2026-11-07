@@ -109,8 +109,9 @@ export function KeyboardPanel({ connection, keyboard, padArea, fieldRef, onDone,
   return (
     <section className="keyboard-panel" aria-label="Keyboard" data-disabled={disabled || undefined}>
       <div className="compose-row">
-        <span className="status-dot" data-tone={tone(status)} aria-hidden="true" />
         <div className="compose-slot">
+          {/* The connection, inside the field: the row keeps the touchpad's edges. */}
+          <span className="status-dot" data-tone={tone(status)} aria-hidden="true" />
           <textarea
             ref={fieldRef}
             className="compose-field"

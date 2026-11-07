@@ -612,8 +612,9 @@ Build with `npm.cmd run package:release` (→ `dist\release\Companion-0.1.0-alph
 Build with `npm.cmd run publish:desktop` after quitting Companion (or test with `npm.cmd run dev` over HTTPS).
 Notepad in front on the PC.
 
-- [ ] Keyboard: one row only (field, …, Done), no row of Esc/Tab/Ctrl… keys. Type English and Hebrew;
-      Backspace; Return. Same as before.
+- [ ] Keyboard: one row only (field, …, Done), no row of Esc/Tab/Ctrl… keys. The row lines up with the
+      touchpad's edges, the dot is inside the field, and the gap above the row matches the gap under the
+      palette. Type English and Hebrew; Backspace; Return. Same as before.
 - [ ] Tap …: the palette appears at the top of the touchpad, as wide as the pad, with no strip of the pad
       showing along its left edge or under it. The iPhone keyboard stays open.
 - [ ] With the palette open, move the pointer on the free touchpad below it; tap to click; two-finger scroll;
@@ -622,7 +623,8 @@ Notepad in front on the PC.
 - [ ] Tapping palette buttons never moves or clicks the PC's pointer.
 - [ ] Keys: Esc, Tab, ← ↑ ↓ → work (and repeat while held, except Esc).
 - [ ] Shortcuts › Start opens Start every time (one tap). Tap it again: Start closes.
-- [ ] Keys › Ctrl (outlined, "Ctrl + next key"), then type `a` on the iPhone keyboard: Select all in Notepad;
+- [ ] Keys: Ctrl, Alt, Shift, Win are four equal buttons, with no text beside them. Ctrl (outlined; "Ctrl +
+      next key" appears under the row and goes away after the key), then type `a` on the iPhone keyboard: Select all in Notepad;
       Ctrl turns off by itself. Ctrl, Shift, then → : selects a word. Win, then ← : snaps Notepad left.
 - [ ] Arm Alt and close the palette (✕ or …): reopen it: Alt is off. Arm Ctrl and tap Done: back to the
       touchpad, nothing stays pressed on the PC.

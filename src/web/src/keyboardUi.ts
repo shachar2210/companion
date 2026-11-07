@@ -16,11 +16,12 @@ export const MODIFIER_BUTTONS: readonly { modifier: Modifier; label: string; nam
 ]
 
 /**
- * The line beside the modifiers: what the armed ones will do. Win alone never opens Start (Shortcuts ›
- * Start does, in one tap), so the hint says where Start is when only Win is armed.
+ * The line under the modifiers while one is armed: what the next key will be. Win alone never opens Start
+ * (Shortcuts › Start does, in one tap), so the hint says where Start is when only Win is armed. Null when
+ * nothing is armed: then there is no line at all.
  */
-export function armedHint(armed: readonly Modifier[]): string {
-  if (armed.length === 0) return 'For the next key:'
+export function armedHint(armed: readonly Modifier[]): string | null {
+  if (armed.length === 0) return null
   const names = armed.map((m) => MODIFIER_NAMES[m]).join('+')
   return armed.length === 1 && armed[0] === 'win' ? `${names} + next key (Start: Shortcuts)` : `${names} + next key`
 }

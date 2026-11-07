@@ -832,7 +832,9 @@ try {
   const paletteTab = (label) => `[...document.querySelectorAll('.keyboard-more-tab')].find((b) => b.textContent.trim() === ${JSON.stringify(label)})`
   const paletteKey = (label) => `[...document.querySelectorAll('.keyboard-more .more-key, .keyboard-more .modifier-key')].find((b) => b.textContent.trim() === ${JSON.stringify(label)})`
   const rectOf = (expression) => evaluate(`(() => { const r = (${expression}).getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right), height: Math.round(r.height) } })()`)
-  const paletteLayout = async () => ({ area: await rectOf("document.querySelector('.pad-area')"), palette: await rectOf(palette), pad: await rectOf("document.querySelector('.touchpad')") })
+  const paletteLayout = async () => ({ area: await rectOf("document.querySelector('.pad-area')"), palette: await rectOf(palette), pad: await rectOf("document.querySelector('.touchpad')"), row: await rectOf("document.querySelector('.keyboard-panel .compose-row')") })
+  // The stack is evenly spaced: palette to touchpad, touchpad to the text row.
+  const evenlySpaced = (l) => l.pad.top - l.palette.bottom === l.row.top - l.pad.bottom && l.pad.top > l.palette.bottom && l.pad.bottom === l.area.bottom
   const shortcuts = () => count('shortcut(s)')
   const kbMark = host.output().length
   const kbOutput = () => host.output().slice(kbMark)
@@ -881,8 +883,17 @@ try {
     if (layout.palette.top !== layout.area.top || layout.palette.left !== layout.pad.left || layout.palette.right !== layout.pad.right) {
       throw new Error(`the palette must sit at the top, exactly as wide as the touchpad (no strip of pad around it): ${JSON.stringify(layout)}`)
     }
-    if (layout.pad.top !== layout.palette.bottom + 6 || layout.pad.bottom !== layout.area.bottom || layout.pad.height < 64) {
-      throw new Error(`the touchpad must take the rest of the area below the palette: ${JSON.stringify(layout)}`)
+    if (!evenlySpaced(layout) || layout.pad.height < 64) {
+      throw new Error(`the touchpad must take the rest of the area below the palette, evenly spaced: ${JSON.stringify(layout)}`)
+    }
+    // The text row spans exactly the touchpad's width, its three controls on one line (the dot sits inside the field).
+    const rowParts = await evaluate(`['.compose-field', '.compose-more', '.compose-done'].map((s) => { const r = document.querySelector('.keyboard-panel ' + s).getBoundingClientRect(); return { left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), height: Math.round(r.height) } })`)
+    const dot = await rectOf("document.querySelector('.keyboard-panel .status-dot')")
+    if (rowParts[0].left !== layout.pad.left || rowParts[2].right !== layout.pad.right || rowParts.some((p) => p.top !== rowParts[0].top || p.height !== 44)) {
+      throw new Error(`the field, … and Done must span the touchpad's width on one 44 px line: ${JSON.stringify({ rowParts, pad: layout.pad })}`)
+    }
+    if (dot.left <= rowParts[0].left || dot.right >= rowParts[0].right || Math.abs((dot.top + dot.bottom) / 2 - (rowParts[0].top + 22)) > 1) {
+      throw new Error(`the connection dot must sit inside the field, vertically centered: ${JSON.stringify({ dot, field: rowParts[0] })}`)
     }
     if (!(await evaluate(`document.activeElement === ${composeLine}`))) throw new Error('opening the palette must keep the field focused')
     await screenshot('16-keyboard-palette.png')
@@ -920,7 +931,14 @@ try {
     await until(`${paletteKey('Esc')} !== undefined && ${paletteKey('Ctrl')} !== undefined`, 'the Keys page with Esc and the modifiers')
     layout = await paletteLayout()
     if (layout.palette.height === shortcutsLayout.palette.height) throw new Error('the palette should be as tall as the open page')
-    if (layout.pad.top !== layout.palette.bottom + 6 || layout.pad.bottom !== layout.area.bottom) throw new Error(`the touchpad must follow the palette's new height: ${JSON.stringify(layout)}`)
+    if (!evenlySpaced(layout)) throw new Error(`the touchpad must follow the palette's new height: ${JSON.stringify(layout)}`)
+    // Four equal modifier buttons across the row, and no hint until one is armed.
+    const modifierWidths = await evaluate("[...document.querySelectorAll('.keyboard-more .modifier-key')].map((b) => Math.round(b.getBoundingClientRect().width))")
+    const modifierRow = await rectOf("document.querySelector('.keyboard-more .modifier-row')")
+    if (modifierWidths.length !== 4 || new Set(modifierWidths).size !== 1 || modifierWidths[0] * 4 + 18 < modifierRow.right - modifierRow.left - 1) {
+      throw new Error(`Ctrl, Alt, Shift and Win must share the row evenly: ${JSON.stringify({ modifierWidths, modifierRow })}`)
+    }
+    if (await evaluate("getComputedStyle(document.querySelector('.modifier-hint')).display !== 'none'")) throw new Error('no hint while nothing is armed')
     await screenshot('16c-keyboard-palette-keys.png')
     for (const label of ['Esc', 'Tab', '←', '↑', '↓', '→']) {
       const n = shortcuts()
@@ -932,11 +950,12 @@ try {
     // A modifier for the next key: outlined, said in words, used once (with a typed letter), then off.
     await kbTap(paletteKey('Ctrl'))
     await until(`${paletteKey('Ctrl')}.getAttribute('aria-pressed') === 'true' && document.querySelector('.modifier-hint').textContent === 'Ctrl + next key'`, 'Ctrl armed for the next key')
+    await screenshot('16e-keyboard-palette-armed.png')
     let n = shortcuts()
     await cdp('Input.insertText', { text: 'c' })
     await host.waitFor(() => shortcuts() === n + 1, 'Ctrl+C as a shortcut')
     if (!(await evaluate(emptyLine))) throw new Error('the letter typed with Ctrl armed must not become text')
-    await until(`${paletteKey('Ctrl')}.getAttribute('aria-pressed') === 'false'`, 'Ctrl to end after one key')
+    await until(`${paletteKey('Ctrl')}.getAttribute('aria-pressed') === 'false' && getComputedStyle(document.querySelector('.modifier-hint')).display === 'none'`, 'Ctrl to end after one key, and its hint to go')
     // Win armed alone says where Start is; Start itself is one tap in Shortcuts, and it ends the armed Win.
     await kbTap(paletteKey('Win'))
     await until("document.querySelector('.modifier-hint').textContent.includes('Start')", 'the hint that Start is in Shortcuts')
@@ -956,7 +975,7 @@ try {
     await kbTap(paletteTab('Media'))
     await until(`${paletteKey('Ctrl')} === undefined && [...document.querySelectorAll('.keyboard-more .more-key')].some((b) => b.textContent.includes('Play'))`, 'the Media page, without modifiers')
     layout = await paletteLayout()
-    if (layout.pad.top !== layout.palette.bottom + 6 || layout.pad.bottom !== layout.area.bottom) throw new Error(`the touchpad must follow the Media page: ${JSON.stringify(layout)}`)
+    if (!evenlySpaced(layout)) throw new Error(`the touchpad must follow the Media page: ${JSON.stringify(layout)}`)
     await sleep(2100)
     mark = host.output().length
     const mediaPad = await center('.touchpad')
@@ -987,7 +1006,7 @@ try {
     await kbTap(paletteTab('Shortcuts'))
     layout = await paletteLayout()
     const scrolls = await evaluate("(() => { const g = document.querySelector('.keyboard-more-grid'); return g.scrollHeight > g.clientHeight + 1 })()")
-    if (layout.pad.height < 64 || layout.pad.top !== layout.palette.bottom + 6 || layout.palette.top !== layout.area.top) throw new Error(`in landscape the touchpad must keep its minimum below the palette: ${JSON.stringify(layout)}`)
+    if (layout.pad.height < 64 || !evenlySpaced(layout) || layout.palette.top !== layout.area.top) throw new Error(`in landscape the touchpad must keep its minimum below the palette: ${JSON.stringify(layout)}`)
     await screenshot('16d-keyboard-palette-landscape.png')
     await kbTap("document.querySelector('.keyboard-more-close')")
     await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })

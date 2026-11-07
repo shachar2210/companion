@@ -17,7 +17,8 @@ underneath couldn't be used.
 ```
 ┌─────────────────────────────┐
 │ Shortcuts Keys F1–F12 Media ✕│  ← the palette, only while … is on:
-│ [Ctrl][Alt][Shift][Win] hint │     as tall as its page, at the top
+│ [Ctrl] [Alt] [Shift] [Win]   │     as tall as its page, at the top
+│      (Ctrl + next key)      │     (the hint only while one is armed)
 │ Esc Tab ←  ↑  ↓  →  Del      │
 │ Home End PgUp PgDn Ins …     │
 ├─────────────────────────────┤
@@ -25,10 +26,13 @@ underneath couldn't be used.
 │          touchpad           │     working the whole time
 │                             │
 └─────────────────────────────┘
- ● [ Type for the PC     ][…][Done]
+ ● [● Type for the PC    ][…][Done]   (the row spans the touchpad's width)
 ```
 
-- **One row:** the status dot, the text field, … and Done. No permanent key row.
+- **One row:** the text field (with the connection dot inside it), … and Done, all 44 px tall and spanning
+  exactly the touchpad's width. No permanent key row.
+- **Even spacing:** the palette, the touchpad and the row share one gap (10 px; 6 px while typing or on a
+  short screen).
 - **The palette (…):** sits at the top of the touchpad's area, a sibling of the touchpad, never over it.
   - **Size:** the pad area becomes a column. The palette is as tall as its page needs, and the touchpad takes
     the rest.
@@ -69,8 +73,9 @@ release never opens Start.
 
 ## How modifiers work now
 
-- **Arming:** tap Ctrl, Alt, Shift or Win in the palette to arm it for the next key; it's outlined and the hint
-  says what will happen ("Ctrl+Shift + next key"). Tap it again to disarm. There is no lock and no hold.
+- **Arming:** tap Ctrl, Alt, Shift or Win (four equal buttons) to arm it for the next key; it's outlined, and a
+  line under the row says what will happen ("Ctrl+Shift + next key"). That line is there only while something
+  is armed. Tap again to disarm. There is no lock and no hold.
 - **The next key:**
   - a key pressed in the palette, or a letter typed on the iPhone keyboard, goes out with the armed modifiers
     as one chord;

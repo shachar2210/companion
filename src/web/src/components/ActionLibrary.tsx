@@ -63,24 +63,27 @@ export function ActionLibrary({ keyboard, disabled, quick, hints = true, onClose
  * is held down on the PC, and closing the palette disarms them.
  */
 function ModifierRow({ latches, onTap, disabled }: { latches: Latches; onTap: (modifier: Modifier) => void; disabled: boolean }) {
-  const armed = MODIFIER_BUTTONS.filter((b) => latches[b.modifier] !== 'off').map((b) => b.modifier)
+  const hint = armedHint(MODIFIER_BUTTONS.filter((b) => latches[b.modifier] !== 'off').map((b) => b.modifier))
   return (
-    <div className="modifier-row" role="group" aria-label="Modifiers for the next key">
-      {MODIFIER_BUTTONS.map((button) => (
-        <Press
-          key={button.modifier}
-          className="modifier-key"
-          label={`${button.name}, for the next key`}
-          pressed={latches[button.modifier] !== 'off'}
-          disabled={disabled}
-          onDown={() => onTap(button.modifier)}
-        >
-          {button.label}
-        </Press>
-      ))}
-      <span className="modifier-hint" data-armed={armed.length > 0 || undefined} aria-live="polite">
-        {armedHint(armed)}
-      </span>
+    <div className="modifiers">
+      <div className="modifier-row" role="group" aria-label="Modifiers for the next key">
+        {MODIFIER_BUTTONS.map((button) => (
+          <Press
+            key={button.modifier}
+            className="modifier-key"
+            label={`${button.name}, for the next key`}
+            pressed={latches[button.modifier] !== 'off'}
+            disabled={disabled}
+            onDown={() => onTap(button.modifier)}
+          >
+            {button.label}
+          </Press>
+        ))}
+      </div>
+      {/* Only while something is armed; the row above keeps four equal buttons either way. */}
+      <p className="modifier-hint" role="status" hidden={hint === null}>
+        {hint}
+      </p>
     </div>
   )
 }
