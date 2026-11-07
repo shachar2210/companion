@@ -12,7 +12,7 @@ namespace Companion.Desktop;
 /// at a time; the first-run setup takes the whole window until it is finished. Closing it hides it: Companion keeps
 /// running in the notification area. Pairing requests are decided only by a click here.
 /// </summary>
-internal sealed class MainWindow : Form, INavigator
+internal sealed class MainWindow : Form, INavigator, IDialogs
 {
     private readonly IDesktopHost _host;
     private readonly Panel _rail = new() { Dock = DockStyle.Left, BackColor = Theme.Rail };
@@ -175,7 +175,7 @@ internal sealed class MainWindow : Form, INavigator
             PageKind.Overview => new OverviewPage(_host, this),
             PageKind.Pair => new PairPage(_host),
             PageKind.Devices => new DevicesPage(_host, this),
-            PageKind.Settings => new SettingsPage(_host, this),
+            PageKind.Settings => new SettingsPage(_host, this, this),
             _ => new ActivityPage(),
         };
         _pages[kind] = page;
@@ -273,6 +273,28 @@ internal sealed class MainWindow : Form, INavigator
     }
 
     public void OnSessionStarted() => _setup?.OnSessionStarted();
+
+    /// <summary>
+    /// Tests answer the window's questions here instead of in a modal dialog (a test never shows one). Null: the
+    /// owner answers in a themed dialog over this window.
+    /// </summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    internal IDialogs? DialogsOverride { get; set; }
+
+    public bool Confirm(string title, string message, string confirm, bool danger = true) =>
+        DialogsOverride?.Confirm(title, message, confirm, danger) ?? ThemedDialog.Confirm(this, title, message, confirm, danger);
+
+    public void Inform(string title, string message)
+    {
+        if (DialogsOverride is { } dialogs)
+        {
+            dialogs.Inform(title, message);
+        }
+        else
+        {
+            ThemedDialog.Inform(this, title, message);
+        }
+    }
 
     /// <summary>Opens a folder in Explorer (the certificate or data folder); never a file.</summary>
     public static void OpenFolder(string folder)

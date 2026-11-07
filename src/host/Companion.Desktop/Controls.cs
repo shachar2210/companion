@@ -373,10 +373,21 @@ internal static class Ui
     }
 }
 
+/// <summary>What the window's pages ask the owner: themed dialogs in the app, answers given in advance in tests.</summary>
+internal interface IDialogs
+{
+    /// <summary>Asks before something that can't be undone; true only when the owner chose the confirm button.</summary>
+    bool Confirm(string title, string message, string confirm, bool danger = true);
+
+    void Inform(string title, string message);
+}
+
 /// <summary>A dark confirmation or notice dialog in place of the light system message box.</summary>
 internal sealed class ThemedDialog : Form
 {
-    private ThemedDialog(string title, string message, string confirm, string? cancel, bool danger)
+    private readonly Control _initialFocus;
+
+    internal ThemedDialog(string title, string message, string confirm, string? cancel, bool danger)
     {
         Text = title;
         Font = Theme.Body;
@@ -402,20 +413,35 @@ internal sealed class ThemedDialog : Form
             buttons.Controls.Add(no);
             CancelButton = no;
             AcceptButton = danger ? null : ok;
-            ActiveControl = danger ? no : ok; // Destructive actions never confirm on Enter by default.
+            _initialFocus = danger ? no : ok; // Destructive actions never confirm on Enter by default.
         }
         else
         {
             AcceptButton = CancelButton = ok;
+            _initialFocus = ok;
         }
 
         Controls.Add(Ui.Stack(heading, body, buttons));
     }
 
+    /// <summary>The button with the keyboard focus once the dialog shows: Cancel for a destructive action.</summary>
+    internal Control InitialFocus => _initialFocus;
+
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
         Theme.ApplyTitleBar(this);
+    }
+
+    /// <summary>
+    /// The focus is set once the dialog is on screen. Setting ActiveControl in the constructor threw
+    /// "Invisible or disabled control cannot be activated" (nothing is visible before Show), so no
+    /// confirmation ever appeared and Revoke and Revoke all failed every time (fixed 2026-11-07).
+    /// </summary>
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        ActiveControl = _initialFocus;
     }
 
     /// <summary>Asks before something that can't be undone; true only on the confirm button.</summary>

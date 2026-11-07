@@ -167,6 +167,8 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
         var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         Post(() =>
         {
+            // A dialog that fails must still answer (no), or the host would wait in "Starting" for ever.
+            using var _ = new AnswerOnExit(answer);
             var allowed = ThemedDialog.Confirm(
                 _window is { Visible: true } ? _window : null,
                 $"Allow phones on “{request.NetworkName}”?",
@@ -742,6 +744,12 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
             // The window handle is gone: quitting.
         }
     }
+}
+
+/// <summary>Answers a question "no" when the code asking it ends without an answer (an exception).</summary>
+internal readonly struct AnswerOnExit(TaskCompletionSource<bool> answer) : IDisposable
+{
+    public void Dispose() => answer.TrySetResult(false);
 }
 
 /// <summary>

@@ -142,15 +142,15 @@ internal sealed class PairPage : Page
 internal sealed class DevicesPage : Page
 {
     private readonly IDesktopHost _host;
-    private readonly IWin32Window _owner;
+    private readonly IDialogs _dialogs;
     private string _note = string.Empty;
     private Tone _noteTone;
 
-    public DevicesPage(IDesktopHost host, IWin32Window owner)
+    public DevicesPage(IDesktopHost host, IDialogs dialogs)
         : base("Devices")
     {
         _host = host;
-        _owner = owner;
+        _dialogs = dialogs;
     }
 
     public override void Refresh(IDesktopHost host)
@@ -203,7 +203,7 @@ internal sealed class DevicesPage : Page
 
     private void RevokeOne(TrustedDevice device)
     {
-        if (!ThemedDialog.Confirm(_owner, "Revoke this phone?", $"“{device.Name}” is disconnected and must pair again to use this PC.", "Revoke"))
+        if (!_dialogs.Confirm("Revoke this phone?", $"“{device.Name}” is disconnected and must pair again to use this PC.", "Revoke"))
         {
             return;
         }
@@ -213,7 +213,7 @@ internal sealed class DevicesPage : Page
 
     private void RevokeEvery()
     {
-        if (!ThemedDialog.Confirm(_owner, "Revoke every phone?", "All phones are disconnected and must pair again to use this PC.", "Revoke all"))
+        if (!_dialogs.Confirm("Revoke every phone?", "All phones are disconnected and must pair again to use this PC.", "Revoke all"))
         {
             return;
         }
@@ -232,7 +232,7 @@ internal sealed class DevicesPage : Page
         _noteTone = result.Serious ? Tone.Bad : Tone.Good;
         if (result.Serious)
         {
-            ThemedDialog.Inform(_owner, "Revocation", result.Text);
+            _dialogs.Inform("Revocation", result.Text);
         }
 
         Refresh(_host);
@@ -244,6 +244,7 @@ internal sealed class SettingsPage : Page
 {
     private readonly IDesktopHost _host;
     private readonly IWin32Window _owner;
+    private readonly IDialogs _dialogs;
     private readonly CheckBox _startWithWindows = new() { Text = "Start Companion when I sign in to Windows", AutoSize = true, Font = Theme.Body, ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 6) };
     private readonly Label _startNote = Ui.Muted();
     private readonly Label _https = Ui.Text();
@@ -256,11 +257,12 @@ internal sealed class SettingsPage : Page
     private readonly Label _version = Ui.Muted();
     private bool _updating;
 
-    public SettingsPage(IDesktopHost host, IWin32Window owner)
+    public SettingsPage(IDesktopHost host, IWin32Window owner, IDialogs dialogs)
         : base("Settings")
     {
         _host = host;
         _owner = owner;
+        _dialogs = dialogs;
         _startWithWindows.CheckedChanged += (_, _) =>
         {
             if (!_updating)
@@ -283,7 +285,7 @@ internal sealed class SettingsPage : Page
         {
             if (_host.ChooseCertificateFiles(_owner) is { Length: > 0 } problem)
             {
-                ThemedDialog.Inform(_owner, "Certificate files", problem);
+                _dialogs.Inform("Certificate files", problem);
             }
         };
         _openFolder.Click += (_, _) => _host.OpenCertificateFolder();
@@ -293,9 +295,9 @@ internal sealed class SettingsPage : Page
         var forget = new FlatButton("Forget allowed networks…", ButtonKind.Danger);
         forget.Click += (_, _) =>
         {
-            if (ThemedDialog.Confirm(_owner, "Forget allowed networks?", "Phones can't connect until you allow this network again.", "Forget"))
+            if (_dialogs.Confirm("Forget allowed networks?", "Phones can't connect until you allow this network again.", "Forget"))
             {
-                ThemedDialog.Inform(_owner, "Networks", _host.ForgetNetworks());
+                _dialogs.Inform("Networks", _host.ForgetNetworks());
             }
         };
         Add(Section("Network", _network, Ui.Row(_allow, forget)));
