@@ -37,7 +37,7 @@ never yet with a real new account. If it fails, that's exactly what we need to h
 [ ] (YOU) Choose "Create a new private name" and agree to the Let's Encrypt terms.
 
 4. SECURE (HTTPS) CONFIGURATION
-[ ] Companion creates a name like pc-xxxxxxxxxx.dynv6.net and gets a certificate.
+[ ] Companion creates a name like pc-k7m2x9qa4t.dynv6.net and gets a certificate.
     This takes 1 to 3 minutes. Note how long it took.
 [ ] "Done" appears, with the name and a date about 3 months away.
 [ ] If it fails: note the exact message. Don't keep creating new names; choose Try
