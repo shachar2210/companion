@@ -4,10 +4,10 @@
 //   Default: dist/release (ignored by Git). Never dist/companion, where a copy may be running.
 //
 // Steps: publish the self-contained app with the phone's web app (publish-desktop.mjs, deterministic build),
-// add README.txt and the third-party notices, check the folder (release-check.mjs: no keys, certificates,
+// add README.txt, the Alpha tester's checklist and the third-party notices, check the folder (release-check.mjs: no keys, certificates,
 // settings, logs or build-machine details), zip it, and write the ZIP's SHA-256. Nothing is uploaded or signed.
 import { spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, X509Certificate } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, userInfo } from 'node:os'
 import { basename, join, resolve } from 'node:path'
@@ -40,11 +40,13 @@ mkdirSync(out, { recursive: true })
 // 1. The app (self-contained, deterministic paths, English resources only) and the phone's web app.
 run(process.execPath, [join(root, 'scripts', 'publish-desktop.mjs'), '--out', folder, '--release'])
 
-// 2. README.txt and the notices.
+// 2. README.txt, the Alpha tester's checklist and the notices.
 const commit = spawnSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim() || 'unknown'
-writeFileSync(join(folder, 'README.txt'), readFileSync(join(root, 'docs', 'release', 'README.txt'), 'utf8')
-  .replaceAll('{{VERSION}}', version)
-  .replaceAll('{{COMMIT}}', commit))
+for (const file of ['README.txt', 'ALPHA-TEST-CHECKLIST.txt']) {
+  writeFileSync(join(folder, file), readFileSync(join(root, 'docs', 'release', file), 'utf8')
+    .replaceAll('{{VERSION}}', version)
+    .replaceAll('{{COMMIT}}', commit))
+}
 
 const notices = [readFileSync(join(root, 'THIRD-PARTY-NOTICES.md'), 'utf8')]
 const licenseOf = (label, ...candidates) => {
@@ -79,9 +81,29 @@ if (existsSync(join(root, 'LICENSE'))) {
   console.warn('\n! No LICENSE file in the repository: choose the project\'s license before publishing (docs/release-checklist.md).')
 }
 
-// 3. Check before anything is zipped. The packager's own user name and e-mail are looked for too (never stored).
+// 3. Check before anything is zipped. Also looked for (never stored or printed): the packager's own user name and
+// e-mail, and the names of this PC's own certificates (the managed one in desktop.json, and the S1 files).
 const email = spawnSync('git', ['config', 'user.email'], { cwd: root, encoding: 'utf8' }).stdout.trim()
-const personal = [userInfo().username, email, basename(homedir())].filter((p) => p && p.length >= 3 && !['user', 'admin'].includes(p.toLowerCase()))
+const state = join(process.env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local'), 'Companion')
+const ownNames = []
+try {
+  const hostName = JSON.parse(readFileSync(join(state, 'desktop.json'), 'utf8')).hostName
+  if (typeof hostName === 'string') ownNames.push(hostName)
+} catch {
+  // No settings, or unreadable: nothing to add.
+}
+
+for (const pem of [join(state, 'S1', 'cert', 'fullchain.pem')]) {
+  try {
+    const names = new X509Certificate(readFileSync(pem)).subjectAltName ?? ''
+    ownNames.push(...names.split(',').map((n) => n.trim().replace(/^DNS:/, '')))
+  } catch {
+    // No certificate here.
+  }
+}
+
+const personal = [userInfo().username, email, basename(homedir()), ...ownNames.flatMap((n) => [n, n.split('.')[0]])]
+  .filter((p) => p && p.length >= 3 && !['user', 'admin'].includes(p.toLowerCase()))
 const problems = checkRelease(folder, { personal })
 if (problems.length > 0) {
   console.error(`\nThe release folder isn't clean:\n  ${problems.join('\n  ')}`)

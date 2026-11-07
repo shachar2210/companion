@@ -4,9 +4,10 @@ Turn your iPhone into a touchpad and keyboard for your Windows PC, over your own
 no cloud service in between: the iPhone opens Companion in Safari (or from its Home Screen), and talks straight
 to the PC on your home network.
 
-> **Status: early Alpha (0.1.0-alpha.1).** It works day to day on the developer's PC and iPhone. The first-run
-> setup for a brand-new PC is built and tested with simulated services, but not yet verified on a fresh
-> Windows installation. Expect rough edges; see [known limits](#known-limits).
+> **Status: early Alpha (0.1.0-alpha.2, private testing).** It works day to day on the developer's PC and iPhone.
+> The first-run setup for a brand-new PC, including the first real certificate for a new dynv6 account, is built
+> and tested with simulated services, but not yet verified on a fresh Windows installation. Expect rough edges;
+> see [known limits](#known-limits) and the [release notes](docs/release-notes.md).
 
 | | |
 |---|---|
@@ -19,8 +20,8 @@ to the PC on your home network.
 
 - **Touchpad:** move, tap to click, double-tap, tap-and-drag, two-finger right-click and scroll, pinch to zoom,
   drag lock.
-- **Keyboard:** the iPhone's own keyboard types on the PC (any language, emoji), plus shortcuts and held
-  modifiers.
+- **Keyboard:** the iPhone's own keyboard types on the PC (any language, emoji). A compact … palette adds keys
+  (Esc, Tab, arrows, F-keys), shortcuts, and Ctrl, Alt, Shift or Win for the next key.
 - **Text transfer, both ways:** "Get from PC" and "Copy to PC", "Paste on PC" and "Type on PC". Only when you
   tap: there is no clipboard watching.
 - **The app in front:** the phone shows actions for VS Code, Chrome or Ableton Live when that app is in
@@ -67,8 +68,9 @@ More: [SECURITY.md](SECURITY.md) · [the HTTPS design and its limits](docs/https
 - **Windows only** for now, and the iPhone in Safari (other phones aren't tested).
 - **Not code-signed:** SmartScreen warns on first run. There's no installer or auto-update; to update,
   replace the folder.
-- **Alpha:** see the [release checklist](docs/release-checklist.md) for what has been verified on real
-  devices.
+- **Not yet verified on a fresh PC:** the first real certificate for a brand-new dynv6 account. The first
+  testers decide ([Alpha tester checklist](docs/release/ALPHA-TEST-CHECKLIST.txt)).
+- **Alpha:** see the [release notes](docs/release-notes.md) for what has been verified on real devices.
 
 ## For developers
 
@@ -110,7 +112,7 @@ scripts/                 dev, smoke, browser-check, publish and release scripts 
 
 ## Documentation
 
-- [Getting started on Windows](docs/getting-started.md) · [The desktop app](docs/desktop.md) · [HTTPS setup design](docs/https-setup.md)
+- [Getting started on Windows](docs/getting-started.md) · [Release notes](docs/release-notes.md) · [Alpha tester checklist](docs/release/ALPHA-TEST-CHECKLIST.txt) · [The desktop app](docs/desktop.md) · [HTTPS setup design](docs/https-setup.md)
 - [Product spec](docs/PRODUCT_SPEC_v0.1.md) · [Architecture](docs/architecture.md) · [Protocol v1](docs/protocol.md) · [Gestures](docs/gestures.md)
 - [Security model](docs/security.md) · [Connection troubleshooting](docs/connection-troubleshooting.md)
 - [Development guide](docs/development.md) · [iPhone test checklist](docs/iphone-safari-test-checklist.md) · [Release checklist](docs/release-checklist.md)

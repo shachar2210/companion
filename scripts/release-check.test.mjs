@@ -11,6 +11,7 @@ function release() {
   mkdirSync(join(dir, 'wwwroot', 'assets'), { recursive: true })
   writeFileSync(join(dir, 'Companion.exe'), Buffer.from('MZ fake'))
   writeFileSync(join(dir, 'README.txt'), 'Companion for Windows')
+  writeFileSync(join(dir, 'ALPHA-TEST-CHECKLIST.txt'), 'Alpha test checklist')
   writeFileSync(join(dir, 'THIRD-PARTY-NOTICES.txt'), 'MIT')
   writeFileSync(join(dir, 'wwwroot', 'index.html'), '<title>Companion</title>')
   writeFileSync(join(dir, 'wwwroot', 'manifest.webmanifest'), '{}')
@@ -51,17 +52,30 @@ test('keys, certificates, DPAPI files, settings and logs never ship', () => {
   }
 })
 
+test('a real dynv6 name is found inside binaries; the app’s own examples and the bare suffix are fine', () => {
+  const dir = release()
+  try {
+    writeFileSync(join(dir, 'ok.dll'), Buffer.concat([Buffer.from('MZ'), Buffer.from('e.g. pc-k7m2x9qa4t.dynv6.net, or "{0}.dynv6.net"', 'utf16le')]))
+    assert.deepEqual(checkRelease(dir), [])
+    writeFileSync(join(dir, 'bad.dll'), Buffer.concat([Buffer.from('MZ'), Buffer.from('my-home-pc.dynv6.net', 'utf16le')]))
+    assert.deepEqual(checkRelease(dir), ['bad.dll contains a dynv6 name that isn\'t one of the examples'])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('private keys, build-machine paths and the packager’s details are found, also inside binaries', () => {
   const dir = release()
   try {
     writeFileSync(join(dir, 'a.dll'), Buffer.concat([Buffer.from('MZ'), Buffer.from('C:\\Users\\someone\\src', 'utf16le')]))
     writeFileSync(join(dir, 'b.txt'), '-----BEGIN PRIVATE KEY-----')
-    writeFileSync(join(dir, 'c.json'), '{"host":"companion-example.dynv6.net"}')
+    writeFileSync(join(dir, 'c.json'), '{"host":"Someones-PC.dynv6.net"}')
     writeFileSync(join(dir, 'd.js'), 'const who = "packager@example.org"')
     const problems = checkRelease(dir, { personal: ['packager@example.org'] })
     assert.ok(problems.some((p) => p.startsWith('a.dll contains “C:\\Users\\”')))
     assert.ok(problems.some((p) => p.startsWith('b.txt contains “BEGIN PRIVATE KEY”')))
-    assert.ok(problems.some((p) => p.startsWith('c.json contains “companion-example”')))
+    assert.ok(problems.includes('c.json contains a dynv6 name that isn\'t one of the examples'))
+    assert.ok(!problems.join().toLowerCase().includes('someones-pc')) // Never repeats the name itself.
     const personal = problems.find((p) => p.startsWith('d.js'))
     assert.ok(personal?.includes('personal detail'))
     assert.ok(!personal.includes('packager@example.org')) // Never repeats the detail itself.

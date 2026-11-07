@@ -546,7 +546,7 @@ Build it with `npm.cmd run publish:desktop` and quit any console host first (bot
 
 ## 8l. First run, the new window and the release ZIP (M1.7)
 
-Build with `npm.cmd run package:release` (→ `dist\release\Companion-0.1.0-alpha.1-win-x64.zip`). Your running
+Build with `npm.cmd run package:release` (→ `dist\release\Companion-<version>-win-x64.zip`). Your running
 `dist\companion` copy isn't touched by the build.
 
 **A. Your existing installation (keep it as it is)**

@@ -10,7 +10,8 @@ This is an early Alpha: expect rough edges, and use it on your own home network.
 
 WHAT YOU NEED
 -------------
-- Windows 10 or 11 (64-bit). Nothing else to install: .NET is included.
+- Windows 10 or 11 (64-bit; this Alpha has been tested on Windows 11). Nothing else
+  to install: .NET is included.
 - An iPhone with Safari, on the same home Wi-Fi as this PC.
 - About 10 minutes, and an e-mail address for a free dynv6 account (it gives
   Companion a secure HTTPS address; Companion gets the certificate and renews it).
@@ -73,5 +74,8 @@ IF SOMETHING DOESN'T WORK
 - Companion's window, Activity page, lists what happened.
 - Errors are also written to %LOCALAPPDATA%\Companion\desktop-errors.log
   (never passwords, tokens, codes or typed text).
+
+Testing this Alpha: ALPHA-TEST-CHECKLIST.txt, next to this file, goes through every
+step and says what to send back.
 
 Security, privacy and known limits: see the project's README and SECURITY.md.

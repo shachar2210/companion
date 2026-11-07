@@ -2,13 +2,13 @@
 // zips anything, and by release-check.test.mjs. Read-only: it only lists and reads files.
 //
 // Never in a release: certificates, private keys, DPAPI files, tokens, settings, logs, debug symbols, or
-// anything naming the developer's machine (user folders, the personal dynv6 name, the packager's own user
-// name and e-mail, which package-release.mjs passes in at run time and never stores).
+// anything naming the developer's machine (user folders, any real dynv6 name, the packager's own user name,
+// e-mail and certificate names, which package-release.mjs passes in at run time and never stores).
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { extname, join, relative, sep } from 'node:path'
 
 /** Files every release must have (relative to the release folder). */
-export const required = ['Companion.exe', 'README.txt', 'THIRD-PARTY-NOTICES.txt', join('wwwroot', 'index.html'), join('wwwroot', 'manifest.webmanifest')]
+export const required = ['Companion.exe', 'README.txt', 'ALPHA-TEST-CHECKLIST.txt', 'THIRD-PARTY-NOTICES.txt', join('wwwroot', 'index.html'), join('wwwroot', 'manifest.webmanifest')]
 
 /** File extensions and names that must never ship. */
 const forbiddenExtensions = new Set(['.pem', '.key', '.pfx', '.p12', '.crt', '.cer', '.dpapi', '.pdb', '.log', '.env', '.unreadable', '.tmp'])
@@ -19,10 +19,32 @@ export const defaultForbiddenText = [
   'BEGIN PRIVATE KEY',
   'BEGIN EC PRIVATE KEY',
   'BEGIN RSA PRIVATE KEY',
-  'companion-example', // The developer's own dynv6 name (S1).
   'C:\\Users\\', // Paths from the build machine.
   'AppData\\Local\\Companion\\', // A state folder path written out (the app builds it at run time).
 ]
+
+/**
+ * The only `<label>.dynv6.net` names a release may contain: made-up examples in the app's own text. Any other
+ * label is somebody's real name (the developer's own is never written here: package-release.mjs adds the names
+ * of this PC's certificates at run time). A new example in the app's text must be added here.
+ */
+export const exampleDynv6Labels = new Set(['pc-example', 'pc-abcdefghjk', 'pc-k7m2x9qa4t', 'unused'])
+
+const isLabelByte = (c) => (c >= 0x61 && c <= 0x7a) || (c >= 0x41 && c <= 0x5a) || (c >= 0x30 && c <= 0x39) || c === 0x2d
+
+/** The labels in front of every ".dynv6.net" in the bytes (UTF-8 and UTF-16); "" for the suffix alone. */
+function dynv6Labels(bytes) {
+  const labels = []
+  for (const [needle, step] of [[Buffer.from('.dynv6.net', 'utf8'), 1], [Buffer.from('.dynv6.net', 'utf16le'), 2]]) {
+    for (let i = bytes.indexOf(needle); i >= 0; i = bytes.indexOf(needle, i + 1)) {
+      let start = i
+      while (start - step >= 0 && isLabelByte(bytes[start - step]) && (step === 1 || bytes[start - step + 1] === 0)) start -= step
+      labels.push(bytes.subarray(start, i).toString(step === 1 ? 'latin1' : 'utf16le').toLowerCase())
+    }
+  }
+
+  return labels
+}
 
 const textExtensions = new Set(['.txt', '.md', '.json', '.html', '.js', '.css', '.webmanifest', '.svg', '.xml', '.config'])
 
@@ -67,6 +89,10 @@ export function checkRelease(folder, { personal = [], scanBinaries = true } = {}
 
     if (!scanBinaries && !textExtensions.has(extension)) continue
     const bytes = readFileSync(path)
+    if (dynv6Labels(bytes).some((label) => label !== '' && !exampleDynv6Labels.has(label))) {
+      problems.push(`${name} contains a dynv6 name that isn't one of the examples`)
+    }
+
     const lower = textExtensions.has(extension) ? Buffer.from(bytes.toString('utf8').toLowerCase(), 'utf8') : null
     const hit = needles.findIndex(([utf8, utf16]) =>
       bytes.includes(utf8) || bytes.includes(utf16) || (lower !== null && lower.includes(Buffer.from(utf8.toString('utf8').toLowerCase(), 'utf8'))))

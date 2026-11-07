@@ -5,7 +5,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AnalysisLevel>latest</AnalysisLevel>
     <!-- The release version (M1.7): shown in Settings, in the release ZIP's name and in Companion.exe's details. -->
-    <Version>0.1.0-alpha.1</Version>
+    <Version>0.1.0-alpha.2</Version>
     <Product>Companion</Product>
   </PropertyGroup>
 </Project>

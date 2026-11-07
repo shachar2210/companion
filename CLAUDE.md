@@ -1,7 +1,8 @@
 # Companion: notes for Claude Code
 
 Phone-to-PC companion: a Windows host (C#/.NET 10) plus a phone web client (React/TS/Vite) talking over
-one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: `docs/m0-report.md`, `docs/m0.5-report.md`, then `docs/m1.0a-report.md`, `docs/m1.1-report.md`, `docs/m1.2-keyboard.md`, `docs/m1.3-report.md`, `docs/m1.4-report.md`, `docs/m1.5-report.md`, `docs/m1.6-report.md` and `docs/m1.7-report.md` (plan: `docs/m1-plan.md`; later phases: `docs/m1.5-profiles-proposal.md`; the desktop app: `docs/desktop.md`; HTTPS for new users: `docs/https-setup.md`; publishing: `docs/release-checklist.md`).
+one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: `docs/m0-report.md`, `docs/m0.5-report.md`, then `docs/m1.0a-report.md`, `docs/m1.1-report.md`, `docs/m1.2-keyboard.md`, `docs/m1.3-report.md`, `docs/m1.4-report.md`, `docs/m1.5-report.md`, `docs/m1.6-report.md` and `docs/m1.7-report.md` (plan: `docs/m1-plan.md`; later phases: `docs/m1.5-profiles-proposal.md`; the desktop app: `docs/desktop.md`; HTTPS for new users: `docs/https-setup.md`; publishing: `docs/release-checklist.md`; what each release contains and what is still unverified:
+`docs/release-notes.md`; the tester's checklist shipped in the ZIP: `docs/release/ALPHA-TEST-CHECKLIST.txt`).
 
 ## Commands (run from the repo root)
 
@@ -211,8 +212,9 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   (`InvariantCulture`), whatever the PC's region. The window reads and asks through `IDesktopHost` only.
   Devices show names and dates, never ids or paths. UI tests build windows without showing them; only the
   opt-in snapshot test (`COMPANION_UI_SNAPSHOTS`) shows one, off-screen and never activated.
-- Release (M1.7): the version is `<Version>` in `Directory.Build.props`. Packages go to `dist/release`, never
-  `dist/companion`. Never commit or ship personal details (the owner's dynv6 name or zone id, user paths,
+- Release (M1.7): the version is `<Version>` in `Directory.Build.props` (0.1.0-alpha.2 since the private Alpha;
+  never reuse a version for different contents). Packages go to `dist/release`, never `dist/companion`.
+  `release-check.mjs` refuses any `<label>.dynv6.net` that isn't one of its listed examples. Never commit or ship personal details (the owner's dynv6 name or zone id, user paths,
   e-mail); `docs/release-checklist.md` lists what the owner still decides (license, commit e-mail).
 
 ## Testing on this machine

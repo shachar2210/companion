@@ -1,14 +1,14 @@
 # Alpha release checklist
 
 For publishing Companion's first public Alpha. Nothing here is automated to publish: each step is the owner's.
-Use it in order.
+Use it in order. For a **private** Alpha with friends only D and "Private Alpha" (below D) are needed.
 
 ## A. Decisions only the owner can make
 
 - [ ] **License.** The repository has no `LICENSE` yet, so it isn't open source until one is added. MIT or
       Apache-2.0 are the usual choices for a project like this. Bundled components are MIT and Apache-2.0, so
       both are compatible. `npm run package:release` copies `LICENSE` into the ZIP once it exists.
-- [ ] **Commit e-mail.** All 30 commits so far carry the e-mail address from your git config. Pushing them
+- [ ] **Commit e-mail.** All commits so far carry the e-mail address from your git config. Pushing them
       publishes it.
   - **Keep it:** nothing to do.
   - **Hide it:** use GitHub's `…@users.noreply.github.com` address for future commits. Rewriting the existing
@@ -20,25 +20,28 @@ Use it in order.
 
 ## B. Integrate the milestones (safest path)
 
-**State on 2026-11-06:**
+**State on 2026-11-08:**
 - `main` is at M1.2 (`99bcbc9`).
-- M1.3 → M1.4 → M1.5 → M1.6 → M1.7 are one straight line of commits on top of it (`m1.7-first-run-release`
-  contains all of them).
+- One straight line of commits sits on top of it:
+  - M1.3 → M1.4 → M1.5 → M1.6 → M1.7;
+  - then `keyboard-ux-refinement`, then `fix-device-revocation` (the Revoke fix and the alpha.2 release
+    preparation).
+- `fix-device-revocation` contains all of them.
 - There is no remote yet.
 
 **Steps:**
 1. Finish the real-device checks you want before integrating:
-   - §8h to §8l in [iphone-safari-test-checklist.md](iphone-safari-test-checklist.md);
-   - at least §8l's "existing installation" and "fresh PC" parts.
+   - §8h to §8m in [iphone-safari-test-checklist.md](iphone-safari-test-checklist.md);
+   - at least §8l's "existing installation" and "fresh PC" parts (the Alpha tester's results count).
 2. Fast-forward, with no merge commits and nothing rewritten:
    ```powershell
    git switch main
-   git merge --ff-only m1.7-first-run-release
+   git merge --ff-only fix-device-revocation
    ```
    If `main` gained commits meanwhile, `--ff-only` refuses. Then rebase the milestone branch onto `main` (or
    merge), and run all tests again.
 3. Optionally tag the milestones on `main` (`git tag m1.6 8d502bf`, …) and the release
-   (`git tag v0.1.0-alpha.1`).
+   (`git tag v0.1.0-alpha.2` on the commit the ZIP was built from: its README.txt names it).
 4. Keep the milestone branches until the release is out; delete them afterwards if you like.
 
 ## C. Before pushing anywhere
@@ -75,9 +78,26 @@ Use it in order.
 - [ ] **SmartScreen:** on that PC, note what it shows. The Alpha is unsigned. Say so in the release notes, with
       the SHA-256.
 
+## Private Alpha (friends, no publishing)
+
+1. **Your own test of the ZIP first.** Quit your running Companion, so the two copies don't compete for port
+   47615. Then:
+   - extract the ZIP to a new folder;
+   - start `Companion.exe` from there. It uses your existing settings and phones, so there's no setup;
+   - Windows Firewall may ask again (its rules are per folder): Allow, private networks only;
+   - check that the iPhone connects and that Settings › Advanced shows the new version;
+   - leave Start with Windows alone in this copy: your entry points to your usual copy;
+   - quit it, and start your usual copy again.
+2. **Send** the ZIP and the `.sha256` through a private channel, not a public link. Send the SHA-256 value
+   itself separately too (a message is enough), so your friend can compare.
+3. **Your friend** follows `ALPHA-TEST-CHECKLIST.txt` (in the ZIP) and sends back what it asks for.
+   Never ask for their dynv6 token.
+4. **Record the results** in §8l "fresh PC" of the [iPhone checklist](iphone-safari-test-checklist.md).
+   [release-notes.md](release-notes.md) says what is still unverified.
+
 ## E. Publish (manual)
 
-- [ ] **Create a GitHub release** `v0.1.0-alpha.1`, marked as a pre-release.
+- [ ] **Create a GitHub release** `v0.1.0-alpha.2` (or the next version), marked as a pre-release.
   - **Attach:** the ZIP and the `.sha256`.
   - **Notes:**
     - what works;
