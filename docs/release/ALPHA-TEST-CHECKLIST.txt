@@ -78,11 +78,16 @@ never yet with a real new account. If it fails, that's exactly what we need to h
 [ ] Turn the iPhone's Wi-Fi off and on again: it reconnects.
 [ ] (YOU) Restart the PC, start Companion.exe again: the iPhone reconnects without
     pairing again.
+[ ] (YOU) In the Companion window: Settings > Restart Companion (once). Within a few
+    seconds the Overview says Ready or Connected again, and the iPhone reconnects.
+[ ] (YOU) Put the PC to sleep for a minute, then wake it: the iPhone reconnects by itself
+    once the PC's Wi-Fi is back.
 
 10. QUIT AND REOPEN
 [ ] Closing the window keeps Companion running (icon next to the clock).
 [ ] (YOU) Right-click the icon > Quit Companion. The iPhone shows it can't reach the PC.
-[ ] (YOU) Start Companion.exe again: no setup this time, and the iPhone reconnects.
+[ ] (YOU) Start Companion.exe again: its window opens, no setup this time, and the iPhone
+    reconnects. (If nothing opens, tell me: look for Companion.exe in Task Manager.)
 [ ] Optional: Settings > Start with Windows > tick "Start Companion when I sign in to
     Windows" (it's off unless you tick it). Sign out and in again: Companion starts by
     itself. Untick it afterwards if you like.

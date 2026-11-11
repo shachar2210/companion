@@ -148,15 +148,26 @@ since M1.0b). The token comes from the managed store, or for the S1 setup from `
   - **The same approved network:** if it drops and comes back, LAN access reopens by itself.
   - **A new address:** Companion restarts on it once the change has settled.
   - **Started before Wi-Fi:** it starts once Windows reports a network.
-  - **An unallowed network:** it waits (amber).
+  - **An unallowed network:** it waits (amber), on this PC only.
+  - **Back on an allowed network (M1.8):** a Companion that was waiting on this PC only (it started on a network
+    that wasn't allowed, or one Windows hadn't identified yet) restarts onto the LAN once Windows reports the
+    change. It never restarts for a network that isn't allowed, and never asks anything on its own.
+  - **Windows hasn't identified the network:** the tray and the Overview say so and offer Try again. If Windows
+    identifies it later without any further network event, that is the way to look again
+    ([m1.8-report.md](m1.8-report.md), remaining risks).
 - **Sleep:** on resume, Companion checks the network at once. Phones reconnect by themselves. It never keeps
   the PC awake.
 - **No retry loops:**
-  - **A failed start** stays failed until Try again, or a network change for a missing network.
-  - **Timers:** the certificate check (every 12 hours) and the LAN check (every 5 seconds, unchanged).
+  - **A failed start** stays failed until Try again, or a network change for a network failure (no network
+    yet, or an address that went away while starting).
+  - **Timers:** the certificate check (every 12 hours) and the LAN check (every 5 seconds, unchanged). The
+    stall measurement (a 50 ms timer) runs only while a phone is connected (M1.8).
   - **Error notices:** at most one a minute.
+- **Stopping never gets stuck (M1.8):** Quit always ends the app, and a restart always starts the new host,
+  whatever happened while the old one stopped; what went wrong is in `desktop-errors.log`.
 - **Unexpected errors:** they go to Activity and to `%LOCALAPPDATA%\Companion\desktop-errors.log` (type,
-  message, stack; capped at 256 KB). Never secrets.
+  message, stack; capped at 256 KB). Never secrets. A start that fails this way is an ordinary failed start
+  ("Not running", with the reason on the Overview and Try again), also when Companion restarted on its own.
 
 ## Running the console host meanwhile
 
@@ -193,11 +204,17 @@ Results on the development PC (your PC will differ):
 |---|---|---|
 | Desktop app (M1.6), idle, no phone, 60 s | 0.36 % (0.22 s CPU per minute) | 83 MB working set, 24 MB private |
 | Release build (M1.7), idle, no phone, 60 s | 0.31 % (0.19 s CPU per minute) | 78 MB working set, 23 MB private |
+| M1.8, before its changes, idle, no phone, 60 s (two runs, 2026-11-10) | 0.54 % (0.33 s CPU per minute) | 80 MB working set, 24 MB private |
+| M1.8, idle, no phone, 60 s (two runs, same day) | 0.21–0.29 % (0.13–0.17 s CPU per minute) | 79–81 MB working set, 23–24 MB private |
 | Console host, one phone connected, heartbeat every 2 s | 0.9–1.3 % | 58 MB working set, 19 MB private |
 
+Compare rows measured on the same day: the PC's own load moves the numbers (M1.7's row and M1.8's "before" row
+are the same code path). M1.8's change: the 50 ms stall timer runs only while a phone is connected.
+
 **Not covered by the numbers:**
-- **On a real LAN:** the LAN check every 5 seconds, real `SendInput` calls, and the certificate check every 12
-  hours.
+- **On a real LAN:** the LAN check every 5 seconds (measured separately in M1.8: about 30 ms elapsed, 6 ms of
+  CPU and 84 KB allocated per check, so about 0.07 s CPU per minute), real `SendInput` calls, and the
+  certificate check every 12 hours.
 - **Renewal traffic:** a renewal is a few HTTPS requests to dynv6 and Let's Encrypt, about every two months.
 
 **Network while idle:**

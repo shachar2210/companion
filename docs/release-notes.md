@@ -1,5 +1,49 @@
 # Release notes
 
+## 0.1.0-alpha.3: reliability (not packaged yet)
+
+The M1.8 review ([m1.8-report.md](m1.8-report.md)), on the `m1.8-reliability-hardening` branch. No new features.
+**alpha.2 testers who finished the setup are affected by the first two items**; an alpha.3 ZIP should replace
+theirs once this branch has been reviewed and its manual checklist passed.
+
+### Fixed
+
+- **Quit, Restart and network changes with Companion's own certificate.** In alpha.2, on a PC set up through the
+  first-run setup (not the developer's own, which uses certificate files):
+  - **Quit Companion** removed the icon but left `Companion.exe` running, and starting Companion again then did
+    nothing until that process was ended in Task Manager (or after signing out);
+  - **Restart Companion**, **Try again** and **Allow phones on this network…** stopped the host without
+    starting it again (a second click did);
+  - after sleep or a new Wi-Fi address, the host stopped and stayed stopped.
+
+  The cause was one read of the certificate after it had been let go. The tests now cover both kinds of
+  certificate.
+- **Back home, Companion comes back by itself.** A Companion that started on a network you hadn't allowed (or
+  one Windows hadn't identified yet) stayed on "this PC only" after you returned to your home network, until you
+  chose Allow phones on this network… or restarted it. It now restarts onto the home network once Windows
+  reports the change. While it waits for Windows to identify a network, the tray and the Overview say so and
+  offer Try again.
+- **A start that fails always says why.** An address that vanished while Companion was starting (right after
+  sleep), or any unexpected error, used to leave "Not running" with no reason and nothing under Activity. Both
+  are now ordinary failed starts with a reason; the first starts again by itself on the next network change.
+- **The iPhone's pairing messages** no longer say "press P" or "press Y" on the PC: those are keys of the
+  developer console. They now say to get a new code, or approve the request, in the Companion window.
+- **The developer console** shows the phone's name when it connects (it showed `""`).
+
+### Changed
+
+- **Lighter while idle.** With no phone connected, Companion no longer runs a 20-times-a-second timer: measured
+  idle CPU went from 0.33 s to 0.13–0.17 s of processor time per minute on the developer's PC. Host stalls
+  are still measured while a phone is connected.
+- **A background certificate check or DNS upkeep that fails unexpectedly** is now reported under Activity instead
+  of being lost.
+
+### Not verified yet
+
+As for alpha.2, plus the manual checklist in [m1.8-report.md](m1.8-report.md#9-manual-acceptance-checklist): the
+fixes above were found and tested with simulated networks and a simulated certificate authority, not on a second
+PC.
+
 ## 0.1.0-alpha.2: first private Alpha (2026-11-08)
 
 For a few friends, by hand: not published. The ZIP is `Companion-0.1.0-alpha.2-win-x64.zip`, with its SHA-256 in

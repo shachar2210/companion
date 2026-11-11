@@ -27,7 +27,7 @@ per second so short stalls are visible. A **DIAG n** badge counts recorded event
 | Network delay, PC → phone | A pong took ≥ 250 ms longer than usual to come back (explains RTT spikes, doesn't freeze the cursor) | Same, other direction |
 | PC received nothing | The host saw ≥ 750 ms without any message, although the phone sends 4 per second | Host gap between messages, reported in the next pong |
 | Phone page busy | The page skipped animation frames for ≥ 250 ms, or handled a touch event ≥ 150 ms late | `requestAnimationFrame` gaps and `performance.now() - event.timeStamp` |
-| PC host stalled | The host process stalled ≥ 100 ms (GC pause, CPU or thread-pool starvation) | 50 ms timer lateness on the host |
+| PC host stalled | The host process stalled ≥ 100 ms (GC pause, CPU or thread-pool starvation) | 50 ms timer lateness on the host, while a phone is connected (M1.8: the timer doesn't run otherwise) |
 | Windows input slow | A `SendInput` call took ≥ 20 ms (e.g. a slow low-level input hook from other software) | Timing around each call |
 | Phone send backlog | Motion was held back ≥ 100 ms because the socket's send buffer was full: the link stalled | Time from the first held-back frame until the buffer drained |
 

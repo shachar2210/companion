@@ -1,7 +1,7 @@
 # Companion: notes for Claude Code
 
 Phone-to-PC companion: a Windows host (C#/.NET 10) plus a phone web client (React/TS/Vite) talking over
-one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: `docs/m0-report.md`, `docs/m0.5-report.md`, then `docs/m1.0a-report.md`, `docs/m1.1-report.md`, `docs/m1.2-keyboard.md`, `docs/m1.3-report.md`, `docs/m1.4-report.md`, `docs/m1.5-report.md`, `docs/m1.6-report.md` and `docs/m1.7-report.md` (plan: `docs/m1-plan.md`; later phases: `docs/m1.5-profiles-proposal.md`; the desktop app: `docs/desktop.md`; HTTPS for new users: `docs/https-setup.md`; publishing: `docs/release-checklist.md`; what each release contains and what is still unverified:
+one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: `docs/m0-report.md`, `docs/m0.5-report.md`, then `docs/m1.0a-report.md`, `docs/m1.1-report.md`, `docs/m1.2-keyboard.md`, `docs/m1.3-report.md`, `docs/m1.4-report.md`, `docs/m1.5-report.md`, `docs/m1.6-report.md`, `docs/m1.7-report.md` and `docs/m1.8-report.md` (the reliability review: findings, what is still a risk, and a manual checklist) (plan: `docs/m1-plan.md`; later phases: `docs/m1.5-profiles-proposal.md`; the desktop app: `docs/desktop.md`; HTTPS for new users: `docs/https-setup.md`; publishing: `docs/release-checklist.md`; what each release contains and what is still unverified:
 `docs/release-notes.md`; the tester's checklist shipped in the ZIP: `docs/release/ALPHA-TEST-CHECKLIST.txt`).
 
 ## Commands (run from the repo root)
@@ -212,7 +212,32 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   (`InvariantCulture`), whatever the PC's region. The window reads and asks through `IDesktopHost` only.
   Devices show names and dates, never ids or paths. UI tests build windows without showing them; only the
   opt-in snapshot test (`COMPANION_UI_SNAPSHOTS`) shows one, off-screen and never activated.
-- Release (M1.7): the version is `<Version>` in `Directory.Build.props` (0.1.0-alpha.2 since the private Alpha;
+- Reliability (M1.8, `docs/m1.8-report.md`):
+  - **A stopped host still answers:** `HostRuntime.GetStatus()` is valid after `DisposeAsync` (front ends keep
+    a stopped host's last status, and `StatusChanged` fires once more at the end). It must read nothing that
+    stopping lets go of: a disposed certificate's dates throw `CryptographicException`, which once broke every
+    restart, stop and quit of installations with Companion's own certificate. `HostController` takes the last
+    status before it stops a host; a stop that fails is reported (`Faulted`) and never keeps the next start,
+    or Quit, from finishing. `ExitThreadCore` always ends the message loop.
+  - **Test both certificate kinds:** the owner's PC uses certificate files; every new installation uses
+    Companion's own (`Managed`). A desktop or lifecycle change needs a test with `FakeAcmeAndDynv6` too.
+  - **A start never throws:** `HostRuntime.StartAsync` returns `HostStartFailure.Unexpected` (its `Error` goes
+    to `desktop-errors.log`) and the caller disposes the runtime. A bind on an address that just went away,
+    or Windows failing to list adapters, is `Network`: only `Network` failures start again on a network change.
+  - **Waiting on this PC only:** a host that started where it couldn't use the LAN (`HostStatus.WaitsForNetwork`:
+    not allowed, or not identified yet) restarts once the PC is on an allowed network
+    (`HostController.NeedsRestart`), and never anywhere else. Still triggered only by Windows' network events
+    and resume: no polling was added.
+  - **Sessions:** `SessionManager.Activated` and `Ended` pair up, the device is known when a session is
+    announced, and a connection that already ended is never activated.
+  - **Idle:** `HostStallMonitor` watches only while a session exists; with nobody connected the host runs no
+    timer of its own several times a second. Measure before and after with `npm run measure:idle`
+    (`--app <a folder outside dist/companion>`).
+  - **Tests:** `FakeNetwork` with `HostPlatform.Listen` (127.0.0.2 stands in for the LAN) runs a host "on the
+    LAN" without binding a real adapter; `HostPlatform.ResolveName` keeps name lookups inside the test.
+  - **The phone's words** name no console keys (P, Y): `Companion.exe` has New code, Approve and Deny.
+- Release (M1.7): the version is `<Version>` in `Directory.Build.props` (0.1.0-alpha.3 on the M1.8 branch, not
+  packaged yet; 0.1.0-alpha.2 is the private Alpha's ZIP;
   never reuse a version for different contents). Packages go to `dist/release`, never `dist/companion`.
   `release-check.mjs` refuses any `<label>.dynv6.net` that isn't one of its listed examples. Never commit or ship personal details (the owner's dynv6 name or zone id, user paths,
   e-mail); `docs/release-checklist.md` lists what the owner still decides (license, commit e-mail).
