@@ -506,7 +506,7 @@ try {
     await until("document.querySelector('.pair-code-input')?.value === ''", 'the field cleared for a new code')
     await host.waitFor((o) => o.slice(mark).includes('A phone tried a pairing code that was already used. Press P for a new one.'), 'the PC console to say so too')
     await screenshot('1e-used-code.png')
-    pass('a used code: the app says it was already used and to press P on the PC, clears the field, and the PC console says the same (M1.4)')
+    pass('a used code: the app says it was already used and to get a new code on the PC, clears the field, and the PC console says the same (M1.4)')
 
     // The steps below expect a paired app: pair again with a fresh code, from the same card.
     mark = host.output().length

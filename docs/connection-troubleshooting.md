@@ -13,12 +13,15 @@ doesn't resolve all look like a connection that never opens. So the app doesn't 
 | Connecting to `<PC>`… | The first try since the app opened (at most 8 s) | Nothing yet |
 | Reconnecting… | A working connection dropped for a moment | Nothing; it comes back by itself |
 | Can't reach `<PC>` | Tries keep failing, or one got no answer at all. Companion keeps trying and keeps the pairing | **Try again**; check the list below. **Pair again** if the PC was reset |
-| Access revoked | The PC removed this app (X in its window) | Pair again |
+| Access revoked | The PC removed this app (Devices › Revoke in the Companion window; X in the console host) | Pair again |
 | Pair again | The PC no longer knows this app (removed after a restart, unused for 90 days) | Pair again |
-| This code has expired / was already used / That's an older QR code / Too many wrong codes / No code is showing | The PC said why the code didn't work | Press P on the PC for a new code |
+| This code has expired / was already used / That's an older QR code / Too many wrong codes / No code is showing | The PC said why the code didn't work | Get a new code on the PC: **New code** in the Companion window (P in the console host) |
 | That code doesn't match | A typing mistake | Correct the digits |
 | Can't reach your PC (while pairing) | No connection opened; the code wasn't sent and still works | Check the network, then Pair |
-| Pairing was interrupted | The connection dropped (or the app was closed) after the code went out | Press P on the PC for a new code |
+| Pairing was interrupted | The connection dropped (or the app was closed) after the code went out | Get a new code on the PC |
+
+The cards name no keys (M1.8): `Companion.exe` has buttons (New code, Approve, Deny), and only the console
+host has the P and Y keys the cards used to mention.
 
 Settings › Connection shows the same status, the PC's name and address, and offers Try again, Pair
 again and Forget this PC.
@@ -87,10 +90,11 @@ milestone.
 
 ## Pairing problems
 
-- Every code is **single use** and lasts **5 minutes**; **5 wrong codes** withdraw it. Press P in the
-  Companion window for a new one. The phone now says which of these happened.
-- The PC always asks for **approval** (Y), after you compare the 6-digit confirmation code.
-- **Keep the phone awake** until you've pressed Y. Closing the app or locking the phone cancels the
+- Every code is **single use** and lasts **5 minutes**; **5 wrong codes** withdraw it. Choose **New code**
+  in the Companion window for a new one (P in the console host). The phone says which of these happened.
+- The PC always asks for **approval** (the **Approve** button; Y in the console host), after you compare
+  the 6-digit confirmation code.
+- **Keep the phone awake** until you've approved. Closing the app or locking the phone cancels the
   request, and the code is used up by then.
 - **Scanning with the iPhone's Camera app** opens Safari, not the Home Screen app, and the two keep
   separate pairings. Use **Scan QR code** inside the app.

@@ -85,11 +85,11 @@ describe('the card over the touchpad (M1.4)', () => {
   it('says why a code was refused and what to do on the PC', () => {
     const card = (refusal: PairingRefusal, reason: 'code_invalid' | 'pairing_invalid' = 'code_invalid') => connectionCard(snapshot({ kind: 'stopped', reason, refusal }, { paired: false }))!
     expect(card('expired').title).toBe('This code has expired')
-    expect(card('expired').text).toContain('press P')
+    expect(card('expired').text).toContain('Get a new code in the Companion window')
     expect(card('used').title).toBe('This code was already used')
     expect(card('replaced', 'pairing_invalid').title).toBe('That’s an older QR code')
     expect(card('withdrawn').title).toBe('Too many wrong codes')
-    expect(card('no_code').text).toContain('press P')
+    expect(card('no_code').text).toContain('Get a new code in the Companion window')
     expect(card('wrong_code').title).toBe('That code doesn’t match')
     // Only a mistyped code is worth correcting; the rest need a new code.
     expect(card('wrong_code').pair).toEqual({ start: 'code', checking: null, clearCode: false })
@@ -119,7 +119,19 @@ describe('the card over the touchpad (M1.4)', () => {
     const unreachable = connectionCard(snapshot({ kind: 'stopped', reason: 'pairing_unreachable' }, { paired: false }))!
     expect(unreachable.text).toContain('wasn’t used')
     expect(unreachable.help).toBe(true)
-    expect(connectionCard(snapshot({ kind: 'stopped', reason: 'pairing_interrupted' }, { paired: false }))!.text).toContain('press P')
+    expect(connectionCard(snapshot({ kind: 'stopped', reason: 'pairing_interrupted' }, { paired: false }))!.text).toContain('Get a new code')
+  })
+
+  it('never names a key of the developer console: the Companion app on the PC has buttons, not P and Y (M1.8)', () => {
+    const cards = [
+      connectionCard(snapshot({ kind: 'awaiting_approval', code: '482913' }, { pairing: 'code' }))!,
+      ...(['not_paired', 'pairing_requested', 'pairing_invalid', 'code_invalid', 'pairing_denied', 'pairing_timeout', 'pairing_unreachable', 'pairing_interrupted', 'auth_failed', 'revoked'] as const).map(
+        (reason) => connectionCard(snapshot({ kind: 'stopped', reason }, { paired: false }))!,
+      ),
+      ...(['expired', 'used', 'replaced', 'wrong_code', 'withdrawn', 'no_code'] as const).map((refusal) => connectionCard(snapshot({ kind: 'stopped', reason: 'code_invalid', refusal }, { paired: false }))!),
+    ]
+    for (const card of cards) expect(`${card.title} ${card.text ?? ''}`).not.toMatch(/\bpress(es|ed)? [A-Z]\b/i)
+    expect(cards[0]!.text).toContain('approve the request there')
   })
 
   it('names revocation, and every stop reason has a card', () => {

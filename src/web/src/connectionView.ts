@@ -41,14 +41,19 @@ export const ACTION_LABELS: Readonly<Record<CardAction, string>> = {
   reconnect: 'Try again',
 }
 
-/** Why a code was refused, when the PC said (M1.4): what happened and what to do on the PC. */
+/**
+ * Why a code was refused, when the PC said (M1.4): what happened and what to do on the PC.
+ *
+ * What to do on the PC is said in words that fit both of its front ends (M1.8): the Companion app has New code,
+ * Approve and Deny buttons, and only the developer console has the P and Y keys these cards used to name.
+ */
 const REFUSALS: Readonly<Record<PairingRefusal, { title: string; text: string }>> = {
-  expired: { title: 'This code has expired', text: 'Codes work for 5 minutes. On the PC, press P for a new one.' },
-  used: { title: 'This code was already used', text: 'Each code works once. On the PC, press P for a new one.' },
-  replaced: { title: 'That’s an older QR code', text: 'Scan the QR code the PC shows now, or press P there for a new one.' },
+  expired: { title: 'This code has expired', text: 'Codes work for 5 minutes. Get a new code in the Companion window on the PC.' },
+  used: { title: 'This code was already used', text: 'Each code works once. Get a new code in the Companion window on the PC.' },
+  replaced: { title: 'That’s an older QR code', text: 'Scan the QR code the PC shows now, or get a new code there.' },
   wrong_code: { title: 'That code doesn’t match', text: 'Check the 8 digits in the Companion window and try again.' },
-  withdrawn: { title: 'Too many wrong codes', text: 'This code no longer works. On the PC, press P for a new one.' },
-  no_code: { title: 'No code is showing on the PC', text: 'In the Companion window on the PC, press P to show one.' },
+  withdrawn: { title: 'Too many wrong codes', text: 'This code no longer works. Get a new code in the Companion window on the PC.' },
+  no_code: { title: 'No code is showing on the PC', text: 'Get a new code in the Companion window on the PC.' },
 }
 
 type PairingStop = Exclude<StopReason, 'replaced' | 'unsupported_version' | 'protocol_error' | 'feature_unavailable'>
@@ -57,12 +62,12 @@ const PAIRING_STOPS: Readonly<Record<PairingStop, { title: string; text: string;
   not_paired: { title: 'Connect to your PC', text: 'Scan the QR code in the Companion window on your PC, or enter its 8-digit code.' },
   pairing_requested: { title: 'Pair again', text: 'Scan the QR code on the PC, or enter its code. This app stays paired until the PC approves.' },
   // Older hosts don't say why; these cover every case then.
-  pairing_invalid: { title: 'This QR code didn’t work', text: 'It may have expired or been used. On the PC, press P for a new one.', tone: 'warn' },
-  code_invalid: { title: 'That code didn’t work', text: 'Check the digits, or press P on the PC for a new code.', tone: 'warn' },
-  pairing_denied: { title: 'Pairing was declined', text: 'It was denied or cancelled on the PC. Press P there for a new code when you’re ready.', tone: 'warn' },
-  pairing_timeout: { title: 'Not approved in time', text: 'Press Y in the Companion window within a minute. Press P there for a new code, then try again.', tone: 'warn' },
+  pairing_invalid: { title: 'This QR code didn’t work', text: 'It may have expired or been used. Get a new code in the Companion window on the PC.', tone: 'warn' },
+  code_invalid: { title: 'That code didn’t work', text: 'Check the digits, or get a new code in the Companion window on the PC.', tone: 'warn' },
+  pairing_denied: { title: 'Pairing was declined', text: 'It was denied or cancelled on the PC. Get a new code there when you’re ready.', tone: 'warn' },
+  pairing_timeout: { title: 'Not approved in time', text: 'Approve the request in the Companion window within a minute. Get a new code there, then try again.', tone: 'warn' },
   pairing_unreachable: { title: 'Can’t reach your PC', text: 'Your code wasn’t used. Check that this iPhone is on the same Wi-Fi as the PC, then try again.', tone: 'warn', help: true },
-  pairing_interrupted: { title: 'Pairing was interrupted', text: 'The connection dropped before the PC approved. On the PC, press P for a new code and try again.', tone: 'warn' },
+  pairing_interrupted: { title: 'Pairing was interrupted', text: 'The connection dropped before the PC approved. Get a new code in the Companion window on the PC and try again.', tone: 'warn' },
   auth_failed: { title: 'Pair again', text: 'Your PC no longer recognizes this app: it was removed there, or unused for 90 days.', tone: 'warn' },
   revoked: { title: 'Access revoked', text: 'This app was removed on your PC. Pair again to keep using it.', tone: 'warn' },
 }
@@ -93,7 +98,7 @@ export function connectionCard(snapshot: ConnectionSnapshot): ConnectionCard | n
       return {
         title: 'Approve on your PC',
         code: status.kind === 'awaiting_approval' ? status.code : undefined,
-        text: 'Check that the Companion window shows the same code, then press Y there.',
+        text: 'Check that the Companion window shows the same code, then approve the request there.',
         actions: ['cancel-pairing'],
       }
     case 'stopped':
