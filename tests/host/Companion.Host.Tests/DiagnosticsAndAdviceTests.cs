@@ -10,7 +10,7 @@ public sealed class HostStallMonitorTests
     public void Late_timer_ticks_are_recorded_as_stalls()
     {
         var time = new ManualTimeProvider();
-        using var monitor = new HostStallMonitor(time, start: false);
+        using var monitor = new HostStallMonitor(time, timer: false);
         var reported = new List<TimeSpan>();
         monitor.Stalled += reported.Add;
         var windowStart = time.GetTimestamp();
@@ -25,6 +25,41 @@ public sealed class HostStallMonitorTests
         Assert.Equal([TimeSpan.FromMilliseconds(180)], reported);
         Assert.Equal(TimeSpan.FromMilliseconds(180), monitor.LongestStallSince(windowStart));
         Assert.Equal(TimeSpan.Zero, monitor.LongestStallSince(time.GetTimestamp() + 1));
+    }
+
+    [Fact]
+    public void The_time_it_was_not_watching_never_counts_as_a_stall()
+    {
+        var time = new ManualTimeProvider();
+        using var monitor = new HostStallMonitor(time, timer: false, watching: false);
+        var reported = new List<TimeSpan>();
+        monitor.Stalled += reported.Add;
+        var start = time.GetTimestamp();
+
+        // Nobody connected for an hour; a tick that was already on its way is ignored.
+        time.Advance(TimeSpan.FromHours(1));
+        monitor.Tick(time.GetTimestamp());
+        Assert.Equal(TimeSpan.Zero, monitor.LongestStallSince(start));
+
+        // A phone connects: the measurement starts now, not an hour ago.
+        monitor.Watching = true;
+        time.Advance(HostStallMonitor.Period);
+        monitor.Tick(time.GetTimestamp());
+        Assert.Empty(reported);
+        Assert.Equal(TimeSpan.Zero, monitor.LongestStallSince(start));
+
+        // A real stall while it watches is still found.
+        time.Advance(HostStallMonitor.Period + TimeSpan.FromMilliseconds(150));
+        monitor.Tick(time.GetTimestamp());
+        Assert.Equal([TimeSpan.FromMilliseconds(150)], reported);
+
+        // The phone leaves, and comes back much later: again no stall from the gap.
+        monitor.Watching = false;
+        time.Advance(TimeSpan.FromMinutes(10));
+        monitor.Watching = true;
+        time.Advance(HostStallMonitor.Period);
+        monitor.Tick(time.GetTimestamp());
+        Assert.Single(reported);
     }
 }
 

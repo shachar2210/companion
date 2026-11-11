@@ -113,7 +113,7 @@ public sealed class ControlConnection : ITransferChannel
     /// <summary>True when the connection arrived on the LAN listener rather than from this PC.</summary>
     public bool ViaLan { get; }
 
-    /// <summary>The authenticated device, once the connection has become active.</summary>
+    /// <summary>The authenticated device: known from just before the connection becomes active, until it is let go.</summary>
     public TrustedDevice? Device
     {
         get
@@ -568,12 +568,22 @@ public sealed class ControlConnection : ITransferChannel
             await SendAsync(approval, Json.PairApprovedMessage);
         }
 
-        if (IsClosing)
+        lock (_gate)
         {
-            return; // A dead connection must not take control away from the active one.
+            if (_phase == Phase.Closing)
+            {
+                return; // A dead connection must not take control away from the active one.
+            }
+
+            // Known before the session is announced, so whoever hears of it can say which phone it is.
+            _device = device;
         }
 
-        var lease = _sessions.Activate(this);
+        if (_sessions.Activate(this) is not { } lease)
+        {
+            return; // Ended meanwhile.
+        }
+
         lock (_gate)
         {
             if (_phase == Phase.Closing)
@@ -583,7 +593,6 @@ public sealed class ControlConnection : ITransferChannel
             }
 
             _phase = Phase.Active;
-            _device = device;
             _lease = lease;
             _features = FeaturePolicy.Grant(
                 new SessionSecurity(

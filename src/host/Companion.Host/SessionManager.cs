@@ -12,13 +12,19 @@ public sealed class SessionManager(InputDispatcher dispatcher, int maxConnection
 {
     private readonly Lock _gate = new();
     private readonly HashSet<ControlConnection> _connections = [];
+
+    // Connections announced with Activated and not yet with Ended: the two events always pair up.
+    private readonly HashSet<ControlConnection> _announced = [];
     private ControlConnection? _active;
     private int _reserved;
 
-    /// <summary>Raised when a connection becomes the active controller.</summary>
+    /// <summary>
+    /// Raised when a connection becomes the active controller. Its <see cref="ControlConnection.Device"/> is
+    /// known by then.
+    /// </summary>
     public event Action<ControlConnection>? Activated;
 
-    /// <summary>Raised when a connection that was ever active ends.</summary>
+    /// <summary>Raised when a connection that was announced with <see cref="Activated"/> ends: once for each.</summary>
     public event Action<ControlConnection>? Ended;
 
     public ControlConnection? Active
@@ -39,6 +45,21 @@ public sealed class SessionManager(InputDispatcher dispatcher, int maxConnection
             lock (_gate)
             {
                 return _connections.Count;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Sessions announced with <see cref="Activated"/> that haven't ended yet: at most one in control, plus
+    /// any it replaced that are still closing. Already current when either event is raised.
+    /// </summary>
+    public int SessionCount
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _announced.Count;
             }
         }
     }
@@ -101,6 +122,7 @@ public sealed class SessionManager(InputDispatcher dispatcher, int maxConnection
 
     internal void Untrack(ControlConnection connection)
     {
+        bool announced;
         lock (_gate)
         {
             _connections.Remove(connection);
@@ -108,22 +130,35 @@ public sealed class SessionManager(InputDispatcher dispatcher, int maxConnection
             {
                 _active = null;
             }
+
+            announced = _announced.Remove(connection);
         }
 
-        if (connection.Device is not null)
+        if (announced)
         {
             Ended?.Invoke(connection);
         }
     }
 
-    internal InputLease Activate(ControlConnection connection)
+    /// <summary>
+    /// Makes a connection the active controller and returns its input lease, or null when the connection
+    /// has ended meanwhile (a pairing approved just as the phone left): a dead connection never takes
+    /// control from a live one, and is never left behind as the active one.
+    /// </summary>
+    internal InputLease? Activate(ControlConnection connection)
     {
         ControlConnection? previous;
         InputLease lease;
         lock (_gate)
         {
+            if (!_connections.Contains(connection))
+            {
+                return null;
+            }
+
             previous = _active;
             _active = connection;
+            _announced.Add(connection);
             lease = dispatcher.Acquire();
         }
 

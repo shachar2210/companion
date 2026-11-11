@@ -39,6 +39,7 @@ public sealed class CompanionServer : IAsyncDisposable
     private readonly TimeProvider _time;
     private volatile string[] _allowedHosts = [];
     private readonly Lock _retryGate = new();
+    private readonly Lock _stallGate = new();
     private readonly KeyboardLabArchive? _lab;
     private ITimer? _saveRetry;
 
@@ -50,7 +51,7 @@ public sealed class CompanionServer : IAsyncDisposable
         _time = time;
 
         Clock = new HostClock(time);
-        StallMonitor = new HostStallMonitor(time);
+        StallMonitor = new HostStallMonitor(time, watching: false);
         Input = new InputDispatcher(input, time);
         Pairing = new PairingService(time, options.PairingTicketLifetime);
         // The development transport never touches the store: trust from it stays in memory and dies with the process.
@@ -58,6 +59,11 @@ public sealed class CompanionServer : IAsyncDisposable
             ? new DeviceRegistry(time, options.DeviceTrust ?? DeviceTrustPolicy.Development)
             : new DeviceRegistry(time, options.DeviceTrust ?? DeviceTrustPolicy.Persistent, options.DeviceStore);
         Sessions = new SessionManager(Input, options.MaxConnections);
+
+        // Stalls are only looked for while a phone is connected to hear of them (its pongs carry them): with
+        // nobody connected, the host has no timer of its own running several times a second.
+        Sessions.Activated += _ => WatchStallsWhileConnected();
+        Sessions.Ended += _ => WatchStallsWhileConnected();
         BaseUri = new Uri("http://127.0.0.1/");
         Devices.Resumed += StopSaveRetries;
         _lab = options.KeyboardLabDirectory is { } lab ? new KeyboardLabArchive(lab) : null;
@@ -88,8 +94,23 @@ public sealed class CompanionServer : IAsyncDisposable
 
     public HostClock Clock { get; }
 
-    /// <summary>Detects host stalls (GC, CPU starvation); reported in pongs and, optionally, on the console.</summary>
+    /// <summary>
+    /// Detects host stalls (GC, CPU starvation) while a phone is connected; reported in pongs and, optionally,
+    /// on the console.
+    /// </summary>
     public HostStallMonitor StallMonitor { get; }
+
+    /// <summary>
+    /// Read and applied under one lock, so two sessions starting and ending at once always leave the monitor
+    /// in the state of whichever count is current.
+    /// </summary>
+    private void WatchStallsWhileConnected()
+    {
+        lock (_stallGate)
+        {
+            StallMonitor.Watching = Sessions.SessionCount > 0;
+        }
+    }
 
     /// <summary>
     /// The origin phones load the client from: <c>https://&lt;certificate name&gt;:47615/</c>, or with the

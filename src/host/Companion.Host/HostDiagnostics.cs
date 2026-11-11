@@ -12,8 +12,13 @@ public sealed class HostClock(TimeProvider time)
 
 /// <summary>
 /// Detects host-side stalls (GC pauses, CPU or thread-pool starvation) by measuring how late a
-/// periodic timer fires. Cheap enough to run always; the latest stalls are reported in pongs and,
-/// with <c>--diagnostics</c>, on the console.
+/// periodic timer fires. The latest stalls are reported in pongs and, with <c>--diagnostics</c>, on the
+/// console.
+/// <para>
+/// It watches only while somebody can use the answer, that is, while a phone is connected
+/// (<see cref="Watching"/>): a timer firing twenty times a second was most of what an idle host cost
+/// (M1.8, measured), and a stall nobody was connected for explains no freeze on a phone.
+/// </para>
 /// </summary>
 public sealed class HostStallMonitor : IDisposable
 {
@@ -31,14 +36,51 @@ public sealed class HostStallMonitor : IDisposable
     private readonly (long At, TimeSpan Lateness)[] _recent = new (long, TimeSpan)[64];
     private int _next;
     private long _last;
+    private bool _watching;
+    private bool _disposed;
 
-    public HostStallMonitor(TimeProvider time, bool start = true)
+    /// <param name="timer">False: no timer at all; a test calls <see cref="Tick"/> itself.</param>
+    /// <param name="watching">Whether it watches from the start; see <see cref="Watching"/>.</param>
+    public HostStallMonitor(TimeProvider time, bool timer = true, bool watching = true)
     {
         _time = time;
         _last = time.GetTimestamp();
-        if (start)
+        _watching = watching;
+        if (timer)
         {
-            _timer = time.CreateTimer(_ => Tick(_time.GetTimestamp()), null, Period, Period);
+            var period = watching ? Period : Timeout.InfiniteTimeSpan;
+            _timer = time.CreateTimer(_ => Tick(_time.GetTimestamp()), null, period, period);
+        }
+    }
+
+    /// <summary>
+    /// Whether the timer runs. Starting it starts the measurement afresh, so the time it was off never
+    /// counts as a stall. Safe from any thread; setting the same value again does nothing.
+    /// </summary>
+    public bool Watching
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _watching;
+            }
+        }
+
+        set
+        {
+            lock (_gate)
+            {
+                if (_watching == value || _disposed)
+                {
+                    return;
+                }
+
+                _watching = value;
+                _last = _time.GetTimestamp();
+                var period = value ? Period : Timeout.InfiniteTimeSpan;
+                _timer?.Change(period, period);
+            }
         }
     }
 
@@ -63,13 +105,27 @@ public sealed class HostStallMonitor : IDisposable
         }
     }
 
-    public void Dispose() => _timer?.Dispose();
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            _disposed = true;
+            _watching = false;
+        }
+
+        _timer?.Dispose();
+    }
 
     internal void Tick(long now)
     {
         TimeSpan lateness;
         lock (_gate)
         {
+            if (!_watching)
+            {
+                return; // A tick already on its way when the timer was stopped.
+            }
+
             lateness = _time.GetElapsedTime(_last, now) - Period;
             _last = now;
             if (lateness < RecordThreshold)
