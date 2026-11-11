@@ -9,9 +9,12 @@ namespace Companion.Desktop;
 /// It adds no host behavior of its own; it only decides when to start or stop the shared runtime.
 /// <list type="bullet">
 /// <item>No retry loops: a failed start stays failed until the user retries, or until Windows reports a
-/// network change (at most one restart per settled change).</item>
+/// network change (at most one restart per settled change, and only when the change can help: see
+/// <see cref="NeedsRestart"/>).</item>
 /// <item>A network that isn't approved is asked about only when the user started Companion or asked for
 /// it; restarts on their own never pop up a question.</item>
+/// <item>A start never throws: an unexpected error is a failed start with its reason, and is passed to
+/// <see cref="Faulted"/> for the error log.</item>
 /// </list>
 /// </summary>
 internal sealed class HostController : IAsyncDisposable
@@ -48,6 +51,9 @@ internal sealed class HostController : IAsyncDisposable
 
     /// <summary>A new runtime is about to start: subscribe to its events here (pairing requests, notices).</summary>
     public event Action<HostRuntime>? RuntimeCreated;
+
+    /// <summary>A start (asked for, or on its own after a network change) failed on an error nobody planned for (any thread).</summary>
+    public event Action<Exception>? Faulted;
 
     public HostRuntime? Runtime
     {
@@ -105,6 +111,11 @@ internal sealed class HostController : IAsyncDisposable
             }
 
             Changed?.Invoke();
+            if (result.Error is { } error)
+            {
+                Faulted?.Invoke(error);
+            }
+
             return result;
         }
         finally
@@ -136,9 +147,9 @@ internal sealed class HostController : IAsyncDisposable
     }
 
     /// <summary>
-    /// Windows reports a network change. Once it has settled, a host that lost its address or never found a
-    /// network restarts once (without asking anything); an approved network that simply came back reopens by
-    /// itself (the runtime's LAN monitor).
+    /// Windows reports a network change. Once it has settled, a host that lost its address, never found a
+    /// network, or is waiting on this PC only while the PC is now on an allowed network restarts once (without
+    /// asking anything); an approved network that simply came back reopens by itself (the runtime's LAN monitor).
     /// </summary>
     public void OnNetworkChanged()
     {
@@ -154,11 +165,19 @@ internal sealed class HostController : IAsyncDisposable
         }
     }
 
-    /// <summary>Whether a settled network change calls for a restart (pure, for tests).</summary>
-    internal static bool NeedsRestart(HostStatus status) => status switch
+    /// <summary>
+    /// Whether a settled network change calls for a restart (pure, for tests). <paramref name="allowedNow"/>
+    /// tells whether the PC is on a network the owner has allowed, right now; it is only asked when that decides.
+    /// </summary>
+    internal static bool NeedsRestart(HostStatus status, Func<bool> allowedNow) => status switch
     {
         { Phase: HostPhase.Failed, Failure: HostStartFailure.Network } => true, // Started before Wi-Fi connected.
         { Phase: HostPhase.Running, Lan: LanAccessState.AddressGone } => true, // A new address: listen on it.
+
+        // Started (or restarted) somewhere it had to stay on this PC only: another network, or one Windows hadn't
+        // identified yet. Only a start gets it onto the LAN, and only an allowed network makes that worth it:
+        // anywhere else it would end up where it is, so it waits (M1.8).
+        { WaitsForNetwork: true } => allowedNow(),
         _ => false,
     };
 
@@ -166,7 +185,7 @@ internal sealed class HostController : IAsyncDisposable
     {
         try
         {
-            if (NeedsRestart(Status))
+            if (NeedsRestart(Status, OnAllowedNetwork))
             {
                 await StartAsync(mayAsk: false);
             }
@@ -175,7 +194,15 @@ internal sealed class HostController : IAsyncDisposable
         {
             // Quitting meanwhile.
         }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Nobody awaits this (a timer started it): say it rather than lose it. The host stays as it was.
+            Faulted?.Invoke(ex);
+        }
     }
+
+    /// <summary>The PC is on a network the owner has allowed, as far as Windows can tell right now. Reads only.</summary>
+    private bool OnAllowedNetwork() => HostRuntime.DescribeNetwork(_options(), _platform) is { Identified: true, Approved: true };
 
     private void OnRuntimeChanged() => Changed?.Invoke();
 
@@ -193,9 +220,22 @@ internal sealed class HostController : IAsyncDisposable
             return;
         }
 
+        // What it was, read while it still runs (as a failed start does): what is shown for a stopped host never
+        // depends on what a stopped host can still answer.
         runtime.StatusChanged -= OnRuntimeChanged;
-        await runtime.DisposeAsync();
-        _lastStatus = runtime.GetStatus() with { Phase = HostPhase.Stopped, ConnectedDevice = null };
+        var last = runtime.GetStatus();
+        try
+        {
+            await runtime.DisposeAsync();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // A host that couldn't stop cleanly must not keep the next one from starting, nor Quit from quitting
+            // (M1.8: one such error did both). It is said, and the stop counts as done.
+            Faulted?.Invoke(ex);
+        }
+
+        _lastStatus = last with { Phase = HostPhase.Stopped, ConnectedDevice = null };
     }
 
     public async ValueTask DisposeAsync()

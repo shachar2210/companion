@@ -65,7 +65,7 @@ internal static class OverviewPresenter
                 { NetworkNeedsApproval: true } => new OverviewRow("Network", "This network isn't allowed yet", Tone.Warning),
                 { Lan: LanAccessState.AddressGone } => new OverviewRow("Network", "The network changed; reconnecting", Tone.Warning),
                 { Lan: LanAccessState.NetworkNotApproved } => new OverviewRow("Network", "On a network you haven't allowed", Tone.Warning),
-                { Lan: LanAccessState.NetworkUnidentified } => new OverviewRow("Network", "Windows can't identify the network", Tone.Warning),
+                { Lan: LanAccessState.NetworkUnidentified } or { NetworkUnidentified: true } => new OverviewRow("Network", "Windows can't identify the network", Tone.Warning),
                 { NetworkName: { } name } => new OverviewRow("Network", $"{name} · phones can connect", Tone.Good),
                 { LoopbackOnly: true } => new OverviewRow("Network", "This PC only", Tone.Warning),
                 _ => new OverviewRow("Network", "Unknown", Tone.Neutral),
@@ -73,6 +73,10 @@ internal static class OverviewPresenter
             if (status.NetworkNeedsApproval)
             {
                 attention.Add(new("Phones can connect only on networks you allow. Allow this one only if it is your own home network.", OverviewAction.AllowNetwork, "Allow this network…"));
+            }
+            else if (status.NetworkUnidentified)
+            {
+                attention.Add(new("Windows hadn't identified this PC's network when Companion started, so phones can't connect yet. Companion looks again when the network changes; you can also look now.", OverviewAction.Retry, "Try again"));
             }
         }
 

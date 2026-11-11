@@ -659,4 +659,123 @@ public sealed class ManagedHttpsRuntimeTests : IDisposable
         Assert.Contains("too many certificates", result.Message, StringComparison.Ordinal);
         Assert.Null(runtime.Server);
     }
+
+    [Fact]
+    public async Task With_its_own_certificate_the_desktop_host_restarts_stops_and_quits_and_still_says_what_it_had()
+    {
+        var https = new ManagedHttpsOptions(ManagedHttpsOptions.DefaultDirectory(_state), FakeAcmeAndDynv6.Zone) { CertificateAuthority = FakeAcmeAndDynv6.Directory };
+        new ManagedHttpsStore(https.Directory).SaveToken(FakeAcmeAndDynv6.Token);
+        var controller = new Companion.Desktop.HostController(
+            () => new HostRuntimeOptions { Managed = https, Address = IPAddress.Loopback, Port = 0, StateDirectory = _state, DryRun = true, NoDnsUpdate = true },
+            (_, _) => throw new InvalidOperationException("no network question expected"),
+            new HostPlatform
+            {
+                DeviceStore = _ => new MemoryDeviceStore(),
+                ApprovedNetworkStore = _ => new MemoryApprovedNetworkStore(),
+                Foreground = () => new FakeForegroundApps(),
+                FirewallRules = () => null,
+                Http = () => new HttpClient(_fake, disposeHandler: false),
+                ProofProbe = (_, value, _) => Task.FromResult(_fake.TxtVisible(value) ? TxtProbeResult.Visible : TxtProbeResult.NotYet),
+                RenewalFirstCheck = Timeout.InfiniteTimeSpan,
+            });
+        var statuses = new System.Collections.Concurrent.ConcurrentQueue<HostPhase>();
+        controller.Changed += () => statuses.Enqueue(controller.Status.Phase); // As the tray does on every change.
+
+        Assert.True((await controller.StartAsync(mayAsk: false)).IsStarted); // Gets its first certificate.
+        var expires = controller.Status.Https!.Expires;
+        Assert.NotNull(expires);
+
+        // Restart Companion (Settings), Try again, Allow this network, or a restart after the network changed.
+        // Before M1.8 the old host was stopped and then asked for its status, which read the certificate it had
+        // just let go: an exception, and no new host. Only installations with Companion's own certificate (every
+        // new one) were affected; the owner's certificate files hid it.
+        var restarted = await controller.StartAsync(mayAsk: false);
+
+        Assert.True(restarted.IsStarted, restarted.Message);
+        Assert.Equal(HostPhase.Running, controller.Status.Phase);
+        Assert.Equal(1, _fake.Accounts); // The saved certificate again: nothing new was asked of the CA.
+
+        await controller.StopAsync();
+        var stopped = controller.Status;
+        Assert.Equal(HostPhase.Stopped, stopped.Phase);
+        Assert.Equal((FakeAcmeAndDynv6.Zone, expires, true), (stopped.Https!.HostName, stopped.Https.Expires, stopped.Https.Managed));
+
+        Assert.True((await controller.StartAsync(mayAsk: false)).IsStarted);
+        await controller.DisposeAsync(); // Quit: before M1.8 this threw too, and Companion.exe stayed behind without its icon.
+        Assert.Null(controller.Runtime);
+        Assert.DoesNotContain(HostPhase.Failed, statuses);
+    }
+
+    [Fact]
+    public async Task A_stopped_host_with_its_own_certificate_still_reports_its_status()
+    {
+        var https = new ManagedHttpsOptions(ManagedHttpsOptions.DefaultDirectory(_state), FakeAcmeAndDynv6.Zone) { CertificateAuthority = FakeAcmeAndDynv6.Directory };
+        new ManagedHttpsStore(https.Directory).SaveToken(FakeAcmeAndDynv6.Token);
+        var runtime = new HostRuntime(
+            new HostRuntimeOptions { Managed = https, Address = IPAddress.Loopback, Port = 0, StateDirectory = _state, DryRun = true, NoDnsUpdate = true },
+            (_, _) => throw new InvalidOperationException("no network question expected"),
+            new HostPlatform
+            {
+                DeviceStore = _ => new MemoryDeviceStore(),
+                ApprovedNetworkStore = _ => new MemoryApprovedNetworkStore(),
+                Foreground = () => new FakeForegroundApps(),
+                FirewallRules = () => null,
+                Http = () => new HttpClient(_fake, disposeHandler: false),
+                ProofProbe = (_, value, _) => Task.FromResult(_fake.TxtVisible(value) ? TxtProbeResult.Visible : TxtProbeResult.NotYet),
+                RenewalFirstCheck = Timeout.InfiniteTimeSpan,
+            });
+        Assert.True((await runtime.StartAsync()).IsStarted);
+        var running = runtime.GetStatus().Https!;
+        var seen = new System.Collections.Concurrent.ConcurrentQueue<HttpsHealth?>();
+        runtime.StatusChanged += () => seen.Enqueue(runtime.GetStatus().Https); // A front end reads the status on every change, the last one included.
+
+        await runtime.DisposeAsync();
+
+        var after = runtime.GetStatus();
+        Assert.Equal(HostPhase.Stopped, after.Phase);
+        Assert.Equal(running, after.Https); // The same name, dates and renewal time as while it ran.
+        Assert.Equal(running, Assert.Single(seen));
+    }
+
+    [Fact]
+    public async Task A_background_check_that_fails_on_something_unforeseen_is_said_and_the_host_keeps_serving()
+    {
+        var https = new ManagedHttpsOptions(ManagedHttpsOptions.DefaultDirectory(_state), FakeAcmeAndDynv6.Zone) { CertificateAuthority = FakeAcmeAndDynv6.Directory };
+        new ManagedHttpsStore(https.Directory).SaveToken(FakeAcmeAndDynv6.Token);
+        var broken = false;
+        var notices = new System.Collections.Concurrent.ConcurrentQueue<HostNotice>();
+        await using var runtime = new HostRuntime(
+            new HostRuntimeOptions { Managed = https, Address = IPAddress.Loopback, Port = 0, StateDirectory = _state, DryRun = true, NoDnsUpdate = true },
+            (_, _) => throw new InvalidOperationException("no network question expected"),
+            new HostPlatform
+            {
+                DeviceStore = _ => new MemoryDeviceStore(),
+                ApprovedNetworkStore = _ => new MemoryApprovedNetworkStore(),
+                Foreground = () => new FakeForegroundApps(),
+                FirewallRules = () => null,
+                Http = () => new HttpClient(new BreakableHandler(_fake, () => broken)),
+                ProofProbe = (_, value, _) => Task.FromResult(_fake.TxtVisible(value) ? TxtProbeResult.Visible : TxtProbeResult.NotYet),
+                RenewalFirstCheck = TimeSpan.FromMilliseconds(100),
+            });
+        runtime.Notice += notices.Enqueue;
+
+        // The first certificate is issued normally; from then on every request fails in a way nothing plans for.
+        runtime.StatusChanged += () => broken |= runtime.GetStatus().Phase == HostPhase.Running;
+        Assert.True((await runtime.StartAsync()).IsStarted);
+
+        // Before M1.8 the timer's check ended in a task nobody watched: nothing was said anywhere.
+        await Eventually.TrueAsync(
+            () => notices.Any(n => n.Level == NoticeLevel.Warning && n.Text.Contains("certificate check failed unexpectedly (NotSupportedException)", StringComparison.Ordinal)),
+            "the failed check was reported");
+        Assert.Equal(HostPhase.Running, runtime.GetStatus().Phase);
+        Assert.NotNull(runtime.Tls); // The certificate it has stays in use.
+        Assert.DoesNotContain(notices, n => n.Text.Contains(FakeAcmeAndDynv6.Token, StringComparison.Ordinal));
+    }
+
+    /// <summary>Passes requests on until <paramref name="broken"/>, then fails them with an exception no caller expects.</summary>
+    private sealed class BreakableHandler(HttpMessageHandler inner, Func<bool> broken) : DelegatingHandler(inner)
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            broken() ? throw new NotSupportedException("simulated") : base.SendAsync(request, cancellationToken);
+    }
 }

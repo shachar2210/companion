@@ -48,7 +48,7 @@ internal static class TrayPresenter
             { NetworkNeedsApproval: true } => (TrayLook.Waiting, "Waiting: this network isn't allowed yet"),
             { Lan: LanAccessState.AddressGone } => (TrayLook.Waiting, "Waiting: the network changed"),
             { Lan: LanAccessState.NetworkNotApproved } => (TrayLook.Waiting, "Waiting: on a network you haven't allowed"),
-            { Lan: LanAccessState.NetworkUnidentified } => (TrayLook.Waiting, "Waiting: Windows can't identify the network"),
+            { Lan: LanAccessState.NetworkUnidentified } or { NetworkUnidentified: true } => (TrayLook.Waiting, "Waiting: Windows can't identify the network"),
             { LoopbackOnly: true } => (TrayLook.Waiting, "Running on this PC only"),
             { ConnectedDevice: not null } => (TrayLook.Connected, status.NetworkName is { } n ? $"Running on \"{n}\"" : "Running"),
             _ => (TrayLook.Ready, status.NetworkName is { } name ? $"Running on \"{name}\"" : "Running"),
@@ -71,7 +71,10 @@ internal static class TrayPresenter
             line,
             status.Phase == HostPhase.Running ? phone : "Phones can't connect",
             OfferAllowNetwork: status.Phase == HostPhase.Running && status.NetworkNeedsApproval,
-            OfferRetry: status.Phase is HostPhase.Failed or HostPhase.Stopped);
+
+            // Also while it waits for Windows to identify the network: Companion looks again by itself when the
+            // network changes, and this is the way to look now (M1.8: that state used to offer nothing).
+            OfferRetry: status.Phase is HostPhase.Failed or HostPhase.Stopped || status is { Phase: HostPhase.Running, NetworkUnidentified: true });
     }
 
     public static string FailureLine(HostStartFailure? failure) => failure switch
@@ -92,6 +95,8 @@ internal static class TrayPresenter
             "Another Companion host is probably running: most likely the console one (Companion.Host). Quit it (press Q in its window), then choose Try again. Companion doesn't stop other programs.",
         HostStartFailure.Network =>
             "Connect this PC to your home Wi-Fi or Ethernet. Companion starts by itself once Windows reports the network.",
+        HostStartFailure.Unexpected =>
+            "Companion hit an error while starting. Choose Try again; if it keeps happening, the details are under Activity and in desktop-errors.log (Settings › Open data folder).",
         _ => "Choose Try again, or check Settings.",
     };
 

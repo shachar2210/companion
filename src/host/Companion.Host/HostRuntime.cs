@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using Companion.Core;
 using Companion.Core.Clipboard;
@@ -89,6 +90,16 @@ internal sealed record HostPlatform
     /// <summary>Firewall rules for the running program (null: unknown, e.g. started as <c>dotnet x.dll</c>).</summary>
     public Func<FirewallRules?> FirewallRules { get; init; } = ReadFirewallRules;
 
+    /// <summary>
+    /// Where the server listens for a LAN endpoint; null: on the endpoint itself. Tests give a loopback
+    /// stand-in (127.0.0.2), so a host "on the LAN" never binds a real adapter: no Windows Firewall prompt,
+    /// and nothing reachable from the network. Approval and monitoring still follow the real endpoint.
+    /// </summary>
+    public Func<LanEndpoint, LanEndpoint>? Listen { get; init; }
+
+    /// <summary>The system resolver: a name's IPv4 addresses, or null when the lookup fails (tests: no lookup leaves the PC).</summary>
+    public Func<string, CancellationToken, Task<IReadOnlyList<IPAddress>?>> ResolveName { get; init; } = HostRuntime.ResolveIPv4Async;
+
     /// <summary>The app in front (M1.5). Null: the real Windows watcher, or the dry run's fake.</summary>
     public Func<IForegroundApps?>? Foreground { get; init; }
 
@@ -140,6 +151,12 @@ internal enum HostStartFailure
 
     /// <summary>The port is taken: most likely another Companion host (the console one) is running.</summary>
     PortInUse,
+
+    /// <summary>
+    /// An error nobody planned for (M1.8); the message says what kind. The host let go of everything it had
+    /// opened, and stays stopped until the owner tries again.
+    /// </summary>
+    Unexpected,
 }
 
 internal sealed record HostStartResult(HostStartFailure? Failure, string? Message)
@@ -147,6 +164,9 @@ internal sealed record HostStartResult(HostStartFailure? Failure, string? Messag
     public static HostStartResult Started { get; } = new(null, null);
 
     public bool IsStarted => Failure is null;
+
+    /// <summary>The exception behind an <see cref="HostStartFailure.Unexpected"/> failure, for the error log.</summary>
+    public Exception? Error { get; init; }
 }
 
 /// <summary>A network the owner hasn't approved yet: the host asks before phones on it may connect.</summary>
@@ -177,7 +197,15 @@ internal sealed record HostStatus(
     int TrustedDevices,
     bool PairingPaused,
     bool DryRun,
-    HttpsHealth? Https = null);
+    HttpsHealth? Https = null,
+    bool NetworkUnidentified = false)
+{
+    /// <summary>
+    /// The host wanted the LAN but listens on this PC only, because the network wasn't allowed or Windows
+    /// couldn't identify it when the host started. It gets onto the LAN by starting again on an allowed network.
+    /// </summary>
+    public bool WaitsForNetwork => Phase == HostPhase.Running && (NetworkNeedsApproval || NetworkUnidentified);
+}
 
 /// <summary>The network this PC is on now, for the setup's "your network" step (M1.7). Only public details.</summary>
 internal sealed record CurrentNetwork(string? Name, string? InterfaceName, bool Approved, bool Identified, string? Problem, FirewallProfiles Profile = FirewallProfiles.None);
@@ -224,14 +252,18 @@ internal sealed class HostRuntime : IAsyncDisposable
     private HostStartResult? _failure;
     private TlsCertificate? _tls;
 
-    // The certificate's public details, kept for the status after the certificate itself is let go.
+    // The certificate's public details, kept for the status after the certificate itself is let go: a front end
+    // asks for the status of a stopped host too, and a disposed certificate can't be read any more (its dates
+    // throw CryptographicException). Set with the certificate (Serve), read under the lock.
     private string? _certificateName;
+    private DateTimeOffset? _certificateValidFrom;
     private DateTimeOffset? _certificateExpires;
     private LanEndpoint? _endpoint;
     private ApprovedNetworks? _approvals;
     private NetworkProfile? _profile;
     private string? _approvedNetworkName;
     private bool _networkNeedsApproval;
+    private bool _networkUnidentified;
     private LanAccessMonitor? _lanMonitor;
     private CompanionServer? _server;
     private DnsAddressKeeper? _dnsKeeper;
@@ -289,7 +321,11 @@ internal sealed class HostRuntime : IAsyncDisposable
 
     public bool IsDryRun => _options.DryRun;
 
-    /// <summary>Starts everything. Returns why it couldn't, with what to do; it never falls back to HTTP.</summary>
+    /// <summary>
+    /// Starts everything. Returns why it couldn't, with what to do; it never falls back to HTTP. A failure
+    /// nobody planned for is a result too (<see cref="HostStartFailure.Unexpected"/>), never an exception: a
+    /// front end always has a reason to show, and disposing the runtime lets go of whatever it had opened.
+    /// </summary>
     public async Task<HostStartResult> StartAsync()
     {
         lock (_gate)
@@ -303,28 +339,25 @@ internal sealed class HostRuntime : IAsyncDisposable
         }
 
         RaiseStatus();
+        HostStartResult result;
         try
         {
-            var result = await StartCoreAsync();
-            lock (_gate)
-            {
-                _phase = result.IsStarted ? HostPhase.Running : HostPhase.Failed;
-                _failure = result.IsStarted ? null : result;
-            }
-
-            RaiseStatus();
-            return result;
+            result = await StartCoreAsync();
         }
-        catch
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            lock (_gate)
-            {
-                _phase = HostPhase.Failed;
-            }
-
-            RaiseStatus();
-            throw;
+            // The type and the message only: Companion never puts a secret in an exception.
+            result = new HostStartResult(HostStartFailure.Unexpected, $"Companion couldn't start ({ex.GetType().Name}: {ex.Message})") { Error = ex };
         }
+
+        lock (_gate)
+        {
+            _phase = result.IsStarted ? HostPhase.Running : HostPhase.Failed;
+            _failure = result.IsStarted ? null : result;
+        }
+
+        RaiseStatus();
+        return result;
     }
 
     private async Task<HostStartResult> StartCoreAsync()
@@ -351,9 +384,7 @@ internal sealed class HostRuntime : IAsyncDisposable
             try
             {
                 // Disposing the certificate at exit also deletes the temporary key Windows' TLS stack used.
-                _tls = TlsCertificate.Load(_options.CertificatePath!, _options.KeyPath, DateTimeOffset.UtcNow);
-                _certificateName = _tls.HostName;
-                _certificateExpires = _tls.NotAfter;
+                Serve(TlsCertificate.Load(_options.CertificatePath!, _options.KeyPath, DateTimeOffset.UtcNow));
             }
             catch (InvalidOperationException ex)
             {
@@ -361,7 +392,19 @@ internal sealed class HostRuntime : IAsyncDisposable
             }
         }
 
-        var endpoint = NetworkSetup.Resolve(_options.Address, _platform.EnumerateNetworks(), out var networkError);
+        IReadOnlyList<NetworkCandidate> networks;
+        try
+        {
+            networks = _platform.EnumerateNetworks();
+        }
+        catch (NetworkInformationException ex)
+        {
+            // Windows can fail to list its adapters while the network is changing (after sleep, a new Wi-Fi).
+            // A network failure, so a front end tries again once the change has settled.
+            return new(HostStartFailure.Network, $"Windows couldn't list this PC's network adapters just now ({ex.Message})");
+        }
+
+        var endpoint = NetworkSetup.Resolve(_options.Address, networks, out var networkError);
         if (endpoint is null)
         {
             return new(HostStartFailure.Network, networkError!);
@@ -413,7 +456,7 @@ internal sealed class HostRuntime : IAsyncDisposable
 
         var options = new CompanionServerOptions
         {
-            Endpoint = endpoint,
+            Endpoint = endpoint.IsLoopback ? endpoint : _platform.Listen?.Invoke(endpoint) ?? endpoint,
             Port = _options.Port,
             WebRootPath = _options.WebRoot ?? WebRootLocator.Locate(),
             Tls = _tls,
@@ -429,10 +472,23 @@ internal sealed class HostRuntime : IAsyncDisposable
         {
             await server.StartAsync();
         }
-        catch (IOException ex)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            await server.DisposeAsync();
-            return new(HostStartFailure.PortInUse, $"Could not listen on port {options.Port}: {ex.Message}");
+            await server.DisposeAsync(); // Nothing half-open stays behind, whatever went wrong.
+            switch (ex)
+            {
+                case IOException:
+                    // Kestrel's "address already in use".
+                    return new(HostStartFailure.PortInUse, $"Could not listen on port {options.Port}: {ex.Message}");
+                case SocketException { SocketErrorCode: SocketError.AddressNotAvailable }:
+                    // The address was this PC's a moment ago: the network is changing under the start (after
+                    // sleep, a new DHCP lease). A network failure, so a front end tries again once it has settled.
+                    return new(HostStartFailure.Network, $"{options.Endpoint.Address} is no longer this PC's address: the network changed while Companion was starting.");
+                case SocketException socket:
+                    return new(HostStartFailure.Unexpected, $"Windows refused to listen on port {options.Port} ({socket.SocketErrorCode}): {ex.Message}") { Error = ex };
+                default:
+                    throw;
+            }
         }
 
         _server = server;
@@ -461,7 +517,18 @@ internal sealed class HostRuntime : IAsyncDisposable
         StartupNotes = await DescribeStartupAsync(endpoint, server);
         if (_dnsKeeper is not null)
         {
-            _ = _dnsKeeper.RunAsync(_dnsFirst, _stop.Token).ContinueWith(_ => { }, TaskScheduler.Default);
+            // Runs until the host stops. If it ever ends on an error instead, say so: the name would silently
+            // stop following this PC's address.
+            var stop = _stop.Token;
+            _ = _dnsKeeper.RunAsync(_dnsFirst, stop).ContinueWith(
+                t =>
+                {
+                    if (t.Exception?.GetBaseException() is { } error && !stop.IsCancellationRequested)
+                    {
+                        Raise(NoticeLevel.Warning, $"DNS: keeping the name on this PC's address stopped unexpectedly ({error.GetType().Name}). Restart Companion to resume it.");
+                    }
+                },
+                TaskScheduler.Default);
         }
 
         if (_managed is not null)
@@ -490,7 +557,7 @@ internal sealed class HostRuntime : IAsyncDisposable
         _certificateName = managed.HostName;
         try
         {
-            _tls = _managed.LoadCertificate();
+            Serve(_managed.LoadCertificate());
         }
         catch (InvalidOperationException ex)
         {
@@ -501,12 +568,28 @@ internal sealed class HostRuntime : IAsyncDisposable
                 return new(HostStartFailure.Certificate, $"HTTPS certificate for {managed.HostName}: {ex.Message}. {outcome.Message}");
             }
 
-            _tls = outcome.Certificate;
+            Serve(outcome.Certificate);
             Raise(NoticeLevel.Success, outcome.Message);
         }
 
-        _certificateExpires = _tls.NotAfter;
         return null;
+    }
+
+    /// <summary>
+    /// Takes a certificate into use and remembers its public details for the status, which outlives it
+    /// (see <see cref="GetStatus"/>). Returns the one it replaces, still the caller's to keep or let go.
+    /// </summary>
+    private TlsCertificate? Serve(TlsCertificate tls)
+    {
+        lock (_gate)
+        {
+            var previous = _tls;
+            _tls = tls;
+            _certificateName = tls.HostName;
+            _certificateValidFrom = tls.NotBefore;
+            _certificateExpires = tls.NotAfter;
+            return previous;
+        }
     }
 
     private async Task RenewInBackgroundAsync()
@@ -518,6 +601,12 @@ internal sealed class HostRuntime : IAsyncDisposable
         catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
         {
             // Stopping.
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Nobody awaits a background check, so its failure is said here rather than lost. The type only:
+            // the next check, in 12 hours or at the next start, tries again.
+            Raise(NoticeLevel.Warning, $"HTTPS: the certificate check failed unexpectedly ({ex.GetType().Name}). Companion checks again in {RenewalPolicy.CheckInterval.TotalHours:F0} hours; the current certificate stays in use.");
         }
     }
 
@@ -541,13 +630,10 @@ internal sealed class HostRuntime : IAsyncDisposable
                 {
                     lock (_gate)
                     {
-                        if (current is not null)
+                        if (Serve(renewed) is { } replaced)
                         {
-                            _retired.Add(current); // Open sessions still use it; let go at stop.
+                            _retired.Add(replaced); // Open sessions still use it; let go at stop.
                         }
-
-                        _tls = renewed;
-                        _certificateExpires = renewed.NotAfter;
                     }
 
                     Raise(NoticeLevel.Success, $"HTTPS: {outcome.Message} Phones keep their connection.");
@@ -638,6 +724,7 @@ internal sealed class HostRuntime : IAsyncDisposable
         var shownName = DisplayText.Sanitize(_profile?.Name, 64);
         if (_profile is null || _profile.NetworkId == Guid.Empty)
         {
+            _networkUnidentified = true;
             Raise(NoticeLevel.Warning, $"Windows cannot identify the network on {endpoint.InterfaceName}, so it cannot be approved. Listening on this PC only.");
             return LanEndpoint.LoopbackOnly;
         }
@@ -756,7 +843,7 @@ internal sealed class HostRuntime : IAsyncDisposable
         {
             var http = Own(new HttpClient { Timeout = TimeSpan.FromSeconds(15) });
             var provider = new Dynv6Provider(http, _tls.HostName, token);
-            _dnsKeeper = new DnsAddressKeeper(_tls.HostName, endpoint.Address, provider, ResolveIPv4Async, () => lanMonitor.IsOpen, Task.Delay);
+            _dnsKeeper = new DnsAddressKeeper(_tls.HostName, endpoint.Address, provider, _platform.ResolveName, () => lanMonitor.IsOpen, Task.Delay);
             _dnsKeeper.Reported += report => DnsReported?.Invoke(report);
         }
         else
@@ -813,7 +900,7 @@ internal sealed class HostRuntime : IAsyncDisposable
         }
         else if (_tls is not null)
         {
-            var resolved = endpoint.IsLoopback ? null : await ResolveIPv4Async(_tls.HostName, CancellationToken.None);
+            var resolved = endpoint.IsLoopback ? null : await _platform.ResolveName(_tls.HostName, _stop.Token);
             notes = [.. notes, .. TlsAdvice.Describe(_tls.HostName, _tls.NotAfter, endpoint.IsLoopback ? null : endpoint.Address, DateTimeOffset.UtcNow, resolved)];
         }
 
@@ -847,14 +934,25 @@ internal sealed class HostRuntime : IAsyncDisposable
 
     // ---- Status
 
+    /// <summary>
+    /// The host as it is now. Also valid after <see cref="DisposeAsync"/> (a front end keeps the last status of
+    /// a stopped host, and <see cref="StatusChanged"/> is raised once more at the very end): it reads nothing
+    /// that stopping lets go of, the certificate least of all.
+    /// </summary>
     public HostStatus GetStatus()
     {
         HostPhase phase;
         HostStartResult? failure;
+        string? certificateName;
+        DateTimeOffset? validFrom;
+        DateTimeOffset? expires;
         lock (_gate)
         {
             phase = _phase;
             failure = _failure;
+            certificateName = _certificateName;
+            validFrom = _certificateValidFrom;
+            expires = _certificateExpires;
         }
 
         var server = _server;
@@ -865,8 +963,8 @@ internal sealed class HostRuntime : IAsyncDisposable
             failure?.Failure,
             failure?.Message,
             server?.BaseUri,
-            _certificateName,
-            _certificateExpires,
+            certificateName,
+            expires,
             endpoint?.IsLoopback ?? false,
             _approvedNetworkName,
             _networkNeedsApproval,
@@ -875,24 +973,10 @@ internal sealed class HostRuntime : IAsyncDisposable
             server?.Devices.Count ?? 0,
             server?.Devices.IsSuspended ?? false,
             _options.DryRun,
-            DescribeHttps());
-    }
-
-    private HttpsHealth? DescribeHttps()
-    {
-        if (_managed is { } managed)
-        {
-            try
-            {
-                return managed.Describe(_tls);
-            }
-            catch (ObjectDisposedException)
-            {
-                return new HttpsHealth(managed.HostName, _certificateExpires, Managed: true);
-            }
-        }
-
-        return _certificateName is { } name ? new HttpsHealth(name, _certificateExpires, Managed: false) : null;
+            _managed is { } managed ? managed.Describe(validFrom, expires)
+                : certificateName is not null ? new HttpsHealth(certificateName, expires, Managed: false)
+                : null,
+            _networkUnidentified);
     }
 
     // ---- Pairing (the owner decides every request; nothing here approves one)

@@ -349,6 +349,7 @@ internal sealed class SettingsPage : Page
         _network.Text = status switch
         {
             { NetworkNeedsApproval: true } => "This PC's network isn't allowed yet, so phones can't connect. Allow it only if it is your own home network.",
+            { NetworkUnidentified: true } => "Windows hadn't identified this PC's network when Companion started, so phones can't connect yet. Companion looks again when the network changes; Restart Companion looks now.",
             { NetworkName: { } name } => $"Phones may connect on “{name}”. On any other network Companion waits until you allow it.",
             { LoopbackOnly: true } => "Listening on this PC only.",
             _ => "Phones may connect only on networks you allow.",

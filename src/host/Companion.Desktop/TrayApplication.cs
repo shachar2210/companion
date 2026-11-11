@@ -69,6 +69,7 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
         _controller = new HostController(() => _launch.RuntimeOptions(_settings, _stateDirectory), AskAboutNetworkAsync);
         _controller.Changed += () => Post(UpdateStatus);
         _controller.RuntimeCreated += Subscribe;
+        _controller.Faulted += ReportError; // An unexpected error in a start, also one nobody asked for (a network change).
 
         var menu = new ContextMenuStrip { Renderer = Theme.MenuRenderer(), BackColor = Theme.Surface, ForeColor = Theme.Text, Font = Theme.Body };
         var pair = new ToolStripMenuItem("Pair a new phone…", null, (_, _) => OpenWindow(PageKind.Pair));
@@ -136,8 +137,13 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
         var result = await _controller.StartAsync(mayAsk);
         if (!result.IsStarted)
         {
-            Log(Tone.Bad, result.Message ?? "Companion couldn't start.");
-            Balloon(TrayPresenter.FailureLine(result.Failure), TrayPresenter.Recovery(result.Failure), ToolTipIcon.Error);
+            // An unexpected error was reported already (the controller's Faulted: the log file, Activity, a balloon).
+            if (result.Error is null)
+            {
+                Log(Tone.Bad, result.Message ?? "Companion couldn't start.");
+                Balloon(TrayPresenter.FailureLine(result.Failure), TrayPresenter.Recovery(result.Failure), ToolTipIcon.Error);
+            }
+
             return;
         }
 
@@ -660,10 +666,25 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
         ExitThread(); // Runs Shutdown and ends the message loop.
     }
 
+    /// <summary>
+    /// Quit always quits: whatever goes wrong while stopping, the message loop ends. Before M1.8 an exception
+    /// here left Companion.exe running without its icon or window, and it then answered every later launch
+    /// (the single-instance hand-over) by doing nothing, until it was ended in Task Manager.
+    /// </summary>
     protected override void ExitThreadCore()
     {
-        Shutdown();
-        base.ExitThreadCore();
+        try
+        {
+            Shutdown();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _errors.Write(ex);
+        }
+        finally
+        {
+            base.ExitThreadCore();
+        }
     }
 
     /// <summary>Stops the host (phones disconnected, every held button and key released) and removes the icon.</summary>
@@ -684,10 +705,31 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
             _window.Close();
         }
 
-        // Stopped here, off the UI thread, so a session's last messages can still be answered; bounded.
-        if (!Task.Run(async () => await _controller.DisposeAsync()).Wait(TimeSpan.FromSeconds(8)))
+        // Stopped here, off the UI thread, so a session's last messages can still be answered; bounded. The input
+        // is looked up first: once the stop is under way the controller no longer has the runtime to ask, and a
+        // stop that takes too long or fails part-way must still leave no button or key held.
+        var input = _controller.Runtime?.Server?.Input;
+        StopWithin(async () => await _controller.DisposeAsync(), TimeSpan.FromSeconds(8), () => input?.ReleaseAll(), _errors.Write);
+    }
+
+    /// <summary>
+    /// Runs the host's stop off the calling (UI) thread and waits for it, at most <paramref name="limit"/>. A stop
+    /// that takes too long or fails still gets <paramref name="releaseInput"/>, a failure is passed to
+    /// <paramref name="report"/>, and nothing is thrown: quitting must always be able to finish.
+    /// </summary>
+    internal static void StopWithin(Func<Task> stop, TimeSpan limit, Action releaseInput, Action<Exception> report)
+    {
+        try
         {
-            _controller.Runtime?.Server?.Input.ReleaseAll();
+            if (!Task.Run(stop).Wait(limit))
+            {
+                releaseInput();
+            }
+        }
+        catch (AggregateException ex)
+        {
+            releaseInput();
+            report(ex.GetBaseException());
         }
     }
 

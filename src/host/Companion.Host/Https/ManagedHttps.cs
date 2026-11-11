@@ -106,14 +106,19 @@ internal sealed class ManagedHttps
         return tls;
     }
 
-    public HttpsHealth Describe(TlsCertificate? current)
+    /// <summary>
+    /// What the owner sees about the certificate in use, from its dates (null: none yet). The dates, not the
+    /// certificate: the status is also asked for after the host stopped, when the certificate has been let go
+    /// and can't be read any more (M1.8: that read threw, which broke every restart, stop and quit).
+    /// </summary>
+    public HttpsHealth Describe(DateTimeOffset? validFrom, DateTimeOffset? expires)
     {
         var state = Store.ReadState();
         return new HttpsHealth(
             _options.HostName,
-            current?.NotAfter,
+            expires,
             Managed: true,
-            current is null ? null : RenewalPolicy.DueAt(current.NotBefore, current.NotAfter, state),
+            validFrom is { } from && expires is { } until ? RenewalPolicy.DueAt(from, until, state) : null,
             state.Failures > 0 || state.RateLimitedUntil > _time.GetUtcNow() ? state.LastProblem : null,
             state.Failures > 0 ? state.NextAttempt : null);
     }

@@ -237,6 +237,14 @@ public sealed class TrayPresenterTests
         Assert.Equal((TrayLook.Idle, "Starting…"), Look(Status(HostPhase.Starting)));
         Assert.Equal((TrayLook.Error, "Not running: the HTTPS certificate needs attention"), Look(Status(HostPhase.Failed) with { Failure = HostStartFailure.Certificate }));
         Assert.Equal((TrayLook.Error, "Not running: another Companion is using the port"), Look(Status(HostPhase.Failed) with { Failure = HostStartFailure.PortInUse }));
+        Assert.Equal((TrayLook.Error, "Not running"), Look(Status(HostPhase.Failed) with { Failure = HostStartFailure.Unexpected }));
+
+        // M1.8: on this PC only because Windows hadn't identified the network at the start, in the words of the
+        // same thing happening later (the LAN monitor's state).
+        var unidentified = Status() with { LoopbackOnly = true, Lan = null, NetworkName = null, NetworkUnidentified = true };
+        Assert.Equal((TrayLook.Waiting, "Waiting: Windows can't identify the network"), Look(unidentified));
+        Assert.Equal(Look(Status() with { Lan = LanAccessState.NetworkUnidentified }), Look(unidentified));
+        Assert.Equal((TrayLook.Waiting, "Running on this PC only"), Look(unidentified with { NetworkUnidentified = false })); // Asked to (a developer's --address 127.0.0.1).
     }
 
     [Fact]
@@ -248,6 +256,13 @@ public sealed class TrayPresenterTests
         Assert.True(TrayPresenter.Describe(Status() with { NetworkNeedsApproval = true }).OfferAllowNetwork);
         Assert.True(TrayPresenter.Describe(Status(HostPhase.Failed)).OfferRetry);
         Assert.Equal("Phones can't connect", TrayPresenter.Describe(Status(HostPhase.Failed)).PhoneLine);
+
+        // Waiting for Windows to identify the network: Try again looks now (M1.8). A developer's host on this PC
+        // only is where it was asked to be, and offers nothing.
+        var onThisPc = Status() with { LoopbackOnly = true, Lan = null, NetworkName = null };
+        Assert.True(TrayPresenter.Describe(onThisPc with { NetworkUnidentified = true }).OfferRetry);
+        Assert.False(TrayPresenter.Describe(onThisPc).OfferRetry);
+        Assert.False(TrayPresenter.Describe(Status()).OfferRetry);
     }
 
     [Fact]
@@ -371,13 +386,28 @@ public sealed class HostControllerTests : IDisposable
     public void Only_a_lost_address_or_a_missing_network_restarts_after_a_network_change()
     {
         var running = new HostStatus(HostPhase.Running, null, null, null, Name, null, false, "Home", false, LanAccessState.Open, null, 0, false, false);
+        static bool Unasked() => throw new InvalidOperationException("the network is looked at only when it decides");
 
-        Assert.False(HostController.NeedsRestart(running));
-        Assert.True(HostController.NeedsRestart(running with { Lan = LanAccessState.AddressGone }));
-        Assert.False(HostController.NeedsRestart(running with { Lan = LanAccessState.NetworkNotApproved })); // Waits for the approved network to return.
-        Assert.True(HostController.NeedsRestart(running with { Phase = HostPhase.Failed, Failure = HostStartFailure.Network }));
-        Assert.False(HostController.NeedsRestart(running with { Phase = HostPhase.Failed, Failure = HostStartFailure.Certificate })); // No retry loop.
-        Assert.False(HostController.NeedsRestart(running with { Phase = HostPhase.Failed, Failure = HostStartFailure.PortInUse }));
+        Assert.False(HostController.NeedsRestart(running, Unasked));
+        Assert.True(HostController.NeedsRestart(running with { Lan = LanAccessState.AddressGone }, Unasked));
+        Assert.False(HostController.NeedsRestart(running with { Lan = LanAccessState.NetworkNotApproved }, Unasked)); // Waits for the approved network to return.
+        Assert.True(HostController.NeedsRestart(running with { Phase = HostPhase.Failed, Failure = HostStartFailure.Network }, Unasked));
+        Assert.False(HostController.NeedsRestart(running with { Phase = HostPhase.Failed, Failure = HostStartFailure.Certificate }, Unasked)); // No retry loop.
+        Assert.False(HostController.NeedsRestart(running with { Phase = HostPhase.Failed, Failure = HostStartFailure.PortInUse }, Unasked));
+        Assert.False(HostController.NeedsRestart(running with { Phase = HostPhase.Failed, Failure = HostStartFailure.Unexpected }, Unasked)); // The owner decides.
+        Assert.False(HostController.NeedsRestart(running with { LoopbackOnly = true, Lan = null, NetworkName = null }, Unasked)); // Asked to stay on this PC (--address 127.0.0.1).
+    }
+
+    [Fact]
+    public void A_host_waiting_on_this_PC_only_restarts_once_the_PC_is_on_an_allowed_network_and_only_then()
+    {
+        var waiting = new HostStatus(HostPhase.Running, null, null, null, Name, null, LoopbackOnly: true, null, NetworkNeedsApproval: true, null, null, 0, false, false);
+        var unidentified = waiting with { NetworkNeedsApproval = false, NetworkUnidentified = true };
+
+        Assert.True(HostController.NeedsRestart(waiting, () => true)); // Back home from a network that wasn't allowed.
+        Assert.True(HostController.NeedsRestart(unidentified, () => true)); // Windows has identified the home network by now.
+        Assert.False(HostController.NeedsRestart(waiting, () => false)); // Still somewhere else: a restart would change nothing.
+        Assert.False(HostController.NeedsRestart(unidentified, () => false));
     }
 
     [Fact]
@@ -400,6 +430,29 @@ public sealed class HostControllerTests : IDisposable
         await Eventually.TrueAsync(() => created == 1, "one restart after the change settled");
         await Task.Delay(200, TestContext.Current.CancellationToken);
         Assert.Equal(1, created);
+    }
+
+    [Fact]
+    public void Quitting_finishes_whatever_the_stop_does_and_never_leaves_input_held()
+    {
+        var (released, reported) = (0, new List<Exception>());
+
+        // A stop that works: nothing more to do.
+        TrayApplication.StopWithin(() => Task.CompletedTask, TimeSpan.FromSeconds(5), () => released++, reported.Add);
+        Assert.Equal((0, 0), (released, reported.Count));
+
+        // A stop that fails (M1.8: reading a certificate already let go). Before, this exception left the quit
+        // half done: no icon, no window, and a process that ignored every later launch.
+        TrayApplication.StopWithin(() => throw new System.Security.Cryptography.CryptographicException("m_safeCertContext is an invalid handle."), TimeSpan.FromSeconds(5), () => released++, reported.Add);
+        Assert.Equal(1, released);
+        Assert.IsType<System.Security.Cryptography.CryptographicException>(Assert.Single(reported));
+
+        // A stop that hangs: held buttons and keys are released anyway, and the quit goes on.
+        using var never = new ManualResetEventSlim();
+        TrayApplication.StopWithin(() => Task.Run(() => never.Wait(TimeSpan.FromSeconds(30))), TimeSpan.FromMilliseconds(100), () => released++, reported.Add);
+        Assert.Equal(2, released);
+        Assert.Single(reported);
+        never.Set();
     }
 
     [Fact]

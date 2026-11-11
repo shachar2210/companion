@@ -294,12 +294,18 @@ internal sealed class PhoneClient : IAsyncDisposable
     /// <summary>The <c>session.ready</c> message, once authenticated through the harness.</summary>
     public JsonElement Ready { get; set; }
 
-    public static async Task<PhoneClient> ConnectAsync(Uri uri, string? origin, X509Certificate2? trustedServerCertificate = null)
+    /// <param name="host">The Host header, when it differs from the address in <paramref name="uri"/> (a phone uses the certificate's name).</param>
+    public static async Task<PhoneClient> ConnectAsync(Uri uri, string? origin, X509Certificate2? trustedServerCertificate = null, string? host = null)
     {
         var socket = new ClientWebSocket();
         if (origin is not null)
         {
             socket.Options.SetRequestHeader("Origin", origin);
+        }
+
+        if (host is not null)
+        {
+            socket.Options.SetRequestHeader("Host", host);
         }
 
         if (trustedServerCertificate is not null)
