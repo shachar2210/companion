@@ -234,7 +234,7 @@ internal sealed class PairingPanel : Panel, IReflow
     private readonly PictureBox _qr = new() { SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.White, Margin = new Padding(0, 0, 20, 0) };
     private readonly Label _code = Ui.Text(string.Empty, Theme.Code);
     private readonly Label _countdown = Ui.Muted();
-    private readonly Label _how = Ui.Text("On your iPhone, open the Camera and point it at the code, then open the link. Or open Companion and tap Enter code.");
+    private readonly Label _how = Ui.Text("In Companion on your iPhone, tap Scan QR code and point it at this code. Or tap Enter code and type it.");
     private readonly Label _message = Ui.Text(string.Empty, color: Theme.Warning);
     private readonly FlatButton _newCode = new("New code", ButtonKind.Secondary);
     private readonly Panel _codeArea = new() { Dock = DockStyle.Top, BackColor = Color.Transparent };

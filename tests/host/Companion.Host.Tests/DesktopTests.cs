@@ -127,8 +127,10 @@ public sealed class DesktopSettingsTests : IDisposable
         var settings = DesktopSettings.Load(_dir, out var problem);
 
         Assert.Null(problem);
-        Assert.EndsWith(Path.Combine("Companion", "S1", "cert", "fullchain.pem"), settings.CertificatePath, StringComparison.OrdinalIgnoreCase);
-        Assert.EndsWith(Path.Combine("Companion", "S1", "cert", "key.pem"), settings.KeyPath, StringComparison.OrdinalIgnoreCase);
+        // The S1 files of the folder in use (M1.9): for %LOCALAPPDATA%\Companion that is the M1.6 path; for any other folder,
+        // never the owner's real files.
+        Assert.Equal(Path.Combine(_dir, "S1", "cert", "fullchain.pem"), settings.CertificatePath);
+        Assert.Equal(Path.Combine(_dir, "S1", "cert", "key.pem"), settings.KeyPath);
         Assert.Equal(CompanionServerOptions.DefaultPort, settings.Port);
         Assert.False(File.Exists(Path.Combine(_dir, DesktopSettings.FileName))); // Loading never writes.
     }

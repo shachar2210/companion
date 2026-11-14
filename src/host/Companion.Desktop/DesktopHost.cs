@@ -49,6 +49,12 @@ internal interface IDesktopHost
     /// <summary>Where Start with Windows points when it is set for another copy.</summary>
     string? StartupOtherPath { get; }
 
+    /// <summary>
+    /// M1.9: false for a copy started with developer options (e.g. a test copy beside the owner's installation): it
+    /// never changes Start with Windows, and the window shows the choice as unavailable rather than refusing it.
+    /// </summary>
+    bool StartupChangeable { get; }
+
     /// <summary>The app's version, e.g. "0.1.0-alpha.1".</summary>
     string Version { get; }
 
@@ -179,7 +185,7 @@ internal static class FirewallWords
     {
         if (rules is null || current == FirewallProfiles.None)
         {
-            return new(Tone.Neutral, "When your iPhone first connects, Windows may ask whether Companion may use the network. Choose Allow (private networks).");
+            return new(Tone.Neutral, "Windows may ask whether Companion may use the network. Choose Allow.");
         }
 
         if (rules.BlockedOn.HasFlag(current))
@@ -192,6 +198,10 @@ internal static class FirewallWords
             return new(Tone.Good, "Windows Firewall lets your iPhone reach Companion on this network.");
         }
 
-        return new(Tone.Neutral, "Windows will ask the first time your iPhone connects: choose Allow.");
+        // Windows asks when Companion starts listening on the network. Its box for the kind of network this one is must
+        // be ticked, or the rule allows the other kind only.
+        return new(Tone.Neutral, current == FirewallProfiles.Public
+            ? "Windows will ask whether Companion may use the network: choose Allow, with Public networks ticked (Windows treats this Wi-Fi as public)."
+            : "Windows will ask whether Companion may use the network: choose Allow.");
     }
 }

@@ -143,11 +143,39 @@ internal sealed class PairPage : Page
     {
         Add(Ui.Text("Pairing lets a phone use this PC's mouse and keyboard. Each code works once, for 5 minutes, and you approve every phone here.", color: Theme.Muted), gap: 6);
         Panel = Add(new PairingPanel(host));
+
+        // M1.9: a new iPhone gets Companion on its Home Screen first, and pairs from there (it keeps its own pairing).
+        _host = host;
+        var toggle = new FlatButton("Show the code that opens Companion", ButtonKind.Quiet) { Margin = Padding.Empty };
+        _openApp.Visible = false;
+        toggle.Click += (_, _) =>
+        {
+            _openApp.Visible = !_openApp.Visible;
+            toggle.Text = _openApp.Visible ? "Hide it" : "Show the code that opens Companion";
+            _openApp.Show(_host.Status.BaseUri);
+            ReflowAll();
+        };
+        Add(Ui.CardOf(
+            Ui.Text("Companion isn't on the iPhone yet?", Theme.Strong),
+            Ui.Muted("Open it on the iPhone and add it to the Home Screen first, then pair from the app."),
+            Ui.Row(toggle)), gap: 10);
+        Add(_openApp);
     }
+
+    private readonly IDesktopHost _host;
+    private readonly OpenAppPanel _openApp = new();
 
     public PairingPanel Panel { get; }
 
-    public override void Refresh(IDesktopHost host) => ReflowAll();
+    public override void Refresh(IDesktopHost host)
+    {
+        if (_openApp.Visible)
+        {
+            _openApp.Show(host.Status.BaseUri);
+        }
+
+        ReflowAll();
+    }
 }
 
 /// <summary>Trusted phones (M1.7): one card each, in plain words, with Revoke (always confirmed).</summary>

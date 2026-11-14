@@ -22,6 +22,11 @@ import { isAppId } from './protocol'
 
 export type StopReason =
   | 'not_paired'
+  /**
+   * M1.9: an iPhone in Safari, not paired yet: the Home Screen app first, since it keeps its own pairing and
+   * settings. A pairing link that opened this page is kept, unused, until the owner chooses Safari after all.
+   */
+  | 'add_to_home_screen'
   /** The user asked to pair again (Settings, the unreachable card); the current credential stays until a new one is approved. */
   | 'pairing_requested'
   /** The scanned QR code was refused (why, if the PC said: the status's `refusal`). */
@@ -85,6 +90,8 @@ export interface ConnectionSnapshot {
    * information (not connected, or no context feature). An app this page doesn't know reads as no app.
    */
   foreground: Foreground | null
+  /** M1.9: a pairing link opened this page and is held, unused, while the Home Screen card shows. */
+  heldPairing: boolean
 }
 
 /** The parts of a WebSocket the connection uses; tests substitute a fake. */
@@ -114,6 +121,8 @@ export interface ConnectionOptions {
   random?: () => number
   /** Optional freeze diagnostics; while enabled, pings go out 4x per second. */
   diagnostics?: Diagnostics
+  /** M1.9: guide an unpaired page to the Home Screen app before pairing (an iPhone or iPad in a browser, over HTTPS). */
+  homeScreenFirst?: boolean
 }
 
 const OPEN = 1
@@ -184,6 +193,9 @@ export class HostConnection {
   private snapshot: ConnectionSnapshot
   private socket: SocketLike | null = null
   private pairing: PendingPairing | null = null
+  /** M1.9: a pairing link held while the Home Screen card shows; never sent unless the owner chooses this browser. */
+  private heldToken: string | null = null
+  private browserChosen = false
   /** The device this connection presented or was given: only its own refusal may forget a credential. */
   private deviceId: string | null = null
   private ready = false
@@ -213,7 +225,7 @@ export class HostConnection {
     this.now = options.now ?? (() => performance.now())
     this.random = options.random ?? Math.random
     const stored = options.credentials.load()
-    this.snapshot = { status: { kind: 'connecting' }, paired: stored !== null, knownHost: stored?.hostName ?? null, latency: null, keyboardRefusal: null, pairing: null, stops: 0, foreground: null }
+    this.snapshot = { status: { kind: 'connecting' }, paired: stored !== null, knownHost: stored?.hostName ?? null, latency: null, keyboardRefusal: null, pairing: null, stops: 0, foreground: null, heldPairing: false }
     this.transfers = new TransferClient(
       { send: (message) => this.send(message), bufferedAmount: () => this.socket?.bufferedAmount ?? 0 },
       {
@@ -263,6 +275,12 @@ export class HostConnection {
    * it in Safari) pairs only if there is no credential, or the PC no longer accepts it.
    */
   start(pairingToken?: string | null): void {
+    if (this.options.homeScreenFirst && !this.browserChosen && !this.options.credentials.load()) {
+      // Pairing here would pair Safari, not the Home Screen app the owner most likely adds next (separate storage).
+      if (pairingToken) this.heldToken = pairingToken
+      this.stop('add_to_home_screen')
+      return
+    }
     if (pairingToken) this.pairing = { token: pairingToken, afterAuth: true }
     if (!this.pairing && !this.options.credentials.load()) {
       this.stop('not_paired')
@@ -271,6 +289,24 @@ export class HostConnection {
     this.attempt = 0
     this.everReady = false
     this.connect()
+  }
+
+  /**
+   * M1.9: the owner chose to use Companion in this browser rather than the Home Screen app: pair here, with the
+   * pairing link that opened the page if there was one (it still needs the PC's approval), else show the ways to pair.
+   */
+  useInBrowser(): void {
+    this.browserChosen = true
+    const token = this.heldToken
+    this.heldToken = null
+    this.update({ heldPairing: false })
+    if (token) this.beginPairing({ token, afterAuth: false })
+    else this.stop('not_paired')
+  }
+
+  /** M1.9: a pairing link opened this page and is waiting, unused (the Home Screen card says so). */
+  get hasHeldPairingLink(): boolean {
+    return this.heldToken !== null
   }
 
   /** Pairs now with a QR code read inside the app; a stored credential is presented as the one it replaces. */
@@ -743,7 +779,7 @@ export class HostConnection {
     this.pairingSent = false
     if (reason !== 'pairing_interrupted') this.pairingInterrupted = false
     this.stops += 1
-    this.update({ status: refusal ? { kind: 'stopped', reason, refusal } : { kind: 'stopped', reason }, stops: this.stops })
+    this.update({ status: refusal ? { kind: 'stopped', reason, refusal } : { kind: 'stopped', reason }, stops: this.stops, heldPairing: this.heldToken !== null })
   }
 
   /** Drops the socket and all per-connection state. Its events are ignored from here on. */

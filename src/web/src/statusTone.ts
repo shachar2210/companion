@@ -43,7 +43,7 @@ export function tone(status: ConnectionStatus): 'ok' | 'busy' | 'bad' | 'idle' {
     case 'ready':
       return 'ok'
     case 'stopped':
-      return status.kind === 'stopped' && (status.reason === 'not_paired' || status.reason === 'pairing_requested') ? 'idle' : 'bad'
+      return status.kind === 'stopped' && (status.reason === 'not_paired' || status.reason === 'pairing_requested' || status.reason === 'add_to_home_screen') ? 'idle' : 'bad'
     case 'unreachable':
       return 'bad'
     default:
@@ -74,6 +74,7 @@ export function statusLabel(snapshot: ConnectionSnapshot): string {
 
 const STOPPED: Record<Extract<ConnectionStatus, { kind: 'stopped' }>['reason'], string> = {
   not_paired: 'Not paired',
+  add_to_home_screen: 'Not paired',
   pairing_requested: 'Pairing',
   pairing_invalid: 'Pairing failed',
   code_invalid: 'Pairing failed',

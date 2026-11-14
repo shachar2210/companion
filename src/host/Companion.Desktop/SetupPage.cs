@@ -40,6 +40,13 @@ internal sealed class SetupPage : Page
 
     // Check, trust and pairing
     private InfoTable? _checks;
+    private OpenAppPanel? _openApp;
+
+    /// <summary>
+    /// M1.9: while the check step shows, the firewall row is read again every 2 seconds until Windows lets phones in, so
+    /// answering Windows' prompt shows up without going Back. Only on this step, and only until then: no timer otherwise.
+    /// </summary>
+    private readonly System.Windows.Forms.Timer _firewallWatch = new() { Interval = 2000 };
     private TrustPanel? _trust;
     private PairingPanel? _pairing;
     private Label? _pairState;
@@ -51,6 +58,8 @@ internal sealed class SetupPage : Page
         _host = host;
         _owner = owner;
         _dialogs = dialogs;
+        _firewallWatch.Tick += (_, _) => OnFirewallWatch();
+        Disposed += (_, _) => _firewallWatch.Dispose();
         _back.Click += (_, _) => GoBack();
         _next.Click += (_, _) => _onNext?.Invoke();
         _position.Tag = "nowrap";
@@ -109,6 +118,10 @@ internal sealed class SetupPage : Page
         {
             UpdatePairState();
         }
+        else if (_step == SetupStep.GetApp)
+        {
+            _openApp?.Show(host.Status.BaseUri); // A restart may have just given it the address.
+        }
     }
 
     public void Show(SetupStep step)
@@ -122,6 +135,8 @@ internal sealed class SetupPage : Page
         }
 
         _step = step;
+        _firewallWatch.Enabled = false;
+        _openApp = null;
         _checks = null;
         _pairing = null;
         _pairState = null;
@@ -149,6 +164,9 @@ internal sealed class SetupPage : Page
                 break;
             case SetupStep.TrustOnPhone:
                 BuildTrustOnPhone();
+                break;
+            case SetupStep.GetApp:
+                BuildGetApp();
                 break;
             case SetupStep.Pair:
                 BuildPair();
@@ -344,7 +362,7 @@ internal sealed class SetupPage : Page
 
     private void BuildLocalSetup(ConnectionSetup connection)
     {
-        Add(Ui.Text("Companion makes a certificate for this PC alone; no account, no internet. In the next steps you install it on your iPhone and turn on full trust for it. Experimental: it hasn't been tested on a real iPhone yet.", color: Theme.Muted), gap: 10);
+        Add(Ui.Text("Companion makes a certificate for this PC alone: no account, no internet. Next you install it on your iPhone and turn on full trust for it. Experimental.", color: Theme.Muted), gap: 10);
         if (connection.Local is { } made)
         {
             var fingerprint = Ui.Text(made.Fingerprint, Theme.Mono, Theme.Muted);
@@ -368,9 +386,9 @@ internal sealed class SetupPage : Page
         {
             Add(Ui.CardOf(
                 Ui.Text("What Companion does now", Theme.Strong),
-                Ui.Muted("•  Makes a new key pair and a certificate for a random name like companion-k7m2xq.local, valid for about two years."),
-                Ui.Muted("•  Destroys the key that signed it right away, so the certificate your iPhone trusts can never vouch for anything else."),
-                Ui.Muted("•  Keeps the server's key encrypted for your Windows account, never in the app's folder and never on the iPhone.")), gap: 10);
+                Ui.Muted("•  Makes a certificate for a random name like companion-k7m2xq.local, valid for about two years."),
+                Ui.Muted("•  Destroys the key that signed it at once, so what your iPhone trusts can never vouch for anything else."),
+                Ui.Muted("•  Keeps its own key encrypted for your Windows account; nothing secret goes to the iPhone.")), gap: 10);
             if (connection.LocalProblem is { } problem)
             {
                 Add(Ui.Text($"The previous certificate can't be used: {problem}", color: Theme.Warning), gap: 10);
@@ -644,7 +662,8 @@ internal sealed class SetupPage : Page
         _checks.Dock = DockStyle.Top;
         card.Controls.Add(_checks);
         Add(card);
-        Primary("Continue", () => Show(SetupStep.Pair), enabled: false);
+        Primary("Continue", () => Show(SetupFlow.Next(SetupStep.Check, Method)), enabled: false);
+        _firewallWatch.Enabled = true; // Until Windows Firewall lets phones in (the owner answers its prompt meanwhile).
         UpdateChecks();
         if (_host.Status.Phase is not (HostPhase.Running or HostPhase.Starting))
         {
@@ -699,7 +718,7 @@ internal sealed class SetupPage : Page
                 // Local HTTPS: the name is answered on the Wi-Fi itself (mDNS); no DNS provider is involved.
                 { Problem: { } problem } => new OverviewRow("Address", $"iPhones may not find this PC by name: {problem}", Tone.Warning),
                 _ when status.LoopbackOnly => new OverviewRow("Address", "Not answered: Companion runs on this PC only", Tone.Warning),
-                _ => new OverviewRow("Address", $"Your Wi-Fi learns where {local.HostName} is from this PC, whatever its address", Tone.Good),
+                _ => new OverviewRow("Address", $"Your iPhone can find {local.HostName} on this Wi-Fi", Tone.Good),
             } : _host.LastDns switch
             {
                 { Status: DnsSyncStatus.InSync or DnsSyncStatus.Updated } => new OverviewRow("Address", "The name points to this PC", Tone.Good),
@@ -710,6 +729,7 @@ internal sealed class SetupPage : Page
                 _ => new OverviewRow("Address", "Managed with your certificate files", Tone.Neutral),
             });
             var firewall = _host.DescribeFirewall();
+            _firewallTone = firewall.Tone;
             rows.Add(new OverviewRow("Windows Firewall", firewall.Text, firewall.Tone));
         }
 
@@ -730,7 +750,43 @@ internal sealed class SetupPage : Page
         Add(Ui.Text("Your iPhone has to trust this PC's certificate before Safari will open Companion. You do it once, on the iPhone; Companion can't and won't do it for you.", color: Theme.Muted), gap: 10);
         _trust = Add(new TrustPanel(_host, _owner, _dialogs));
         _ = _trust.OpenAsync();
-        Primary("I've trusted it on my iPhone", () => Show(SetupStep.Pair));
+        Primary("I've trusted it on my iPhone", () => Show(SetupStep.GetApp));
+    }
+
+    private Tone? _firewallTone;
+
+    /// <summary>Whether the check step is still waiting to see Windows Firewall let phones in (tests).</summary>
+    internal bool WatchingFirewall => _firewallWatch.Enabled;
+
+    /// <summary>The firewall watch's tick: read the checks again; stop once the firewall lets phones in, or off this step.</summary>
+    internal void OnFirewallWatch()
+    {
+        if (_step != SetupStep.Check)
+        {
+            _firewallWatch.Enabled = false;
+            return;
+        }
+
+        UpdateChecks();
+        if (_host.Status.Phase == HostPhase.Running && _firewallTone == Tone.Good)
+        {
+            _firewallWatch.Enabled = false;
+        }
+    }
+
+    // ---- 4c. Companion on the iPhone's Home Screen (M1.9)
+
+    /// <summary>
+    /// The app first, pairing second: the Home Screen app keeps its own pairing and settings (separate from Safari's),
+    /// so it pairs from inside itself, at the next step. This code only opens the page; it carries no pairing token.
+    /// </summary>
+    private void BuildGetApp()
+    {
+        Add(Ui.Text("Companion works best from your iPhone's Home Screen: full screen, with its own icon. Add it there first, then pair from it.", color: Theme.Muted), gap: 10);
+        _openApp = Add(new OpenAppPanel());
+        _openApp.Show(_host.Status.BaseUri);
+        Add(Ui.Muted("Prefer Safari? Skip adding it and pair in Safari instead: the app will offer that choice."));
+        Primary("Continue", () => Show(SetupStep.Pair));
     }
 
     /// <summary>An iPhone downloaded the certificate while the trust step is open.</summary>
@@ -751,9 +807,7 @@ internal sealed class SetupPage : Page
 
     private void BuildPair()
     {
-        Add(Ui.Text(Method == ConnectionMethod.Local
-            ? "Scan the code with your iPhone's Camera, open the link in Safari, and approve the request here. If Safari says “This Connection Is Not Private”, don't continue: go back one step, the certificate isn't trusted yet."
-            : "Scan the code with your iPhone's Camera, open the link, and approve the request here. Use Safari on the iPhone.", color: Theme.Muted), gap: 8);
+        Add(Ui.Text("In Companion on your iPhone (from the Home Screen), tap Scan QR code and scan this code, or tap Enter code. Then approve the request here.", color: Theme.Muted), gap: 8);
         _pairing = Add(new PairingPanel(_host));
         _pairing.Approved += _ =>
         {
@@ -814,10 +868,10 @@ internal sealed class SetupPage : Page
             new DotLabel { Text = phone is null ? "Companion is ready" : $"{phone} is connected", Tone = Tone.Good, Font = Theme.Strong },
             Ui.Muted(phone is null ? "Open Companion's link on your iPhone to connect." : "Move your finger on the iPhone to move this PC's pointer.")), gap: 10);
         Add(Ui.CardOf(
-            Point("On your iPhone", "In Safari, tap Share › Add to Home Screen. Companion then opens full screen and reconnects by itself."),
+            Point("On your iPhone", "Open Companion from your Home Screen whenever you want to use it."),
             Point("On this PC", "Companion lives in the notification area, next to the clock. Closing this window keeps it running; Quit Companion in its menu stops it.")), gap: 10);
-        var startup = new CheckBox { Text = "Start Companion when I sign in to Windows", AutoSize = true, Font = Theme.Body, ForeColor = Theme.Text, Checked = false };
-        Add(Ui.CardOf(startup, Ui.Muted("Off unless you tick it. You can change it later in Settings.")));
+        var startup = new CheckBox { Text = "Start Companion when I sign in to Windows", AutoSize = true, Font = Theme.Body, ForeColor = Theme.Text, Checked = false, Enabled = _host.StartupChangeable };
+        Add(Ui.CardOf(startup, Ui.Muted(_host.StartupChangeable ? "Off unless you tick it. You can change it later in Settings." : SettingsPage.StartupLockedNote)));
         Primary("Finish", () =>
         {
             _host.FinishSetup(startup.Checked);

@@ -241,6 +241,9 @@ internal enum SetupStep
 
     /// <summary>Local HTTPS only (M1.9): install and trust this PC's certificate on the iPhone.</summary>
     TrustOnPhone,
+
+    /// <summary>M1.9: open Companion on the iPhone and add it to the Home Screen, before pairing from inside it.</summary>
+    GetApp,
     Pair,
     Done,
 }
@@ -251,19 +254,23 @@ internal sealed record SetupFacts(bool NetworkAllowed, bool CertificateReady, bo
 /// <summary>
 /// The first-run setup's order and resume point (M1.7). Progress isn't a stored pointer: every step is checked
 /// against what is really there (an allowed network, a working certificate, a paired phone), so an interrupted
-/// setup resumes at the first step that isn't done, and nothing valid is redone or lost. Local HTTPS (M1.9) adds one
-/// step before pairing: trusting this PC's certificate on the iPhone (which the PC can't see, so it is shown again
-/// until a phone is paired).
+/// setup resumes at the first step that isn't done, and nothing valid is redone or lost.
+/// <para>
+/// M1.9: before pairing, the iPhone gets Companion on its Home Screen (<see cref="SetupStep.GetApp"/>), and pairs from
+/// inside that app: Safari and the Home Screen app keep separate storage, so a pairing made in Safari wouldn't carry
+/// over. Local HTTPS adds one more step first: trusting this PC's certificate on the iPhone. The PC can't see either
+/// on the phone, so a setup without a paired phone resumes at the first of them.
+/// </para>
 /// </summary>
 internal static class SetupFlow
 {
     /// <summary>The steps with Trusted HTTPS (the recommended method, and the only one before M1.9).</summary>
     public static readonly IReadOnlyList<SetupStep> Steps =
-        [SetupStep.Welcome, SetupStep.Network, SetupStep.SecureConnection, SetupStep.Check, SetupStep.Pair, SetupStep.Done];
+        [SetupStep.Welcome, SetupStep.Network, SetupStep.SecureConnection, SetupStep.Check, SetupStep.GetApp, SetupStep.Pair, SetupStep.Done];
 
     /// <summary>The steps with Local HTTPS (experimental).</summary>
     public static readonly IReadOnlyList<SetupStep> LocalSteps =
-        [SetupStep.Welcome, SetupStep.Network, SetupStep.SecureConnection, SetupStep.Check, SetupStep.TrustOnPhone, SetupStep.Pair, SetupStep.Done];
+        [SetupStep.Welcome, SetupStep.Network, SetupStep.SecureConnection, SetupStep.Check, SetupStep.TrustOnPhone, SetupStep.GetApp, SetupStep.Pair, SetupStep.Done];
 
     public static IReadOnlyList<SetupStep> StepsFor(ConnectionMethod method) => method == ConnectionMethod.Local ? LocalSteps : Steps;
 
@@ -303,7 +310,7 @@ internal static class SetupFlow
         { CertificateReady: false } => SetupStep.SecureConnection,
         { HostReady: false } => SetupStep.Check,
         { TrustedDevices: 0, Method: ConnectionMethod.Local } => SetupStep.TrustOnPhone,
-        { TrustedDevices: 0 } => SetupStep.Pair,
+        { TrustedDevices: 0 } => SetupStep.GetApp,
         _ => SetupStep.Done,
     };
 
@@ -321,6 +328,7 @@ internal static class SetupFlow
         SetupStep.SecureConnection => "Secure connection",
         SetupStep.Check => "Getting ready",
         SetupStep.TrustOnPhone => "Trust this PC on your iPhone",
+        SetupStep.GetApp => "Put Companion on your iPhone",
         SetupStep.Pair => "Pair your iPhone",
         _ => "You're all set",
     };

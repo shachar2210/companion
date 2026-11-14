@@ -36,9 +36,17 @@ export function ConnectionPanel({ snapshot, connection }: ConnectionPanelProps) 
             </p>
           )}
           {card.text && <p className="overlay-text">{card.text}</p>}
+          {card.steps && (
+            <ol className="overlay-steps">
+              {card.steps.map((step) => (
+                <li key={step}>{step}</li>
+              ))}
+            </ol>
+          )}
         </div>
         {card.pair && <PairActions connection={connection} pair={card.pair} stops={snapshot.stops} />}
-        <CardActions actions={card.actions} secondaryOnly={card.pair !== undefined} connection={connection} />
+        {/* Steps are the main thing to do (M1.9): the actions beside them are quiet alternatives. */}
+        <CardActions actions={card.actions} secondaryOnly={card.pair !== undefined || card.steps !== undefined} connection={connection} />
         {card.help && <ConnectionHelp />}
       </div>
     </section>
@@ -65,6 +73,9 @@ function CardActions({ actions, secondaryOnly, connection }: { actions: readonly
         break
       case 'reload':
         window.location.reload()
+        break
+      case 'use-browser':
+        connection.useInBrowser()
         break
     }
   }

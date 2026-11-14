@@ -167,6 +167,11 @@ function qrFromConsole(output) {
   ])
   return matrix.slice(0, rows[0].length) // Square: an odd size leaves an empty last half row.
 }
+/** M1.9: on the Home Screen card, choose Use in Safari instead (the check's tab stands in for Safari). */
+async function useInSafari() {
+  const clicked = await evaluate("(() => { const b = [...document.querySelectorAll('.overlay button')].find((b) => b.textContent.trim() === 'Use in Safari instead'); b?.click(); return !!b })()")
+  if (!clicked) throw new Error('the Home Screen card should offer Use in Safari instead')
+}
 const colorScheme = (value) => cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] })
 
 async function openSettings() {
@@ -221,6 +226,15 @@ try {
 
   step('Unpaired phone')
   await cdp('Page.navigate', { url: `${host.baseUrl}/` })
+  if (secure) {
+    // M1.9: over HTTPS an unpaired iPhone in Safari is guided to the Home Screen app first (it keeps its own pairing).
+    await until("document.querySelector('.overlay h1')?.textContent === 'Add Companion to your Home Screen'", 'the Home Screen card')
+    const steps = await evaluate("[...document.querySelectorAll('.overlay-steps li')].map((li) => li.textContent)")
+    if (steps.length !== 3 || !steps[1].includes('Add to Home Screen')) throw new Error(`the Home Screen card should give three steps, got ${JSON.stringify(steps)}`)
+    await screenshot('1a-add-to-home-screen.png')
+    await useInSafari()
+    pass('in Safari an unpaired iPhone is guided to the Home Screen app first (three steps), with Use in Safari instead as a choice')
+  }
   await until("document.querySelector('.overlay h1')?.textContent === 'Connect to your PC'", 'the Connect screen')
   const connectButtons = await evaluate("[...document.querySelectorAll('.overlay button')].map((b) => b.textContent.trim())")
   if (!connectButtons.includes('Scan QR code') || !connectButtons.includes('Enter code')) throw new Error(`the Connect screen offers ${JSON.stringify(connectButtons)}`)
@@ -229,7 +243,18 @@ try {
 
   step('Pairing from the QR URL, approved in the host console')
   await cdp('Page.navigate', { url: 'about:blank' })
+  const beforeLink = host.output().length
   await cdp('Page.navigate', { url: `${host.baseUrl}/#pair=${host.token}` })
+  if (secure) {
+    // M1.9: the Camera opens a pairing QR in Safari; the code is held, unused, until the owner chooses Safari.
+    await until("document.querySelector('.overlay h1')?.textContent === 'Add Companion to your Home Screen'", 'the Home Screen card for a scanned pairing link')
+    if (!(await evaluate("document.querySelector('.overlay').textContent.includes('hasn’t been used')"))) throw new Error('the card should say the scanned code was not used')
+    await sleep(600)
+    if (host.output().slice(beforeLink).includes('Pairing request')) throw new Error('a scanned pairing link must not pair Safari before the owner chooses to')
+    if ((await evaluate('location.hash')) !== '') throw new Error('pairing token left in the URL')
+    await useInSafari()
+    pass('a pairing link opened in Safari isn’t used until the owner chooses Use in Safari instead; then it pairs with that code')
+  }
   const [, code] = await host.waitFor((o) => /shows the code (\d{3} \d{3})/.exec(o), 'the approval prompt')
   await until(`document.querySelector('.pair-code')?.textContent === '${code}'`, 'the matching code on the phone')
   if ((await evaluate('location.hash')) !== '') throw new Error('pairing token left in the URL')
@@ -446,6 +471,10 @@ try {
       await until(`${overlayTitle} !== undefined || ${statusText}.startsWith('Connected')`, 'the page')
       await evaluate('localStorage.clear()')
       await cdp('Page.reload', {})
+      if (secure) {
+        await until(`${overlayTitle} === 'Add Companion to your Home Screen'`, 'the Home Screen card of a fresh page')
+        await useInSafari() // This check runs in a browser tab, which stands in for Safari.
+      }
       await until(`${overlayTitle} === 'Connect to your PC'`, 'the Connect screen of a fresh install')
     }
 

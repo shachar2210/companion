@@ -313,6 +313,20 @@ button {
   font-size: 15px;
 }
 
+/* M1.9: numbered steps on a card (adding the app to the Home Screen). */
+.overlay-steps {
+  margin: 0 0 18px;
+  padding-left: 22px;
+  justify-self: stretch;
+  text-align: left;
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.overlay-steps li + li {
+  margin-top: 6px;
+}
+
 /* A quiet mark for states that need the user: amber, not red, since nothing is broken. */
 .overlay-mark {
   width: 10px;

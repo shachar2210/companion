@@ -47,7 +47,7 @@ class FakeSocket implements SocketLike {
   }
 }
 
-function setup({ paired = false } = {}) {
+function setup({ paired = false, homeScreenFirst = false } = {}) {
   const sockets: FakeSocket[] = []
   const frames: (() => void)[] = []
   const credentials = createCredentialStore(null)
@@ -66,6 +66,7 @@ function setup({ paired = false } = {}) {
     now: () => Date.now(),
     random: () => 0.5,
     diagnostics,
+    homeScreenFirst,
   })
   return {
     connection,
@@ -198,6 +199,66 @@ describe('pairing and authentication', () => {
     const broken = ready()
     broken.socket().receive({ type: 'input.ack', seq: 'x' })
     expect(broken.status()).toEqual({ kind: 'stopped', reason: 'protocol_error' })
+  })
+})
+
+describe('the Home Screen app first (M1.9)', () => {
+  it('an unpaired iPhone in Safari is guided to the Home Screen app and a scanned pairing link is held, unused', () => {
+    const t = setup({ homeScreenFirst: true })
+
+    t.connection.start(TOKEN)
+
+    expect(t.status()).toEqual({ kind: 'stopped', reason: 'add_to_home_screen' })
+    expect(t.connection.getSnapshot().heldPairing).toBe(true)
+    expect(t.sockets).toHaveLength(0) // Nothing was sent: the code still works in the Home Screen app.
+  })
+
+  it('coming back to the page shows the same card and still holds the link', () => {
+    const t = setup({ homeScreenFirst: true })
+    t.connection.start(TOKEN)
+    t.connection.suspend()
+    t.connection.resume()
+
+    expect(t.status()).toEqual({ kind: 'stopped', reason: 'add_to_home_screen' })
+    expect(t.connection.hasHeldPairingLink).toBe(true)
+    expect(t.sockets).toHaveLength(0)
+  })
+
+  it('choosing Safari pairs with the held link, which the PC still has to approve', () => {
+    const t = setup({ homeScreenFirst: true })
+    t.connection.start(TOKEN)
+
+    t.connection.useInBrowser()
+    t.socket().open()
+
+    expect(t.socket().sent[0]).toMatchObject({ type: 'pair.request', token: TOKEN })
+    expect(t.connection.getSnapshot().heldPairing).toBe(false)
+    t.socket().receive({ type: 'pair.pending', code: '123456', expiresInMs: 60000 })
+    expect(t.status()).toEqual({ kind: 'awaiting_approval', code: '123456' })
+  })
+
+  it('choosing Safari without a link shows the ways to pair', () => {
+    const t = setup({ homeScreenFirst: true })
+    t.connection.start()
+
+    t.connection.useInBrowser()
+
+    expect(t.status()).toEqual({ kind: 'stopped', reason: 'not_paired' })
+    expect(t.sockets).toHaveLength(0)
+  })
+
+  it('a page that is already paired signs in as before, and the Home Screen app pairs straight away', () => {
+    const paired = setup({ paired: true, homeScreenFirst: true })
+    paired.connection.start(TOKEN)
+    paired.socket().open()
+    expect(paired.socket().sent[0]).toMatchObject({ type: 'auth.request' })
+
+    const app = setup() // The Home Screen app (standalone): no guidance.
+    app.connection.start()
+    expect(app.status()).toEqual({ kind: 'stopped', reason: 'not_paired' })
+    app.connection.pairWithToken(TOKEN)
+    app.socket().open()
+    expect(app.socket().sent[0]).toMatchObject({ type: 'pair.request', token: TOKEN })
   })
 })
 

@@ -11,6 +11,9 @@ namespace Companion.Desktop;
 /// </summary>
 internal sealed class SettingsPage : Page
 {
+    /// <summary>Under the Start with Windows box of a test copy (M1.9), which can't change it.</summary>
+    public const string StartupLockedNote = "Not available in this test copy of Companion: your installed Companion keeps its own setting.";
+
     private readonly IDesktopHost _host;
     private readonly IWin32Window _owner;
     private readonly IDialogs _dialogs;
@@ -105,7 +108,7 @@ internal sealed class SettingsPage : Page
         folder.Click += (_, _) => _host.OpenCertificateFolder();
         _technical = Ui.Stack(
             _technicalTable,
-            Ui.Muted("Certificate files: for a certificate you get and renew yourself, instead of Companion's own (Trusted HTTPS). Companion keeps settings, phones and certificates in your Windows profile, encrypted where they are secret, never in its own folder."),
+            Ui.Muted("Certificate files are for a certificate you get and renew yourself (Trusted HTTPS)."),
             Ui.Row(files, folder));
         _technical.Visible = false;
         Add(Section("Advanced", _version, Ui.Row(restart, data, _technicalToggle), _technical));
@@ -122,9 +125,10 @@ internal sealed class SettingsPage : Page
     {
         // General
         _updating = true;
-        _startWithWindows.Checked = host.Startup == StartupState.On;
+        _startWithWindows.Checked = host.StartupChangeable && host.Startup == StartupState.On;
+        _startWithWindows.Enabled = host.StartupChangeable;
         _updating = false;
-        _startNote.Text = host.Startup switch
+        _startNote.Text = !host.StartupChangeable ? StartupLockedNote : host.Startup switch
         {
             StartupState.On => "Companion starts in the notification area after you sign in, without a window.",
             StartupState.OtherLocation => $"Start with Windows is set for another copy of Companion ({host.StartupOtherPath}). Tick the box to use this one.",
@@ -280,7 +284,7 @@ internal sealed class ConnectionPage : Page
         var back = new FlatButton("‹ Settings", ButtonKind.Quiet) { Margin = Padding.Empty };
         back.Click += (_, _) => _navigator.Navigate(PageKind.Settings);
         Add(Ui.Row(back), gap: 4);
-        Add(Ui.Text("Safari lets Companion use the keyboard, transfer text and open from the Home Screen only on a secure (HTTPS) address. There are two ways to get one. Companion uses one at a time; switching back is always possible.", color: Theme.Muted), gap: 10);
+        Add(Ui.Text("The iPhone needs a secure (HTTPS) address for Companion. There are two ways to get one; Companion uses one at a time, and you can switch back whenever you like.", color: Theme.Muted), gap: 10);
         if (_note.Length > 0)
         {
             var note = Ui.CardOf(Ui.Text(_note));
@@ -402,7 +406,7 @@ internal sealed class InstallCertificatePage : Page
         var back = new FlatButton("‹ Manage connection", ButtonKind.Quiet) { Margin = Padding.Empty };
         back.Click += (_, _) => navigator.Navigate(PageKind.Connection);
         Add(Ui.Row(back), gap: 4);
-        Add(Ui.Text("Do this once on each iPhone that uses Companion, with the iPhone on the same Wi-Fi as this PC. Companion never installs anything on the iPhone by itself.", color: Theme.Muted), gap: 10);
+        Add(Ui.Text("Once per iPhone, on the same Wi-Fi as this PC. Companion never changes anything on the iPhone by itself.", color: Theme.Muted), gap: 10);
         _panel = Add(new TrustPanel(host, owner, dialogs));
     }
 

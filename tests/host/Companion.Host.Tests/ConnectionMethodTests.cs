@@ -323,16 +323,18 @@ public sealed class ConnectionPresenterTests
     [Fact]
     public void The_setup_with_local_HTTPS_adds_the_trust_step_and_resumes_there_until_a_phone_is_paired()
     {
-        Assert.Equal([SetupStep.Welcome, SetupStep.Network, SetupStep.SecureConnection, SetupStep.Check, SetupStep.TrustOnPhone, SetupStep.Pair, SetupStep.Done], SetupFlow.StepsFor(ConnectionMethod.Local));
-        Assert.DoesNotContain(SetupStep.TrustOnPhone, SetupFlow.StepsFor(ConnectionMethod.Trusted));
+        Assert.Equal([SetupStep.Welcome, SetupStep.Network, SetupStep.SecureConnection, SetupStep.Check, SetupStep.TrustOnPhone, SetupStep.GetApp, SetupStep.Pair, SetupStep.Done], SetupFlow.StepsFor(ConnectionMethod.Local));
+        Assert.Equal([SetupStep.Welcome, SetupStep.Network, SetupStep.SecureConnection, SetupStep.Check, SetupStep.GetApp, SetupStep.Pair, SetupStep.Done], SetupFlow.StepsFor(ConnectionMethod.Trusted));
         Assert.Equal(SetupStep.TrustOnPhone, SetupFlow.ResumeAt(new SetupFacts(true, true, true, 0, ConnectionMethod.Local)));
-        Assert.Equal(SetupStep.Pair, SetupFlow.ResumeAt(new SetupFacts(true, true, true, 0, ConnectionMethod.Trusted)));
+        Assert.Equal(SetupStep.GetApp, SetupFlow.ResumeAt(new SetupFacts(true, true, true, 0, ConnectionMethod.Trusted)));
         Assert.Equal(SetupStep.Done, SetupFlow.ResumeAt(new SetupFacts(true, true, true, 1, ConnectionMethod.Local)));
-        Assert.Equal("Step 4 of 6", SetupFlow.Position(SetupStep.TrustOnPhone, ConnectionMethod.Local));
-        Assert.Equal("Step 4 of 5", SetupFlow.Position(SetupStep.Pair, ConnectionMethod.Trusted));
+        Assert.Equal("Step 4 of 7", SetupFlow.Position(SetupStep.TrustOnPhone, ConnectionMethod.Local));
+        Assert.Equal("Step 5 of 6", SetupFlow.Position(SetupStep.Pair, ConnectionMethod.Trusted));
         Assert.Equal(SetupStep.TrustOnPhone, SetupFlow.Next(SetupStep.Check, ConnectionMethod.Local));
-        Assert.Equal(SetupStep.Pair, SetupFlow.Next(SetupStep.Check, ConnectionMethod.Trusted));
-        Assert.Equal(SetupStep.TrustOnPhone, SetupFlow.Previous(SetupStep.Pair, ConnectionMethod.Local));
+        Assert.Equal(SetupStep.GetApp, SetupFlow.Next(SetupStep.TrustOnPhone, ConnectionMethod.Local));
+        Assert.Equal(SetupStep.GetApp, SetupFlow.Next(SetupStep.Check, ConnectionMethod.Trusted));
+        Assert.Equal(SetupStep.Pair, SetupFlow.Next(SetupStep.GetApp, ConnectionMethod.Trusted));
+        Assert.Equal(SetupStep.GetApp, SetupFlow.Previous(SetupStep.Pair, ConnectionMethod.Local));
         Assert.Equal(SetupStep.Network, SetupFlow.Previous(SetupStep.Network, ConnectionMethod.Local)); // Never back to Welcome.
     }
 }
@@ -460,9 +462,122 @@ public sealed class SettingsWindowTests
 
             Assert.Equal(["MakeLocalCertificate False", "SwitchMethod Local"], host.Calls.Where(c => c.StartsWith("MakeLocal", StringComparison.Ordinal) || c.StartsWith("SwitchMethod", StringComparison.Ordinal)));
             Assert.Contains(AllText(window), t => t == "This PC's certificate is ready");
-            Assert.Equal("Step 2 of 6", AllText(window).Single(t => t.StartsWith("Step ", StringComparison.Ordinal)));
+            Assert.Equal("Step 2 of 7", AllText(window).Single(t => t.StartsWith("Step ", StringComparison.Ordinal)));
         });
     }
+
+    [Fact]
+    public void Before_pairing_the_setup_shows_a_code_that_only_opens_Companion_and_the_pairing_step_points_into_the_app()
+    {
+        DesktopUiTests.OnSta(() =>
+        {
+            var host = new FakeDesktopHost { Install = InstallState.SetupInProgress };
+            host.Status = host.Status with { TrustedDevices = 0 };
+            using var window = Build(host);
+
+            window.ShowSetup(SetupStep.GetApp);
+
+            var open = Descendants(window).OfType<OpenAppPanel>().Single();
+            Assert.Equal("https://pc-k7m2x9qa4t.dynv6.net:47615/", open.Address!.AbsoluteUri); // The page only: no pairing token.
+            Assert.DoesNotContain(host.Calls, c => c == "NewPairingCode"); // Nothing to pair with yet.
+            var texts = AllText(window);
+            Assert.Contains(texts, t => t == "This code opens Companion. It doesn't pair anything.");
+            Assert.Contains(texts, t => t.Contains("Add to Home Screen", StringComparison.Ordinal));
+            Assert.DoesNotContain(texts, t => t.Contains("reconnects by itself", StringComparison.Ordinal) || t.Contains("carry over", StringComparison.Ordinal));
+
+            Click(window, "Continue");
+
+            Assert.Contains("NewPairingCode", host.Calls);
+            Assert.Contains(AllText(window), t => t.StartsWith("In Companion on your iPhone (from the Home Screen), tap Scan QR code", StringComparison.Ordinal));
+            Assert.Contains(AllText(window), t => t.StartsWith("In Companion on your iPhone, tap Scan QR code", StringComparison.Ordinal)); // The panel beside the code.
+
+            // Even given a pairing link, the panel shows the page alone.
+            using var panel = new OpenAppPanel();
+            panel.Show(new Uri("https://companion-k7m2xq.local:47615/#pair=SECRETTOKEN"));
+            Assert.Equal("https://companion-k7m2xq.local:47615/", panel.Address!.AbsoluteUri);
+        });
+    }
+
+    [Fact]
+    public void With_local_HTTPS_trusting_the_certificate_comes_before_getting_the_app()
+    {
+        DesktopUiTests.OnSta(() =>
+        {
+            var host = new FakeDesktopHost { Install = InstallState.SetupInProgress };
+            host.Connection = host.Connection with { Active = ConnectionMethod.Local, Local = FakeDesktopHost.SampleLocal };
+            using var window = Build(host);
+
+            window.ShowSetup(SetupStep.TrustOnPhone);
+            Click(window, "I've trusted it on my iPhone");
+
+            Assert.Equal(SetupStep.GetApp, Descendants(window).OfType<SetupPage>().Single().Step);
+        });
+    }
+
+    [Fact]
+    public void The_firewall_row_turns_green_by_itself_once_windows_lets_phones_in()
+    {
+        DesktopUiTests.OnSta(() =>
+        {
+            var host = new FakeDesktopHost { Install = InstallState.SetupInProgress };
+            host.Firewall = new FirewallView(Tone.Bad, "Windows Firewall blocks Companion on this network.");
+            using var window = Build(host);
+            window.ShowSetup(SetupStep.Check);
+            var setup = Descendants(window).OfType<SetupPage>().Single();
+            Assert.True(setup.WatchingFirewall);
+            Assert.Contains(Tables(window), t => t.Contains("blocks Companion", StringComparison.Ordinal));
+
+            host.Firewall = new FirewallView(Tone.Good, "Windows Firewall lets your iPhone reach Companion on this network."); // The owner chose Allow.
+            setup.OnFirewallWatch(); // The watch's next tick (every 2 seconds on this step).
+
+            Assert.Contains(Tables(window), t => t.Contains("lets your iPhone reach Companion", StringComparison.Ordinal));
+            Assert.False(setup.WatchingFirewall); // Done: no timer once it is green.
+
+            host.Firewall = new FirewallView(Tone.Bad, "Windows Firewall blocks Companion on this network.");
+            window.ShowSetup(SetupStep.Check);
+            window.ShowSetup(SetupStep.GetApp);
+            Assert.False(setup.WatchingFirewall); // And none off the check step.
+        });
+    }
+
+    [Fact]
+    public void A_test_copy_shows_start_with_windows_as_unavailable_instead_of_refusing_a_click()
+    {
+        DesktopUiTests.OnSta(() =>
+        {
+            var host = new FakeDesktopHost { StartupChangeable = false, Startup = StartupState.OtherLocation };
+            using var window = Build(host);
+            window.Navigate(PageKind.Settings);
+
+            var box = Descendants(window).OfType<CheckBox>().Single(c => c.Text.StartsWith("Start Companion", StringComparison.Ordinal));
+            Assert.False(box.Enabled);
+            Assert.False(box.Checked);
+            Assert.Contains(SettingsPage.StartupLockedNote, AllText(window));
+            Assert.DoesNotContain(AllText(window), t => t.Contains("developer", StringComparison.OrdinalIgnoreCase) || t.Contains("Tick the box", StringComparison.Ordinal));
+
+            host.Install = InstallState.SetupInProgress;
+            window.ShowSetup(SetupStep.Done);
+            Assert.All(Descendants(window).OfType<CheckBox>().Where(c => c.Text.StartsWith("Start Companion", StringComparison.Ordinal)), c => Assert.False(c.Enabled));
+            Assert.DoesNotContain(host.Calls, c => c.StartsWith("StartWithWindows", StringComparison.Ordinal));
+        });
+    }
+
+    [Fact]
+    public void The_pair_page_can_show_the_code_that_opens_Companion_for_a_new_iPhone()
+    {
+        DesktopUiTests.OnSta(() =>
+        {
+            var host = new FakeDesktopHost();
+            using var window = Build(host);
+            window.Navigate(PageKind.Pair);
+
+            Click(window, "Show the code that opens Companion");
+
+            var open = Descendants(window).OfType<OpenAppPanel>().Single();
+            Assert.Equal("https://pc-k7m2x9qa4t.dynv6.net:47615/", open.Address!.AbsoluteUri);
+        });
+    }
+
 
     private static MainWindow Build(FakeDesktopHost host)
     {

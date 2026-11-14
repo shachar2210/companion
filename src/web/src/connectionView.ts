@@ -7,7 +7,7 @@ import type { PairingRefusal } from './protocol'
 import { phase } from './statusTone'
 
 /** Controls the card can offer, in the order given; the first one is the primary button. */
-export type CardAction = 'retry' | 'pair-again' | 'keep-pairing' | 'cancel-pairing' | 'take-control' | 'reload' | 'reconnect'
+export type CardAction = 'use-browser' | 'retry' | 'pair-again' | 'keep-pairing' | 'cancel-pairing' | 'take-control' | 'reload' | 'reconnect'
 
 export interface ConnectionCard {
   title: string
@@ -29,9 +29,12 @@ export interface ConnectionCard {
   actions: readonly CardAction[]
   /** The folded "Can't connect?" list (PC on, same Wi-Fi, DNS). */
   help?: boolean
+  /** Numbered steps (M1.9: adding the app to the Home Screen). */
+  steps?: readonly string[]
 }
 
 export const ACTION_LABELS: Readonly<Record<CardAction, string>> = {
+  'use-browser': 'Use in Safari instead',
   retry: 'Try again',
   'pair-again': 'Pair again',
   'keep-pairing': 'Use the current pairing',
@@ -56,7 +59,17 @@ const REFUSALS: Readonly<Record<PairingRefusal, { title: string; text: string }>
   no_code: { title: 'No code is showing on the PC', text: 'Get a new code in the Companion window on the PC.' },
 }
 
-type PairingStop = Exclude<StopReason, 'replaced' | 'unsupported_version' | 'protocol_error' | 'feature_unavailable'>
+type PairingStop = Exclude<StopReason, 'replaced' | 'unsupported_version' | 'protocol_error' | 'feature_unavailable' | 'add_to_home_screen'>
+
+/**
+ * M1.9: the steps to add Companion to the Home Screen, in Safari's words. Since iOS 26 Share sits behind ⋯ in the
+ * compact layout; earlier versions show it directly.
+ */
+export const HOME_SCREEN_STEPS: readonly string[] = [
+  'Tap Share. If you don’t see it, tap ⋯ first.',
+  'Tap Add to Home Screen, then Add.',
+  'Open Companion from your Home Screen and pair there.',
+]
 
 const PAIRING_STOPS: Readonly<Record<PairingStop, { title: string; text: string; tone?: 'warn'; help?: boolean }>> = {
   not_paired: { title: 'Connect to your PC', text: 'Scan the QR code in the Companion window on your PC, or enter its 8-digit code.' },
@@ -115,6 +128,16 @@ export function connectionCard(snapshot: ConnectionSnapshot): ConnectionCard | n
       return { title: 'Not available here', text: 'Keyboard and clipboard need HTTPS on an approved network.', actions: ['reconnect'] }
     case 'protocol_error':
       return { title: 'Something went wrong', text: 'The PC rejected a message from this app.', actions: ['reconnect'] }
+    case 'add_to_home_screen':
+      // The Home Screen app keeps its own pairing and settings; pairing in Safari first would mean pairing twice.
+      return {
+        title: 'Add Companion to your Home Screen',
+        text: snapshot.heldPairing
+          ? 'Pair from the Home Screen app: it keeps its own pairing and settings. The code you scanned hasn’t been used.'
+          : 'Pair from the Home Screen app: it keeps its own pairing and settings.',
+        steps: HOME_SCREEN_STEPS,
+        actions: ['use-browser'],
+      }
   }
 
   const refusal = status.refusal ? REFUSALS[status.refusal] : undefined

@@ -359,6 +359,8 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
 
     public string? StartupOtherPath => _startup.RegisteredExecutable();
 
+    public bool StartupChangeable => _launch.MayChangeStartup;
+
     public string Version { get; } = ShortVersion(typeof(TrayApplication).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion);
 
     /// <summary>"0.1.0-alpha.1+&lt;commit&gt;" as "0.1.0-alpha.1 (abc1234)".</summary>
@@ -413,7 +415,7 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
     {
         if (!_launch.MayChangeStartup)
         {
-            ThemedDialog.Inform(_window, "Start with Windows", "This copy of Companion was started with developer options (its own port or data folder), so it never changes Start with Windows. Your normal Companion's setting stays as it is.");
+            // The window shows the choice as unavailable; this is only a backstop.
             _window?.ShowStatus();
             return;
         }

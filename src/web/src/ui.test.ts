@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { CATALOG, generalEntries } from './actions'
 import type { ConnectionSnapshot, ConnectionStatus } from './connection'
-import { usesDns, usesLocalName } from './environment'
-import { ACTION_LABELS, connectionCard } from './connectionView'
+import { homeScreenFirst, usesDns, usesLocalName } from './environment'
+import { ACTION_LABELS, HOME_SCREEN_STEPS, connectionCard } from './connectionView'
 import type { PairingRefusal } from './protocol'
 import { MORE_PAGES, actionsUnavailable, quickActions, shortcutHint } from './keyboardUi'
 import { DEFAULT_SETTINGS, sanitize } from './settings'
@@ -17,6 +17,7 @@ const snapshot = (status: ConnectionStatus, extra: Partial<ConnectionSnapshot> =
   pairing: null,
   stops: 0,
   foreground: null,
+  heldPairing: false,
   ...extra,
 })
 const retrying = (attempt: number, lost: boolean, timedOut = false): ConnectionStatus => ({ kind: 'reconnecting', attempt, retryInMs: 500, lost, timedOut })
@@ -49,6 +50,33 @@ describe('the connection phase and status label (M1.4)', () => {
     expect(usesDns('127.0.0.1')).toBe(false)
     expect(usesDns('localhost')).toBe(false)
     expect(usesDns('[fe80::1]')).toBe(false)
+  })
+
+  it('guides only an iPhone or iPad in a browser over HTTPS to the Home Screen app first (M1.9)', () => {
+    const SAFARI = 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1'
+    const IPAD = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15'
+    expect(homeScreenFirst('https:', SAFARI, 5, false)).toBe(true)
+    expect(homeScreenFirst('https:', IPAD, 5, false)).toBe(true)
+    expect(homeScreenFirst('https:', SAFARI, 5, true)).toBe(false) // Already the Home Screen app.
+    expect(homeScreenFirst('http:', SAFARI, 5, false)).toBe(false) // The development transport.
+    expect(homeScreenFirst('https:', 'Mozilla/5.0 (Linux; Android 16; Pixel 10) Chrome/140.0 Mobile', 5, false)).toBe(false)
+    expect(homeScreenFirst('https:', IPAD, 0, false)).toBe(false) // A Mac.
+  })
+
+  it('the Home Screen card gives short steps, keeps Safari as a choice, and says when a scanned code is still unused', () => {
+    const held = connectionCard(snapshot({ kind: 'stopped', reason: 'add_to_home_screen' }, { paired: false, heldPairing: true }))!
+    expect(held.title).toBe('Add Companion to your Home Screen')
+    expect(held.steps).toEqual(HOME_SCREEN_STEPS)
+    expect(held.steps!.length).toBeLessThanOrEqual(3)
+    expect(held.actions).toEqual(['use-browser'])
+    expect(ACTION_LABELS['use-browser']).toBe('Use in Safari instead')
+    expect(held.text).toContain('hasn’t been used')
+    expect(held.pair).toBeUndefined() // No pairing from this card: Safari isn't paired unless chosen.
+
+    const plain = connectionCard(snapshot({ kind: 'stopped', reason: 'add_to_home_screen' }, { paired: false }))!
+    expect(plain.text).not.toContain('scanned')
+    // No promise that Safari's pairing or settings carry over to the Home Screen app.
+    expect([held.text, plain.text, ...HOME_SCREEN_STEPS].join(' ')).not.toMatch(/reconnect|carry over|automatically/i)
   })
 
   it('treats a .local name as found on the Wi-Fi, with no DNS advice (Local HTTPS, M1.9)', () => {

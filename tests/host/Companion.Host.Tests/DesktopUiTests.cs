@@ -21,6 +21,8 @@ internal sealed class FakeDesktopHost : IDesktopHost
 
     public string? StartupOtherPath { get; set; }
 
+    public bool StartupChangeable { get; set; } = true;
+
     public string Version => "0.1.0-alpha.1";
 
     public List<ActivityEntry> Log { get; } = [];
@@ -103,7 +105,9 @@ internal sealed class FakeDesktopHost : IDesktopHost
         return null;
     }
 
-    public FirewallView DescribeFirewall() => new(Tone.Neutral, "When your iPhone first connects, Windows may ask whether Companion may use the network. Choose Allow (private networks).");
+    public FirewallView Firewall { get; set; } = new(Tone.Neutral, "Windows may ask whether Companion may use the network. Choose Allow.");
+
+    public FirewallView DescribeFirewall() => Firewall;
 
     public IReadOnlyList<Dynv6Zone> Zones { get; set; } = [];
 

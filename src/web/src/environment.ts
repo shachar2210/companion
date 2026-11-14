@@ -58,6 +58,16 @@ export function usesDns(hostname: string): boolean {
   return hostname !== '' && hostname !== 'localhost' && !/^[\d.]+$/.test(hostname) && !hostname.includes(':') && !hostname.startsWith('[') && !usesLocalName(hostname)
 }
 
+/**
+ * M1.9: guide to the Home Screen app before pairing. Only an iPhone or iPad in a browser (not the Home Screen app),
+ * over HTTPS: the Home Screen app keeps its own storage, so a pairing made in Safari wouldn't carry over to it.
+ */
+export function homeScreenFirst(protocol: string, userAgent: string, maxTouchPoints: number, standalone: boolean): boolean {
+  if (protocol !== 'https:' || standalone) return false
+  const device = deviceNameFromUserAgent(userAgent, maxTouchPoints)
+  return device === 'iPhone' || device === 'iPad'
+}
+
 /** Reached by the PC's .local name (Local HTTPS, M1.9): the Wi-Fi finds the PC, and this iPhone trusts its certificate by hand. */
 export function usesLocalName(hostname: string): boolean {
   return /^[a-z0-9-]+\.local\.?$/i.test(hostname)

@@ -51,9 +51,9 @@ public sealed class DesktopSetupTests : IDisposable
         Assert.Equal(SetupStep.Network, SetupFlow.ResumeAt(new SetupFacts(false, true, false, 0))); // E.g. a new network meanwhile.
         Assert.Equal(SetupStep.SecureConnection, SetupFlow.ResumeAt(new SetupFacts(true, false, false, 0)));
         Assert.Equal(SetupStep.Check, SetupFlow.ResumeAt(new SetupFacts(true, true, false, 0)));
-        Assert.Equal(SetupStep.Pair, SetupFlow.ResumeAt(new SetupFacts(true, true, true, 0)));
+        Assert.Equal(SetupStep.GetApp, SetupFlow.ResumeAt(new SetupFacts(true, true, true, 0))); // M1.9: the Home Screen app, then pairing.
         Assert.Equal(SetupStep.Done, SetupFlow.ResumeAt(new SetupFacts(true, true, true, 1)));
-        Assert.Equal("Step 2 of 5", SetupFlow.Position(SetupStep.SecureConnection));
+        Assert.Equal("Step 2 of 6", SetupFlow.Position(SetupStep.SecureConnection));
         Assert.Equal(string.Empty, SetupFlow.Position(SetupStep.Welcome));
     }
 

@@ -73,12 +73,12 @@ internal sealed class TrustPanel : Panel, IReflow
         _stack = Ui.Stack(
             Step("1  Get the certificate on your iPhone", _qrArea),
             Step("2  Check it, then install it",
-                Ui.Text("On the iPhone, open Settings: “Profile Downloaded” appears near the top (or Settings › General › VPN & Device Management). Tap the profile:"),
+                Ui.Text("On the iPhone, open Settings and tap Profile Downloaded near the top. The profile is:"),
                 _rootName,
-                Ui.Text("Tap More Details, then the certificate, and compare its SHA-256 fingerprint with this one. Install it only if every pair matches:"),
+                Ui.Text("Tap More Details, then the certificate. Install it only if its SHA-256 fingerprint matches this one:"),
                 _fingerprint),
             Step("3  Turn on full trust",
-                Ui.Text("Settings › General › About › Certificate Trust Settings: turn on the switch for it, and confirm."),
+                Ui.Text("Settings › General › About › Certificate Trust Settings: turn it on, and confirm."),
                 _meaningToggle,
                 _meaning),
             Note("If Safari ever says “This Connection Is Not Private” for Companion, don't continue: this iPhone doesn't trust this PC's certificate yet, or the certificate was replaced. Repeat these steps."));
@@ -189,7 +189,7 @@ internal sealed class TrustPanel : Panel, IReflow
     }
 
     /// <summary>The QR code with the text beside it; the text wraps in what the code leaves.</summary>
-    private sealed class QrArea : Panel, IReflow
+    internal sealed class QrArea : Panel, IReflow
     {
         private readonly PictureBox _qr;
         private readonly FlowLayoutPanel _text;
