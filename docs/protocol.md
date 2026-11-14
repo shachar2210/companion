@@ -361,4 +361,4 @@ the per-type limits; M1.1 added the transfer messages. M1.5 added the host messa
 granted `context`). A page from before M1.5 stops on it as an unknown type (left open across
 the update, it says "Update needed" from M1.5 on); the service worker's marked offline copy reloads into
 the PC's current page once the PC answers. A bump becomes necessary once clients can be newer than hosts (e.g. a
-separately hosted client, see [https-trusted-origin.md](https-trusted-origin.md)).
+separately hosted client, see [https-trusted-origin.md](reports/https-trusted-origin.md)).

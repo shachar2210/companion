@@ -19,7 +19,7 @@ interface DockProps {
 }
 
 /**
- * The one row of controls under the touchpad (M1.3, the dock approved in docs/m1-plan.md §8): the
+ * The one row of controls under the touchpad (M1.3, the dock approved in docs/reports/m1-plan.md §8): the
  * three modes on the left, the mouse buttons as a compact group on the right. It stays in place
  * while a panel is open, so every mode is one tap away and the active one closes with a second tap.
  * Keyboard needs a tap of its own (onClick), because it opens the iPhone keyboard within the tap.

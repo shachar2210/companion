@@ -1,0 +1,41 @@
+# Runs the tests away from the developer's PC (M2.0). One job, no release, no secrets.
+# Not verified until the first push: see docs/release-checklist.md, section F.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # The SDK version comes from global.json, like on a developer's PC.
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - run: npm ci
+
+      # .NET tests; web typecheck, lint and tests; script tests.
+      - run: npm test
+
+      # The real host process end to end: dry run, loopback only.
+      - run: npm run smoke

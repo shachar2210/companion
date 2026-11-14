@@ -1,17 +1,19 @@
 Companion {{VERSION}} (build {{COMMIT}}) - Alpha tester checklist
 =====================================================================
 
-Thank you for testing! This takes about 20-30 minutes. You need:
+Thank you for testing! This takes 20 to 30 minutes. You need:
 - this PC (Windows 10 or 11, 64-bit) and your iPhone, on the same home Wi-Fi;
-- an e-mail address (for a free dynv6 account);
-- a few minutes of Windows administrator access, if Windows Firewall asks.
+- a few minutes of Windows administrator access, if Windows Firewall asks;
+- for Trusted HTTPS only: an e-mail address (for a free dynv6 account).
 
 Tick each step, and note anything odd: what you did, what you expected, what you saw.
 (YOU) marks steps where you have to do something; the rest Companion does by itself.
 
-Please know: you're among the first to set Companion up on a brand-new PC. The
-secure-certificate step (step 4) has only been tested with simulated services so far,
-never yet with a real new account. If it fails, that's exactly what we need to hear.
+Please know: you're among the first to set Companion up on another PC.
+- Trusted HTTPS (step 4A) has only been tested with simulated services so far, never
+  yet with a real new dynv6 account.
+- Local HTTPS (step 4B) has worked on one iPhone so far.
+If either fails, that's exactly what we need to hear.
 
 
 1. DOWNLOAD AND EXTRACT
@@ -27,16 +29,17 @@ never yet with a real new account. If it fails, that's exactly what we need to h
     because the file came from me and its SHA-256 matched: More info > Run anyway.
 [ ] The Companion window opens with the Welcome step. No administrator prompt.
 
-3. GUIDED DYNV6 SETUP
+3. YOUR NETWORK, AND THE METHOD
 [ ] (YOU) "Your network": allow your home Wi-Fi only if it's your own network.
-[ ] (YOU) "Secure connection" step 1: create a free account at dynv6.com and confirm
-    it from the e-mail dynv6 sends.
-[ ] (YOU) Step 2: signed in at dynv6, open Keys, add an HTTP token, copy it, paste it
-    into Companion. Treat the token like a password: never send it to anyone (not me
+[ ] (YOU) "Secure connection": choose Trusted HTTPS or Local HTTPS. Tell me which one
+    you chose. Then do 4A or 4B, not both.
+
+4A. TRUSTED HTTPS (a dynv6 account)
+[ ] (YOU) Create a free account at dynv6.com and confirm it from the e-mail dynv6 sends.
+[ ] (YOU) Signed in at dynv6, open Keys, add an HTTP token, copy it, paste it into
+    Companion. Treat the token like a password: never send it to anyone (not me
     either). Companion stores it encrypted and never shows it again.
 [ ] (YOU) Choose "Create a new private name" and agree to the Let's Encrypt terms.
-
-4. SECURE (HTTPS) CONFIGURATION
 [ ] Companion creates a name like pc-k7m2x9qa4t.dynv6.net and gets a certificate.
     This takes 1 to 3 minutes. Note how long it took.
 [ ] "Done" appears, with the name and a date about 3 months away.
@@ -44,22 +47,46 @@ never yet with a real new account. If it fails, that's exactly what we need to h
     again at most twice. Companion waits between attempts by itself (Let's Encrypt
     limits how often certificates may be requested).
 
-5. NETWORK AND FIREWALL
-[ ] "Getting ready" shows: phones may connect on your network; the name points to
-    this PC.
-[ ] (YOU) When Windows Firewall asks about Companion, tick Private networks (not Public)
-    and choose Allow access. This may need an administrator password.
+4B. LOCAL HTTPS (this PC's own certificate)
+[ ] (YOU) Choose "Make this PC's certificate". Companion shows an address like
+    https://companion-k7m2xq.local and a fingerprint. Choose Continue.
+    (You install it on the iPhone in step 5B, once Companion is running.)
 
-6. PAIR YOUR IPHONE
-[ ] (YOU) Scan the QR code with the iPhone's Camera, open the link in Safari.
-[ ] Safari opens the page without any certificate warning.
+5. GETTING READY, AND THE FIREWALL
+[ ] (YOU) When Windows Firewall asks about Companion, choose Allow access. This may
+    need an administrator password. If Windows calls your Wi-Fi a Public network, tick
+    the Public box too (Companion says so).
+[ ] "Getting ready" turns green by itself within a few seconds: phones may connect on
+    your network.
+
+5B. LOCAL HTTPS ONLY: TRUST THIS PC ON YOUR IPHONE
+[ ] (YOU) Scan the certificate code with the iPhone's Camera, open the link, and Allow
+    the configuration profile. Note exactly what the iPhone says.
+[ ] (YOU) iPhone Settings > Profile Downloaded > More Details > the certificate.
+    Compare its SHA-256 fingerprint with the one in Companion's window, every pair.
+    Install it only if they match. If they differ, stop and tell me.
+[ ] (YOU) iPhone Settings > General > About > Certificate Trust Settings: turn on
+    full trust for "Companion on <this PC>". If there is no such switch, stop and tell
+    me your iOS version.
+
+6. PUT COMPANION ON YOUR IPHONE
+[ ] (YOU) Scan the "Open Companion" code with the iPhone's Camera and open the link in
+    Safari.
+[ ] Safari opens the page without any certificate warning, and shows "Add Companion
+    to your Home Screen". Nothing has been paired yet.
+[ ] (YOU) In Safari: Share (tap ... first if you don't see it) > Add to Home Screen >
+    Add. Note it if these words differ on your iPhone.
+[ ] (YOU) Open Companion from the Home Screen. It opens full screen and says it isn't
+    paired.
+
+7. PAIR YOUR IPHONE
+[ ] (YOU) In the Home Screen app, tap Scan QR code and scan the pairing code on the PC.
+    Note whether the iPhone asks for camera access and whether scanning works. If it
+    doesn't, tap Enter code and type the 8 digits.
 [ ] (YOU) Compare the code on both screens, then choose Approve on the PC.
 [ ] The PC says the iPhone is connected (green dot on the tray icon).
-[ ] (YOU) Optional but recommended: in Safari, Share > Add to Home Screen, open the new
-    icon, tap Scan QR code inside the app and pair once more (the Home Screen app keeps
-    its own pairing). Use the Home Screen app from then on.
 
-7. MOUSE AND KEYBOARD
+8. MOUSE AND KEYBOARD
 [ ] Move a finger on the pad: the pointer moves smoothly.
 [ ] Tap = click; two-finger tap = right-click; two fingers up/down = scroll;
     pinch = zoom (in a browser or picture); double-tap and hold = drag.
@@ -67,30 +94,33 @@ never yet with a real new account. If it fails, that's exactly what we need to h
     use Backspace, try an emoji. Tap ... for keys (Esc, Tab, arrows), Ctrl/Alt/Shift/Win
     (they apply to the next key only) and shortcuts. Done closes the keyboard.
 
-8. TEXT TRANSFER AND ACTIONS
+9. TEXT TRANSFER AND ACTIONS
 [ ] Transfer > Copy to PC, then Paste on PC (in Notepad): the text arrives.
 [ ] Copy some text on the PC, then Transfer > Get from PC > Copy to iPhone.
 [ ] Actions: Copy, Paste, Undo work in Notepad. If you use VS Code or Chrome, bring it to
     the front: the phone's action row switches to that app.
 
-9. RECONNECTING AND RESTARTING
+10. RECONNECTING AND RESTARTING
+[ ] Close the Home Screen app completely and open it again: it reconnects without
+    pairing again.
 [ ] Lock the iPhone for a minute, unlock, reopen Companion: it reconnects by itself.
 [ ] Turn the iPhone's Wi-Fi off and on again: it reconnects.
 [ ] (YOU) Restart the PC, start Companion.exe again: the iPhone reconnects without
     pairing again.
-[ ] (YOU) In the Companion window: Settings > Restart Companion (once). Within a few
-    seconds the Overview says Ready or Connected again, and the iPhone reconnects.
+[ ] (YOU) In the Companion window: Settings > Advanced > Restart Companion (once).
+    Within a few seconds the Overview says Ready or Connected again, and the iPhone
+    reconnects.
 [ ] (YOU) Put the PC to sleep for a minute, then wake it: the iPhone reconnects by itself
     once the PC's Wi-Fi is back.
 
-10. QUIT AND REOPEN
+11. QUIT AND REOPEN
 [ ] Closing the window keeps Companion running (icon next to the clock).
 [ ] (YOU) Right-click the icon > Quit Companion. The iPhone shows it can't reach the PC.
 [ ] (YOU) Start Companion.exe again: its window opens, no setup this time, and the iPhone
     reconnects. (If nothing opens, tell me: look for Companion.exe in Task Manager.)
-[ ] Optional: Settings > Start with Windows > tick "Start Companion when I sign in to
-    Windows" (it's off unless you tick it). Sign out and in again: Companion starts by
-    itself. Untick it afterwards if you like.
+[ ] Optional: Settings > General > tick "Start Companion when I sign in to Windows"
+    (it's off unless you tick it). Sign out and in again: Companion starts by itself.
+    Untick it afterwards if you like.
 
 
 IF SOMETHING DOESN'T WORK
@@ -98,27 +128,36 @@ IF SOMETHING DOESN'T WORK
 Windows Firewall
   The iPhone can't open the page, and you may have missed the firewall question: open
   Windows Security > Firewall & network protection > Allow an app through firewall >
-  Change settings, find Companion and tick Private. Also check Settings > Network &
-  internet > Wi-Fi > your network: "Network profile type" should be Private on your
-  own home network. Never turn the firewall off.
+  Change settings, find Companion and tick Private. If Settings > Network & internet >
+  Wi-Fi > your network says "Public network", either switch your own home network to
+  Private there, or tick Public for Companion too. Never turn the firewall off.
 
 SmartScreen ("Windows protected your PC")
   Expected for this unsigned Alpha. Run it only if the SHA-256 matched what I sent.
   If your antivirus removes the file, tell me instead of making an exception.
 
-DNS rebinding protection (router)
+Trusted HTTPS: DNS rebinding protection (router)
   Companion may say "Your router's DNS may hide this kind of address", or the iPhone
   never reaches the PC although both are on the same Wi-Fi. Some routers block public
   names that point into the home network. The router's settings may allow an exception
   for dynv6.net ("DNS rebinding" or "rebind protection" exception). If you're not sure,
-  don't change anything: tell me what the router is, and we'll look at it together.
+  don't change anything: tell me what the router is. You can also switch to Local HTTPS
+  in Settings > Connection > Manage connection.
   A VPN app on the iPhone or the PC can also keep them apart: pause it while testing.
 
-Certificate issuance or renewal
+Trusted HTTPS: certificate issuance or renewal
   The Overview or Settings says the certificate needs attention: read the message (it
-  says what dynv6 or Let's Encrypt answered and when Companion tries again). Settings >
-  Renew now tries at once. "Token wrong": create a new HTTP token at dynv6 > Keys and
-  set up the secure connection again from Settings. Don't create many new names.
+  says what dynv6 or Let's Encrypt answered and when Companion tries again). Renew now
+  tries at once. "Token wrong": create a new HTTP token at dynv6 > Keys and set up
+  Trusted HTTPS again from Settings > Connection. Don't create many new names.
+
+Local HTTPS
+  - Safari says "This Connection Is Not Private": the certificate isn't installed, or
+    full trust isn't on. Don't continue past the warning; finish step 5B.
+  - Safari can't find the server: the iPhone must be on the same Wi-Fi as the PC, and
+    not on a guest network. Turn the iPhone's Wi-Fi off and on. iCloud Private Relay or
+    a VPN on the iPhone can get in the way: pause it and tell me.
+  - The certificate link stopped working: it lasts 10 minutes. Choose New link.
 
 iPhone Safari / Home Screen app
   - Use Safari (other iPhone browsers aren't tested).
@@ -126,23 +165,27 @@ iPhone Safari / Home Screen app
   - "Pair again" or "Access revoked": the PC no longer trusts this app; open Pair a
     phone on the PC and scan again. At most 4 phones can be trusted; remove one in the
     PC's Devices page to make room.
-  - Scanning with the Camera opens Safari, not the Home Screen app. Inside the Home
-    Screen app use Scan QR code instead.
-  - A certificate warning in Safari means something is wrong: don't continue; tell me.
+  - Scanning the pairing code with the Camera opens Safari, not the Home Screen app.
+    Safari then holds that code unused. Inside the Home Screen app, use Scan QR code.
+  - Safari and the Home Screen app keep separate pairings on an iPhone. If you paired
+    in Safari first, pair once more from the Home Screen app.
 
 
 WHAT TO SEND BACK
 -----------------
 - The step number and the exact message (a photo or screenshot is great).
+- Which method you chose: Trusted HTTPS or Local HTTPS.
 - Companion's version (Settings > Advanced) and your Windows version.
 - Your iPhone model and iOS version.
 - Companion's Activity page (in its window).
 - If asked: %LOCALAPPDATA%\Companion\desktop-errors.log. It never holds tokens, codes
   or typed text, but it may contain your Windows user name in file paths: look at it
   before you send it.
-Never send: the dynv6 token, your dynv6 password, or anything from the folder
-%LOCALAPPDATA%\Companion\https.
+Never send: the dynv6 token, your dynv6 password, or anything from the folders
+%LOCALAPPDATA%\Companion\https and %LOCALAPPDATA%\Companion\local-https.
 
 Removing Companion afterwards: Settings > untick Start with Windows; Quit Companion;
-delete its folder; to remove your data too, delete %LOCALAPPDATA%\Companion. You can
-delete the name (or the whole account) on dynv6.com.
+delete its folder; to remove your data too, delete %LOCALAPPDATA%\Companion.
+Trusted HTTPS: you can delete the name (or the whole account) on dynv6.com.
+Local HTTPS: on the iPhone, remove the profile under Settings > General > VPN & Device
+Management.

@@ -36,7 +36,7 @@ export type KeyName = (typeof KEY_NAMES)[number]
 /** Up to four distinct modifiers followed by at most one key. */
 export type Chord = readonly (Modifier | KeyName)[]
 
-/** The only action kind (docs/m1-plan.md §6): chords pressed in order, nothing left held. */
+/** The only action kind (docs/reports/m1-plan.md §6): chords pressed in order, nothing left held. */
 export interface KeysAction {
   kind: 'keys'
   chords: readonly Chord[]

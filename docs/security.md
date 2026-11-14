@@ -36,7 +36,7 @@
 - **A revocation that can't be made durable at all.** If writing, renaming, deleting and emptying
   the trust file all fail, a crash, Ctrl+C or a closed console window (which can't ask for
   confirmation) leaves the old file usable. Delete it before starting the host again, as the console
-  instructs. Until then the running host trusts no one ([m1.0a-report.md](m1.0a-report.md#sec-1-durable-revocation-found-2026-11-03-fixed-before-the-merge)).
+  instructs. Until then the running host trusts no one ([m1.0a-report.md](reports/m1.0a-report.md#sec-1-durable-revocation-found-2026-11-03-fixed-before-the-merge)).
 - **Network changes reopen automatically only for the same address.** A new DHCP address, or a new
   network, needs a host restart (and an approval, for a new network).
 

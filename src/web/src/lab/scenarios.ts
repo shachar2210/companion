@@ -1,5 +1,5 @@
 // S2 keyboard lab scenarios: what to do on the iPhone, with fixed dummy phrases so nothing personal
-// is ever typed into a recording. Each answers questions from docs/m1-plan.md §4.2–4.3; the full
+// is ever typed into a recording. Each answers questions from docs/reports/m1-plan.md §4.2–4.3; the full
 // instructions are in docs/s2-keyboard-lab.md.
 
 import { DEFAULT_FIELD, type LabFieldConfig } from './recording'

@@ -18,7 +18,7 @@ the easiest to review.
 | `node scripts/dotnet.mjs run --project src/host/Companion.Desktop -- --dry-run --address 127.0.0.1 --port 47620 --state-dir %TEMP%\companion-dev` | The Windows app, isolated from a real installation (it shows the first-run setup) |
 | `npm test` | All tests: .NET, web (typecheck, oxlint, vitest), release scripts |
 | `npm run smoke`, `npm run check:browser` | End-to-end checks of the real host (dry run, loopback) |
-| `npm run package:release` | The portable release ZIP in `dist\release` |
+| `npm run package:release` | The portable release ZIP in `dist\release` (only from a committed working tree) |
 
 **Test rules:**
 - **Never touch the real system:** no real clipboard, no real input outside opt-in tests, no real registry Run
@@ -40,6 +40,8 @@ the easiest to review.
   future macOS app can reuse the host.
 - `src/web`: the phone app (React, TypeScript, Vite).
 - **Protocol changes** start in `src/shared/protocol/fixtures/protocol-v1.json`; both test suites check it.
+- `docs`: guides and design documents for the project as it is now. `docs/reports` holds the milestone reports
+  and plans, which are records of their date. A script test checks that links between documents still resolve.
 
 **Invariants:** the project's invariants (security, input safety, what never gets logged) are listed in
 `CLAUDE.md` and [docs/security.md](docs/security.md). A change that touches them needs a test that shows they

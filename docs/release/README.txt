@@ -13,8 +13,7 @@ WHAT YOU NEED
 - Windows 10 or 11 (64-bit; this Alpha has been tested on Windows 11). Nothing else
   to install: .NET is included.
 - An iPhone with Safari, on the same home Wi-Fi as this PC.
-- About 10 minutes, and an e-mail address for a free dynv6 account (it gives
-  Companion a secure HTTPS address; Companion gets the certificate and renews it).
+- 10 to 15 minutes.
 
 
 INSTALL
@@ -28,31 +27,51 @@ INSTALL
 3. Double-click Companion.exe.
 
    Windows SmartScreen may say "Windows protected your PC", because this Alpha isn't
-   signed with a code-signing certificate yet. If you downloaded it from the project's
-   own release page, choose More info > Run anyway. If you're unsure where the file
-   came from, don't run it. You can compare the ZIP's SHA-256 with the one published
-   next to it (PowerShell: Get-FileHash <zip>).
+   signed with a code-signing certificate yet. Compare the ZIP's SHA-256 with the one
+   published next to it (PowerShell: Get-FileHash <zip>). If it matches, choose
+   More info > Run anyway. If it doesn't, or you're unsure where the file came from,
+   don't run it.
 
 4. Follow the setup in Companion's window:
    - allow your home network (phones can connect only on networks you allow);
-   - create a free dynv6 account and paste a token (for the secure address);
-   - when Windows Firewall asks, choose Allow (private networks);
-   - scan the code with your iPhone's Camera and approve it on the PC.
-   Tip: on the iPhone, Safari > Share > Add to Home Screen gives a full-screen app.
+   - choose how the iPhone connects securely (see below);
+   - when Windows Firewall asks, choose Allow;
+   - put Companion on your iPhone's Home Screen, then pair from there and approve
+     the iPhone on the PC.
 
 Companion then lives in the notification area, next to the clock. Closing its window
 keeps it running; right-click the icon > Quit Companion stops it.
+
+
+TWO WAYS TO CONNECT SECURELY
+----------------------------
+Safari allows the keyboard, the clipboard and a Home Screen app only on a secure
+(HTTPS) page. The setup offers two ways; you can switch later in Settings > Connection.
+
+Trusted HTTPS (recommended)
+  A certificate every iPhone already trusts, for a free name from dynv6.
+  You need a free dynv6 account (an e-mail address) and the internet. Nothing to
+  install on the iPhone. Companion renews the certificate by itself.
+
+Local HTTPS (experimental)
+  Companion makes a certificate for this PC alone: no account, no internet.
+  On each iPhone you install it and turn on full trust for it, once. Before you
+  install it, compare its SHA-256 fingerprint with the one Companion shows.
+  Tested on one iPhone so far.
 
 
 WHERE YOUR DATA LIVES
 ---------------------
 %LOCALAPPDATA%\Companion (only for your Windows account):
 - desktop.json: settings (no secrets);
-- https\: the certificate, its key, the dynv6 token and the Let's Encrypt account,
-  encrypted with Windows (DPAPI) so only your account on this PC can read them;
-- trusted-devices.dpapi and approved-networks.dpapi: also encrypted.
-Nothing is sent anywhere except: DNS updates and certificate requests to dynv6 and
-Let's Encrypt. No telemetry, no update checks.
+- https\: Trusted HTTPS: the certificate, its key, the dynv6 token and the Let's
+  Encrypt account;
+- local-https\: Local HTTPS: this PC's certificate and its key;
+- trusted-devices.dpapi and approved-networks.dpapi.
+Everything except desktop.json is encrypted with Windows (DPAPI), so only your
+account on this PC can read it.
+Nothing is sent anywhere, except by Trusted HTTPS: DNS updates and certificate
+requests to dynv6 and Let's Encrypt. No telemetry, no update checks.
 
 
 UPDATE OR REMOVE
@@ -61,16 +80,22 @@ Update: quit Companion, replace the folder with the new version, start it again.
 Your settings and paired phones stay.
 
 Remove: in Companion's Settings, untick Start with Windows; quit Companion; delete
-the folder. To remove your data too, delete %LOCALAPPDATA%\Companion. You can also
-delete the dynv6 name (and account) on dynv6.com.
+the folder. To remove your data too, delete %LOCALAPPDATA%\Companion.
+Trusted HTTPS: you can also delete the dynv6 name (and account) on dynv6.com.
+Local HTTPS: on the iPhone, remove the profile under Settings > General > VPN &
+Device Management.
 
 
 IF SOMETHING DOESN'T WORK
 -------------------------
 - The iPhone can't open the page: is it on the same Wi-Fi (not a guest network)?
-  Did Windows Firewall get an "Allow"? Some routers block addresses like
-  pc-....dynv6.net that point into your home network ("DNS rebinding protection");
-  Companion's setup says so when it notices.
+  Did Windows Firewall get an "Allow"? If Windows treats your Wi-Fi as Public,
+  Companion's firewall rule needs the Public box.
+- Safari shows a certificate warning: don't continue. With Local HTTPS, the
+  certificate isn't installed, or full trust isn't turned on yet.
+- Trusted HTTPS: some routers block addresses like pc-....dynv6.net that point into
+  your home network ("DNS rebinding protection"); Companion's setup says so when it
+  notices. Local HTTPS doesn't depend on that.
 - Companion's window, Activity page, lists what happened.
 - Errors are also written to %LOCALAPPDATA%\Companion\desktop-errors.log
   (never passwords, tokens, codes or typed text).

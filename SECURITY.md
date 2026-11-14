@@ -11,8 +11,13 @@ The design keeps that power on your own network, behind your explicit approval.
   - **When it accepts LAN connections:** only while Windows identifies the network as one you allowed (by
     network ID, not name). Otherwise it drops them before TLS.
   - **No cloud:** no relay and no port forwarding.
-- **TLS always** for the phone app: a publicly trusted certificate for your own name (see
-  [docs/https-setup.md](docs/https-setup.md)). There is never a silent fallback to HTTP.
+- **TLS always** for the phone app. There is never a silent fallback to HTTP. One of two certificates:
+  - **Trusted HTTPS:** a publicly trusted certificate for your own name
+    ([docs/https-setup.md](docs/https-setup.md)).
+  - **Local HTTPS (experimental):** a certificate Companion makes for this PC alone, which you install and trust
+    on each iPhone ([docs/local-https.md](docs/local-https.md)). The key that signed it is destroyed at once, so
+    what your iPhone trusts can never vouch for another site. Companion never touches a Windows certificate
+    store or the iPhone's settings.
   - **The unencrypted development transport** needs an explicit `--insecure-dev-http`.
   - **Over it:** no clipboard, keyboard or other sensitive feature is ever offered, and nothing is persisted.
 - **Pairing:**
@@ -39,13 +44,32 @@ Details: [docs/security.md](docs/security.md) (threat model) and [docs/protocol.
 
 ## Residual risks you should know
 
+**Trusted HTTPS**
+
 - **Whoever controls your dynv6 name** (dynv6, or anyone with your token) could point it elsewhere and get a
   certificate for it, then serve a page on your Companion origin.
   - **Mitigations:** a dedicated dynv6 account, a token kept with DPAPI and never logged, pairing approval.
   - **If you think the token leaked:** delete it on dynv6's Keys page and set up the secure connection again.
 - **Your name is public:** certificate logs list it, and its DNS record shows your PC's private address (not
   reachable from the internet).
+
+**Local HTTPS**
+
+- **The certificate reaches the iPhone over plain HTTP,** because the iPhone can't trust Companion's HTTPS before
+  it has that certificate. Someone on your Wi-Fi could swap it during those minutes.
+  - **Mitigation:** the PC shows the certificate's SHA-256 fingerprint, and the iPhone shows it before you
+    install. Install only if every pair matches.
+- **You add a trusted root to your iPhone.** It is made for one PC, its signing key no longer exists, and you can
+  turn its trust off or remove it at any time in the iPhone's Settings.
+- **The root's name contains your PC's Windows name,** which devices on your allowed network can read.
+- **Another device on your Wi-Fi can answer for the PC's `.local` name.** It can't present the certificate, so
+  the iPhone refuses to connect: an interruption, never an impersonation.
+
+**Both**
+
 - **Unsigned builds:** the Alpha isn't code-signed. Verify the ZIP's SHA-256 against the release page.
+- **Programs on the PC itself** can reach Companion without the network checks. They still need a pairing you
+  approve.
 
 ## Reporting a vulnerability
 

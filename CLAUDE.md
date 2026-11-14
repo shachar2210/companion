@@ -1,7 +1,7 @@
 # Companion: notes for Claude Code
 
 Phone-to-PC companion: a Windows host (C#/.NET 10) plus a phone web client (React/TS/Vite) talking over
-one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: `docs/m0-report.md`, `docs/m0.5-report.md`, then `docs/m1.0a-report.md`, `docs/m1.1-report.md`, `docs/m1.2-keyboard.md`, `docs/m1.3-report.md`, `docs/m1.4-report.md`, `docs/m1.5-report.md`, `docs/m1.6-report.md`, `docs/m1.7-report.md`, `docs/m1.8-report.md` (the reliability review: findings, what is still a risk, and a manual checklist) and `docs/m1.9-report.md` (two connection methods, Local HTTPS experimental: `docs/local-https.md`; simpler Settings) (plan: `docs/m1-plan.md`; later phases: `docs/m1.5-profiles-proposal.md`; the desktop app: `docs/desktop.md`; HTTPS for new users: `docs/https-setup.md`; publishing: `docs/release-checklist.md`; what each release contains and what is still unverified:
+one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: `docs/reports/m0-report.md`, `docs/reports/m0.5-report.md`, then `docs/reports/m1.0a-report.md`, `docs/reports/m1.1-report.md`, `docs/m1.2-keyboard.md`, `docs/reports/m1.3-report.md`, `docs/reports/m1.4-report.md`, `docs/reports/m1.5-report.md`, `docs/reports/m1.6-report.md`, `docs/reports/m1.7-report.md`, `docs/reports/m1.8-report.md` (the reliability review: findings, what is still a risk, and a manual checklist) and `docs/reports/m1.9-report.md` (two connection methods, Local HTTPS experimental: `docs/local-https.md`; simpler Settings), then `docs/reports/m2.0-audit.md` (the release-readiness audit: findings, residual risks, what the owner still decides) (milestone reports and plans live in `docs/reports`; plan: `docs/reports/m1-plan.md`; later phases: `docs/reports/m1.5-profiles-proposal.md`; the desktop app: `docs/desktop.md`; HTTPS for new users: `docs/https-setup.md`; publishing: `docs/release-checklist.md`; what each release contains and what is still unverified:
 `docs/release-notes.md`; the tester's checklist shipped in the ZIP: `docs/release/ALPHA-TEST-CHECKLIST.txt`).
 
 ## Commands (run from the repo root)
@@ -154,7 +154,7 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
     security, Try again, Pair again, Forget this PC), Developer.
   - **Panels:** Actions and Transfer stay under about half the screen, so the pad stays usable.
   - **Landscape:** the rows get slimmer.
-- Contextual profiles (M1.5, `docs/protocol.md#the-app-in-front-m15`, `docs/m1.5-report.md`):
+- Contextual profiles (M1.5, `docs/protocol.md#the-app-in-front-m15`, `docs/reports/m1.5-report.md`):
   - **Detection:** the host identifies apps by the program's file name only (`KnownApps`), never a
     window title, document, path or URL. Windows uses an out-of-context WinEvent hook, never polling.
     Detection stays separate from input and UI (`IForegroundApps`); the dry run uses a fake (A).
@@ -214,7 +214,7 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   (`InvariantCulture`), whatever the PC's region. The window reads and asks through `IDesktopHost` only.
   Devices show names and dates, never ids or paths. UI tests build windows without showing them; only the
   opt-in snapshot test (`COMPANION_UI_SNAPSHOTS`) shows one, off-screen and never activated.
-- Reliability (M1.8, `docs/m1.8-report.md`):
+- Reliability (M1.8, `docs/reports/m1.8-report.md`):
   - **A stopped host still answers:** `HostRuntime.GetStatus()` is valid after `DisposeAsync` (front ends keep
     a stopped host's last status, and `StatusChanged` fires once more at the end). It must read nothing that
     stopping lets go of: a disposed certificate's dates throw `CryptographicException`, which once broke every
@@ -238,7 +238,7 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   - **Tests:** `FakeNetwork` with `HostPlatform.Listen` (127.0.0.2 stands in for the LAN) runs a host "on the
     LAN" without binding a real adapter; `HostPlatform.ResolveName` keeps name lookups inside the test.
   - **The phone's words** name no console keys (P, Y): `Companion.exe` has New code, Approve and Deny.
-- Connection methods and Local HTTPS (M1.9, `docs/local-https.md`, `docs/m1.9-report.md`):
+- Connection methods and Local HTTPS (M1.9, `docs/local-https.md`, `docs/reports/m1.9-report.md`):
   - **One host, three certificate sources:** `HostRuntimeOptions` takes exactly one of certificate files, `Managed`
     (Trusted HTTPS) or `Local` (Local HTTPS, experimental). Everything after the `TlsCertificate` is shared: no second
     server, pairing system, feature policy or protocol per method. Per method only: the dynv6 DNS upkeep (Trusted) or
@@ -260,13 +260,15 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   - **mDNS** (`MdnsResponder`): answers only its own name (A, and NSEC for "no IPv6"), only while LAN access is open,
     only to same-subnet peers; shares UDP 5353 (never exclusive); no timer of its own. Tests use loopback and a random
     port, or a fake `HostPlatform.Announcer`: never port 5353 or the LAN.
-  - **Words:** Local HTTPS is "experimental" and "not yet tested on a real iPhone" everywhere until the owner has run
-    `docs/local-https.md` §9; Trusted HTTPS stays the preselected, recommended choice. Don't call Local HTTPS safer
-    or easier in general.
+  - **Words:** Local HTTPS is "experimental" everywhere, and says how far it was tested: on one iPhone (the owner's,
+    2026-11-14: install, full trust, the fingerprint, pairing, use, the Home Screen app). Network changes, replacing
+    the certificate, switching methods and expiry are unverified until the owner has run the rest of
+    `docs/local-https.md` §9. Trusted HTTPS stays the preselected, recommended choice unless the owner decides
+    otherwise. Don't call Local HTTPS safer or easier in general.
 - Settings (M1.9): General, Connection, Network, Advanced. Each shows one line when all is well; details, paths and
   certificate data only on request (or when something needs the owner). Manage connection and Install on your iPhone
   are pages of Settings (not in the rail). Allowed networks are listed and forgotten one at a time (confirmed).
-- Onboarding order (M1.9 polish, `docs/m1.9-report.md` §12): Safari and the Home Screen app keep separate storage on
+- Onboarding order (M1.9 polish, `docs/reports/m1.9-report.md` §12): Safari and the Home Screen app keep separate storage on
   iOS, so the phone pairs from the Home Screen app.
   - **Three codes, three labels:** the certificate (Local HTTPS), *Open Companion* (the page only: never a token, see
     `OpenAppPanel`), and the pairing code. Only the pairing code carries a token; approval on the PC stays mandatory.
@@ -278,9 +280,11 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   - **The setup's firewall row** is re-read every 2 s only while Getting ready shows and isn't green; no other timer.
 - Test copies (`--state-dir`, `--port`: `DesktopLaunch.MayChangeStartup` false) use only their own folder's
   certificate files and token, and show Start with Windows as unavailable; they never write or delete the Run entry.
-- Release (M1.7): the version is `<Version>` in `Directory.Build.props` (0.1.0-alpha.4 on the M1.9 branch, not
-  packaged; 0.1.0-alpha.3 is packaged from `c684646`, 0.1.0-alpha.2 is the earlier private Alpha's ZIP;
+- Release (M1.7, M2.0): the version is `<Version>` in `Directory.Build.props` (0.1.0-alpha.4: the M2.0 release
+  candidate; 0.1.0-alpha.3 is packaged from `c684646`, 0.1.0-alpha.2 is the earlier private Alpha's ZIP;
   never reuse a version for different contents). Packages go to `dist/release`, never `dist/companion`.
+  `package-release.mjs` packages only a committed working tree (the ZIP names its commit) and removes the developer
+  console host (`Companion.Host.exe`), which `release-check.mjs` refuses.
   `release-check.mjs` refuses any `<label>.dynv6.net` that isn't one of its listed examples. Never commit or ship personal details (the owner's dynv6 name or zone id, user paths,
   e-mail); `docs/release-checklist.md` lists what the owner still decides (license, commit e-mail).
 

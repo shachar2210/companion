@@ -1,9 +1,27 @@
 # Release notes
 
-## 0.1.0-alpha.4: two ways to connect, simpler Settings (not packaged)
+## 0.1.0-alpha.4: two ways to connect, simpler Settings (release candidate, 2026-11-14)
 
-M1.9 ([m1.9-report.md](m1.9-report.md)), on the `m1.9-dual-https` branch, from alpha.3 (`c684646`). Not packaged:
-Local HTTPS hasn't been tested on a real iPhone yet.
+M1.9 ([report](reports/m1.9-report.md)) and the M2.0 release preparation ([audit](reports/m2.0-audit.md)), from alpha.3
+(`c684646`). The ZIP's `README.txt` names the commit it was built from. Not sent to anyone yet.
+
+### Verified on a real iPhone (the developer's, 2026-11-14)
+
+With Local HTTPS, from an isolated test copy:
+- downloading the certificate, installing it and turning on full trust; the SHA-256 fingerprint the iPhone shows
+  matched the PC's;
+- Safari opening `https://companion-….local` without a warning; pairing; using Companion;
+- the new order: the *Open Companion* code, adding to the Home Screen, pairing from the Home Screen app.
+
+### Not verified yet
+
+- **Another PC.** No release has been set up on a PC other than the developer's, and never on Windows 10.
+- **Trusted HTTPS for a new user:** the first real certificate for a brand-new dynv6 account, and the first automatic
+  renewal. Both were tested against simulated services only.
+- **Local HTTPS beyond the first setup:** a changed PC address, replacing the certificate, switching methods with a
+  paired iPhone, an expired certificate, other iPhones and iOS versions, networks that block device discovery.
+- **Each feature on its own over Local HTTPS** (keyboard, Actions, text transfer, the in-app scanner): they pass the
+  automated browser check, and the developer used Companion normally, but no item-by-item device run was recorded.
 
 ### New
 
@@ -26,6 +44,10 @@ Local HTTPS hasn't been tested on a real iPhone yet.
   iPhone sees *Add Companion to your Home Screen*; a scanned pairing code waits, unused, until *Use in Safari instead*.
   Safari and the Home Screen app keep separate pairings and settings on iOS, so this avoids pairing twice.
 - **Getting ready's Windows Firewall row** turns green by itself after you allow Companion.
+- **The ZIP no longer contains the developer console host** (`Companion.Host.exe`); only `Companion.exe` starts
+  Companion. The package is built only from a committed working tree, so its build name is exact.
+- **The README, the getting-started guide, the ZIP's `README.txt` and the tester's checklist** describe both methods
+  and the new pairing order.
 
 ### Unchanged on purpose
 
@@ -34,7 +56,7 @@ files (trusted devices, networks, certificates) and the pointer and keyboard beh
 
 ## 0.1.0-alpha.3: reliability (packaged 2026-11-11 from `c684646`)
 
-The M1.8 review ([m1.8-report.md](m1.8-report.md)), on the `m1.8-reliability-hardening` branch. No new features.
+The M1.8 review ([m1.8-report.md](reports/m1.8-report.md)), on the `m1.8-reliability-hardening` branch. No new features.
 **alpha.2 testers who finished the setup are affected by the first two items**; an alpha.3 ZIP should replace
 theirs once this branch has been reviewed and its manual checklist passed.
 
@@ -72,7 +94,7 @@ theirs once this branch has been reviewed and its manual checklist passed.
 
 ### Not verified yet
 
-As for alpha.2, plus the manual checklist in [m1.8-report.md](m1.8-report.md#9-manual-acceptance-checklist): the
+As for alpha.2, plus the manual checklist in [m1.8-report.md](reports/m1.8-report.md#9-manual-acceptance-checklist): the
 fixes above were found and tested with simulated networks and a simulated certificate authority, not on a second
 PC.
 

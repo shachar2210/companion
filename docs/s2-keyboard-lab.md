@@ -8,7 +8,7 @@ keyboard open. Development only.
 The M1.2 keyboard captures what you type on the iPhone and sends it to the PC. How Safari reports
 typing (autocorrect, predictions, swipe, dictation, Hebrew, Backspace on an empty field, emoji) isn't
 reliably documented, so the capture design is decided from recordings made on your iPhone, not from
-guesses ([m1-plan.md §4.2](m1-plan.md#42-iphone-safari-capturing-text-reliably)). The lab records
+guesses ([m1-plan.md §4.2](reports/m1-plan.md#42-iphone-safari-capturing-text-reliably)). The lab records
 exactly what Safari delivers to a test field, scenario by scenario, and saves each recording on your PC.
 
 ## What it records, and what it never does

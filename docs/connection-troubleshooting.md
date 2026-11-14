@@ -84,7 +84,7 @@ not a proven one; a filtering DNS service would look the same.
   resolve, and something else when the server doesn't answer.
 
 **Later (not M1.4).** Discovery that doesn't depend on public DNS: the documented Option B in
-[https-trusted-origin.md](https-trusted-origin.md) (a static client and a WebRTC channel pinned by the
+[https-trusted-origin.md](reports/https-trusted-origin.md) (a static client and a WebRTC channel pinned by the
 QR code), or a per-network fallback. It stays local-first and free; it's deferred to a future
 milestone.
 

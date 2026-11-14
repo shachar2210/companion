@@ -130,4 +130,4 @@ whether the proof is visible.
 - dynv6 REST API (zones, records, bearer tokens): https://github.com/dynv6/api-spec (`api/openapi.yml`)
 - iOS certificate trust settings for installed roots: https://docs.webmate.io/app-testing/install-certificates-ios/ ,
   https://developer.apple.com/forums/thread/764673
-- Earlier comparison (deSEC suspension, DuckDNS, PSL): [m1-plan.md](m1-plan.md) §3.3, [https-trusted-origin.md](https-trusted-origin.md)
+- Earlier comparison (deSEC suspension, DuckDNS, PSL): [m1-plan.md](reports/m1-plan.md) §3.3, [https-trusted-origin.md](reports/https-trusted-origin.md)

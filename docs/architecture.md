@@ -108,7 +108,7 @@ certificate files, Companion's own Let's Encrypt certificate for a dynv6 name (T
 certificate for a `.local` name (Local HTTPS, experimental). Everything after the certificate is the same code: the
 server, guard, pairing, trusted devices, feature policy, protocol and phone app. Per method only: the dynv6 DNS upkeep
 (Trusted), or an mDNS responder for the name and an on-request certificate download (Local). Design, trust model and
-open questions: [local-https.md](local-https.md); the current architecture overview: [m1.8-report.md](m1.8-report.md) §2.
+open questions: [local-https.md](local-https.md); the current architecture overview: [m1.8-report.md](reports/m1.8-report.md) §2.
 
 ## Session lifecycle and threading
 
@@ -134,7 +134,7 @@ decides. `InputDispatcher` serializes all injection behind one lock (SendInput i
 | Pinch → Ctrl + wheel notches (M0.5) | Works in most zoomable Windows apps, no driver, atomic batches keep the stuck-key guarantees. Stepwise and centered on the pointer. | Touch injection or a virtual precision touchpad for smooth, finger-centered zoom. |
 | Additive protocol changes stay in v1 (M0.5) | Host and client ship together; the host is always at least as new as its page. | Bump when clients can be newer than hosts. |
 | Newest session wins; replaced client stays stopped | Reconnects must work even when the host has not noticed a dead socket; tabs must not fight. | Multiple controllers later; protocol already identifies devices. |
-| Host serves the web client | Same origin for page and socket; versions always match. | Depends on the HTTPS decision ([https-trusted-origin.md](https-trusted-origin.md)). |
+| Host serves the web client | Same origin for page and socket; versions always match. | Depends on the HTTPS decision ([https-trusted-origin.md](reports/https-trusted-origin.md)). |
 | Text transfer over the control socket, stop-and-wait (M1.1) | One connection, one auth; acknowledgements per ~16 KB part keep pointer latency flat during a 256 KB transfer, at the cost of one round trip per part (about 17 for the largest text). | Files and images use HTTPS endpoints later (plan §5.3). |
 | Win32 clipboard on its own thread (M1.1) | No WinForms/WPF dependency; an owner window is required for writes, and continuous message pumping keeps other apps from waiting on us. | — |
 | Text sent to the PC is kept out of clipboard history (M1.1) | It may be a password from the phone; the user chose to send it, not to keep it in Win+V history or synced devices. | Owner may prefer history; one line to change. |

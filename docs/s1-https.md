@@ -1,7 +1,7 @@
 # S1: HTTPS/WSS with a free hostname (personal use)
 
 Status: **done** (2026-11-03), on branch `s1-https-wss`, and **verified on the owner's iPhone**.
-Zero cost, for the owner's PC and iPhone only (see [m1-plan.md](m1-plan.md) §3 for the design and
+Zero cost, for the owner's PC and iPhone only (see [m1-plan.md](reports/m1-plan.md) §3 for the design and
 the provider comparison).
 Facts marked † change over time.
 
@@ -183,7 +183,7 @@ new address afterwards.
 ## Limitations and remaining work
 
 - **Scope:** personal use only. Each user would need their own free account and token; distribution
-  needs the design in [m1-plan.md](m1-plan.md) §3.10.
+  needs the design in [m1-plan.md](reports/m1-plan.md) §3.10.
 - **dynv6:**
   - **Policy:** it may delete accounts whose IP address rarely changes. The startup DNS check
     notices; recovering means a new name and pairing again.

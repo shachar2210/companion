@@ -50,7 +50,7 @@ decision.
 ## Findings on this PC that affect the first real test
 
 1. **The Wi-Fi profile is Public.** Windows Firewall will likely block the phone. Set the home network to Private and
-   allow `Companion.Host` on Private networks only ([development.md](development.md#connecting-a-real-iphone)).
+   allow `Companion.Host` on Private networks only ([development.md](../development.md#connecting-a-real-iphone)).
 2. **"Enhance pointer precision" is on** (`MouseSpeed=1`), so Windows accelerates injected motion on top
    of the phone's acceleration. The defaults may need tuning; compare with it off.
 3. **A corporate VPN/endpoint-security client** is running, with firewall filter drivers installed. If the phone
@@ -81,7 +81,7 @@ The development transport is deliberately limited and labeled: the host refuses 
 - No clipboard or file features exist.
 
 What HTTP cannot protect against (sniffing, MITM, script injection) is listed in
-[security.md](security.md).
+[security.md](../security.md).
 
 ## Trusted HTTPS
 
@@ -97,7 +97,7 @@ HTTPS client with a WebRTC data channel pinned by a fingerprint in the QR code.
 **M0 exit (needs you):**
 
 1. Make the home network Private.
-2. Run `npm run dev` and work through [the iPhone checklist](iphone-safari-test-checklist.md).
+2. Run `npm run dev` and work through [the iPhone checklist](../iphone-safari-test-checklist.md).
 3. Record the RTT and feel notes.
 4. Choose the HTTPS direction.
 

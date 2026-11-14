@@ -1,12 +1,18 @@
-# Local HTTPS (M1.9, experimental)
+# Local HTTPS (experimental)
 
-Date: 2026-11-14. Branch `m1.9-dual-https`.
+Built in M1.9; last updated 2026-11-14 (M2.0).
 
-**Status: experimental.** Tested automatically (unit and integration tests with fakes, a dry-run host on loopback,
-headless Chrome) and, on 2026-11-14, **the first setup passed on the owner's iPhone**: the certificate download,
-installing it, full trust, Safari over `https://companion-….local`, pairing and use ([m1.9-report.md §11](m1.9-report.md#11-the-real-iphone-test-owner-2026-11-14)).
-The rest of the [real-iPhone checklist](#9-real-iphone-acceptance-checklist) is unverified; don't describe it as
-supported or production-ready before it passes.
+**Status: experimental, working on one real iPhone.** Tested automatically (unit and integration tests with fakes, a
+dry-run host on loopback, headless Chrome). On 2026-11-14 the owner ran it on their iPhone from an isolated test copy,
+and these passed ([m1.9-report.md §11](reports/m1.9-report.md#11-the-real-iphone-test-owner-2026-11-14)):
+- the certificate download, installing it, and full trust;
+- the SHA-256 fingerprint on the iPhone matching the PC's, in full;
+- Safari over `https://companion-….local`, pairing and use;
+- the pairing order of the polish pass: the *Open Companion* code, the Home Screen app, pairing from it.
+
+The rest of the [real-iPhone checklist](#9-real-iphone-acceptance-checklist) (network changes, replacing the
+certificate, switching methods, expiry, other iPhones) is unverified; don't describe Local HTTPS as supported or
+production-ready before it passes.
 Trusted HTTPS (dynv6 + Let's Encrypt) stays the recommended method and the first-run setup's default.
 
 ## 1. Two ways to a secure address
@@ -207,15 +213,17 @@ Evidence levels: **automated** (this PC, no iPhone), **expected** (documented pl
 |---|---|---|
 | Safari trusting the root | Profile + Certificate Trust Settings; certificates follow Apple's rules for user-added roots | **Passed** on the owner's iPhone (2026-11-14) |
 | The trust switch exists | It did on the owner's iPhone; iOS 18 reports of it missing for some private roots (Apple developer forums, thread 764673) | **Passed once**; a risk on other devices |
-| Profile download from an `http://` link opened by the Camera | Safari offers `application/x-x509-ca-cert` as a profile | Expected; **unverified** |
+| Profile download from an `http://` link opened by the Camera | Safari offers `application/x-x509-ca-cert` as a profile | **Passed** on the owner's iPhone |
+| The fingerprint on the iPhone | iOS shows the certificate's full SHA-256 under More Details; it matched the PC's | **Passed** on the owner's iPhone |
 | `.local` resolution by Safari | Companion's own mDNS answer | **Passed** on the owner's home Wi-Fi; other networks unverified |
 | HTTPS, WSS, pairing, use in Safari | Browser check in Chrome, .NET tests; the owner's iPhone | **Passed** on the owner's iPhone (features one by one not reported) |
 | Touchpad, keyboard, Actions, text transfer | Same browser check: all pass | Automated (Chromium); **unverified** on iPhone |
-| Service worker, Home Screen app shell | Registered and served the offline shell in Chrome | Automated (Chromium); **unverified** in WebKit with a user-trusted root |
+| The Home Screen app | Added from Safari, opened, paired from inside it | **Passed** on the owner's iPhone |
+| The offline page of the Home Screen app (PC off) | Registered and served the offline shell in Chrome | Automated (Chromium); **unverified** in WebKit with a user-trusted root |
 | Camera (in-app QR scanner), clipboard | Need a secure context, which a trusted root gives | Expected; **unverified** |
-| Reopening the Home Screen app | Same origin and storage as Safari's pairing at that address | Expected; **unverified** |
+| Reopening the Home Screen app | It keeps its own pairing (separate from Safari's on iOS) | Expected; not reported one by one |
 | A new PC address | The host re-announces the name (tested with a fake network) and the certificate has no address in it | Host side automated; **unverified** end to end |
-| Windows Firewall | The first-run prompt's program rule normally covers TCP and UDP; mDNS needs UDP 5353 in | **Unverified** |
+| Windows Firewall | The first-run prompt's program rule covered the page and mDNS (UDP 5353) on the owner's PC | **Passed once**; other PCs unverified |
 
 How the browser check trusts the certificate without touching a store: it downloads the root over the link, checks the
 fingerprint, verifies the server with Node's TLS against that root alone (name accepted; other names and the IP
@@ -279,12 +287,13 @@ second Windows user or a test PC if possible. iPhone on the same home Wi-Fi. Wri
 
 ## 10. Blockers before offering Local HTTPS as supported
 
-1. **The rest of the real-iPhone checklist (§9).** The first setup passed (2026-11-14); features one by one, the Home
-   Screen app, network changes and replacing the certificate are unverified.
+1. **The rest of the real-iPhone checklist (§9).** The first setup, the fingerprint check and pairing from the Home
+   Screen app passed (2026-11-14). Features one by one, network changes, replacing the certificate and switching
+   methods are unverified.
 2. **The trust switch may be missing** on some iOS versions for private roots (iOS 18 reports). It was there on the
    owner's iPhone; one device isn't all of them.
-3. **WebKit specifics are unproven:** the service worker and Home Screen app on a `.local` origin trusted through a
-   user root; the camera and clipboard there.
+3. **Some WebKit specifics are unproven:** the service worker's offline page on a `.local` origin trusted through
+   a user root; the camera and clipboard there, item by item.
 4. **mDNS on real networks** (port sharing with Windows, the firewall rule for UDP, multicast across the Wi-Fi) is
    unverified; some networks will block it by design.
 5. **Replacing the certificate cuts phones off until they trust the new one** (no prepared overlap yet).
@@ -299,4 +308,4 @@ second Windows user or a test PC if possible. iPhone on the same home Wi-Fi. Wri
   https://developer.apple.com/forums/thread/764673
 - RFC 6762, Multicast DNS: https://www.ietf.org/rfc/rfc6762.txt
 - Sharing UDP 5353 with other mDNS stacks (address reuse): https://techcommunity.microsoft.com/blog/networkingblog/mdns-in-the-enterprise/3275777
-- Earlier analysis of a local CA (deferred in M1.7): [https-setup.md](https-setup.md), [https-trusted-origin.md](https-trusted-origin.md)
+- Earlier analysis of a local CA (deferred in M1.7): [https-setup.md](https-setup.md), [https-trusted-origin.md](reports/https-trusted-origin.md)

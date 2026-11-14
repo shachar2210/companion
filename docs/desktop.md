@@ -132,8 +132,8 @@ since M1.0b). The token comes from the managed store, or for the S1 setup from `
 **Local HTTPS** (M1.9, experimental; `"https": "local"`; [local-https.md](local-https.md)):
 - **What it is:** this PC's own certificate for a random `companion-xxxxxx.local` name, made only when you ask, from a
   root whose key is destroyed right after; kept DPAPI-encrypted in `%LOCALAPPDATA%\Companion\local-https`.
-- **On the iPhone:** install the certificate once and turn on full trust for it (Install on your iPhone). Not yet
-  tested on a real iPhone.
+- **On the iPhone:** install the certificate once and turn on full trust for it (Install on your iPhone). Tested
+  on one iPhone so far.
 - **The name:** Companion answers for it on your Wi-Fi itself (mDNS), only on an allowed network, so a new address
   changes nothing for the iPhone.
 - **Renewal:** none; it lasts about two years. Make a new one in Manage connection (same name), and install it again on
@@ -175,7 +175,7 @@ switching back is one click. iPhones pair again at the new address (Safari keeps
     change. It never restarts for a network that isn't allowed, and never asks anything on its own.
   - **Windows hasn't identified the network:** the tray and the Overview say so and offer Try again. If Windows
     identifies it later without any further network event, that is the way to look again
-    ([m1.8-report.md](m1.8-report.md), remaining risks).
+    ([m1.8-report.md](reports/m1.8-report.md), remaining risks).
 - **Sleep:** on resume, Companion checks the network at once. Phones reconnect by themselves. It never keeps
   the PC awake.
 - **No retry loops:**

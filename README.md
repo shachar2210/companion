@@ -1,124 +1,189 @@
 # Companion
 
-Turn your iPhone into a touchpad and keyboard for your Windows PC, over your own Wi-Fi. No phone app to install,
-no cloud service in between: the iPhone opens Companion in Safari (or from its Home Screen), and talks straight
-to the PC on your home network.
+Turn your iPhone into a touchpad and keyboard for your Windows PC, over your own Wi-Fi. There is no phone app to
+install and no cloud service in between: the iPhone opens Companion in Safari, or from its Home Screen, and talks
+straight to the PC on your home network.
 
-> **Status: early Alpha (0.1.0-alpha.2, private testing).** It works day to day on the developer's PC and iPhone.
-> The first-run setup for a brand-new PC, including the first real certificate for a new dynv6 account, is built
-> and tested with simulated services, but not yet verified on a fresh Windows installation. Expect rough edges;
-> see [known limits](#known-limits) and the [release notes](docs/release-notes.md).
+> **Status: early Alpha (0.1.0-alpha.4).** It works day to day on the developer's PC and iPhone. It has not yet been
+> set up on a second PC. Expect rough edges; [known limits](#known-limits) and the
+> [release notes](docs/release-notes.md) say what has and hasn't been verified.
 
 | | |
 |---|---|
-| ![Overview](docs/images/desktop-overview.png) | ![Pairing](docs/images/desktop-pair.png) |
-| ![Setup: secure connection](docs/images/desktop-setup-secure.png) | ![Devices](docs/images/desktop-devices.png) |
+| ![The Windows app's Overview](docs/images/desktop-overview.png) | ![Pairing a phone](docs/images/desktop-pair.png) |
+| ![Setup: choosing a secure connection](docs/images/desktop-setup-method.png) | ![Setup: putting Companion on the iPhone](docs/images/desktop-setup-phone.png) |
 
-*The Windows app (sample data). iPhone screenshots: to be added.*
+<p>
+  <img src="docs/images/phone-home-screen.png" alt="The phone app before pairing" width="260">
+  <img src="docs/images/phone-keyboard.png" alt="Keyboard mode with the shortcut palette" width="260">
+</p>
+
+*The Windows app shows sample data. The phone screens come from the project's automated browser check (Chrome's phone
+emulation), not from an iPhone.*
 
 ## What it does
 
-- **Touchpad:** move, tap to click, double-tap, tap-and-drag, two-finger right-click and scroll, pinch to zoom,
-  drag lock.
-- **Keyboard:** the iPhone's own keyboard types on the PC (any language, emoji). A compact … palette adds keys
+- **Touchpad:** move, tap to click, double-tap, tap-and-drag, two-finger right-click and scroll, pinch to zoom, drag
+  lock.
+- **Keyboard:** the iPhone's own keyboard types on the PC, in any language, with emoji. A compact … palette adds keys
   (Esc, Tab, arrows, F-keys), shortcuts, and Ctrl, Alt, Shift or Win for the next key.
-- **Text transfer, both ways:** "Get from PC" and "Copy to PC", "Paste on PC" and "Type on PC". Only when you
-  tap: there is no clipboard watching.
-- **The app in front:** the phone shows actions for VS Code, Chrome or Ableton Live when that app is in
+- **Text transfer, both ways:** Get from PC, Copy to PC, Paste on PC, Type on PC. Only when you tap: nothing watches
+  the clipboard.
+- **Actions for the app in front:** the phone shows shortcuts for VS Code, Chrome or Ableton Live when that app is in
   front on the PC, and you can customize them.
-- **Windows app:** it lives in the notification area. It has a first-run setup, pairing with a QR code, trusted
-  devices, Start with Windows (off unless you turn it on), and an activity log.
+- **A Windows app** in the notification area: a guided setup, pairing with a QR code, trusted devices, allowed
+  networks, an activity log, and Start with Windows (off unless you turn it on).
 
-## Quick start (Windows users)
+## What you need
 
-1. Download `Companion-<version>-win-x64.zip` from the release page. Right-click it › Properties › **Unblock**,
-   then extract it, for example to `%LOCALAPPDATA%\Programs\Companion`.
-2. Run `Companion.exe`. The Alpha isn't code-signed yet, so Windows SmartScreen may warn: choose **More info ›
-   Run anyway**, but only for a file from the official release page. Compare its SHA-256 if you can.
-3. Follow the setup. It takes about 10 minutes:
-   - allow your home network;
-   - create a free [dynv6](https://dynv6.com) account and paste a token. Companion then gets a free Let's
-     Encrypt certificate and renews it by itself;
-   - when Windows Firewall asks, choose **Allow** (private networks);
-   - scan the code with your iPhone's Camera and approve the phone on the PC.
+- **A PC** with Windows 10 or 11, 64-bit. Tested on Windows 11 only. Nothing else to install: .NET is included.
+- **An iPhone** with Safari, on the same home Wi-Fi as the PC. Other phones aren't tested.
 
-Details, and what to do when something doesn't work: [docs/getting-started.md](docs/getting-started.md).
+## How the phone and the PC talk
+
+```text
+iPhone (Safari or the Home Screen app)
+        │  HTTPS page + one secure WebSocket, on your Wi-Fi only
+        ▼
+Companion.exe on the PC  ──►  Windows mouse, keyboard and clipboard
+```
+
+- **The PC serves the phone app itself,** on your home network. Nothing is relayed through the internet, and no port
+  is opened on your router.
+- **Every phone is approved on the PC** before it can do anything, and can be removed there at any time.
+- **The connection is always HTTPS.** Safari only allows the keyboard, the clipboard, the camera and a Home Screen
+  app on a secure page, so Companion needs a certificate the iPhone trusts. There are two ways to get one.
+
+## Two ways to a secure connection
+
+You choose one in the setup and can switch later in Settings › Connection.
+
+| | Trusted HTTPS (recommended) | Local HTTPS (experimental) |
+|---|---|---|
+| **The certificate** | From Let's Encrypt, for a free name from dynv6 | Made by Companion for this PC alone |
+| **On the iPhone** | Nothing to install | Install the certificate and turn on full trust for it, once per iPhone |
+| **Accounts** | A free dynv6 account (an e-mail address) | None |
+| **Internet** | Needed for the certificate and the name; input still stays on your Wi-Fi | Not needed |
+| **Renewal** | By itself, about every two months | None; after about two years you make a new one and install it again |
+| **The phone's address** | `https://pc-….dynv6.net:47615` | `https://companion-….local:47615` |
+| **Tested** | Daily on the developer's PC; the setup for a brand-new dynv6 account only against simulated services | On one iPhone: installing, trusting, pairing and use |
+
+Details: [Trusted HTTPS](docs/https-setup.md) · [Local HTTPS](docs/local-https.md).
+
+## Download and run
+
+1. **Download** `Companion-<version>-win-x64.zip` and its `.sha256` from the repository's Releases page.
+2. **Check it** in PowerShell: `Get-FileHash .\Companion-<version>-win-x64.zip`. The value must match the `.sha256`.
+3. **Unblock and extract:** right-click the ZIP › Properties › tick **Unblock** › OK, then extract it, for example
+   to `%LOCALAPPDATA%\Programs\Companion`.
+4. **Run `Companion.exe`.** The Alpha isn't code-signed, so Windows SmartScreen may warn: choose **More info › Run
+   anyway**, but only for a ZIP whose SHA-256 matched.
+5. **Follow the setup.** It allows your home network, sets up the secure connection, and asks Windows Firewall for
+   access (choose **Allow**).
+
+## Set up your iPhone
+
+The setup shows each step with its own QR code:
+
+1. **Local HTTPS only: trust this PC's certificate.** Scan the certificate code, install the profile, compare its
+   SHA-256 fingerprint with the one on the PC, then turn on full trust in Settings › General › About › Certificate
+   Trust Settings.
+2. **Put Companion on the Home Screen.** Scan the *Open Companion* code with the Camera. In Safari, tap **Share**
+   (tap **⋯** first if you don't see it), then **Add to Home Screen**.
+3. **Pair from the Home Screen app.** Open Companion from the Home Screen, tap **Scan QR code** and scan the pairing
+   code on the PC, or tap **Enter code**. Compare the code on both screens and choose **Approve** on the PC.
+
+On an iPhone, Safari and a Home Screen app keep separate data, so a pairing made in one isn't known to the other.
+That is why you pair from the Home Screen app. To stay in Safari, tap **Use in Safari instead**.
+
+Step by step: [docs/getting-started.md](docs/getting-started.md).
+
+## Troubleshooting
+
+| What you see | What to try |
+|---|---|
+| The iPhone can't open the page | Same Wi-Fi, not a guest network? Did Windows Firewall get an **Allow**? If Windows treats your Wi-Fi as Public, the rule needs the **Public** box too. |
+| Safari shows a certificate warning | Don't continue. With Local HTTPS, the certificate isn't installed or full trust isn't on yet. |
+| "Waiting: this network isn't allowed yet" on the PC | You're on a network you haven't allowed. Allow it only if it's your own. |
+| "Your router's DNS may hide this kind of address" (Trusted HTTPS) | Some routers block names that point into your home network. Allow `dynv6.net` in the router, or use Local HTTPS. |
+| The Home Screen app asks to pair although Safari was paired | Expected on an iPhone: pair once from the Home Screen app. |
+
+More: [getting started](docs/getting-started.md#troubleshooting) ·
+[connection troubleshooting](docs/connection-troubleshooting.md).
 
 ## Security and privacy
 
-- **On your LAN only.** The PC listens only on its private LAN address and loopback, never on public or VPN
-  adapters. It accepts LAN connections only on networks you allowed, recognized by Windows' network ID.
-  Nothing is relayed through the internet, and there is no port forwarding.
-- **HTTPS, always.** Without a valid certificate the app doesn't start. It never falls back to unencrypted
-  HTTP. The development transport exists only for developers, behind an explicit flag.
-- **You approve every phone** on the PC, after comparing a code. Phones keep a revocable credential. At most 4
-  phones are trusted, and a phone unused for 90 days stops being trusted.
-- **Secrets stay encrypted for your Windows account** (DPAPI): trusted devices, the certificate key, the
-  dynv6 token. They never appear in logs, and neither does anything you type or transfer.
-- **The internet is used only for** DNS, the dynv6 API and Let's Encrypt. There is no telemetry and no
-  update checks.
+- **On your network only.** The PC listens on its private LAN address and on itself, never on public or VPN adapters,
+  and accepts phones only on networks you allowed.
+- **HTTPS always.** Without a valid certificate the app doesn't start; it never falls back to unencrypted HTTP.
+- **You approve every phone** on the PC, after comparing a code. At most 4 phones are trusted, each can be removed,
+  and a phone unused for 90 days stops being trusted.
+- **Secrets stay encrypted for your Windows account:** trusted devices, certificate keys, the dynv6 token. Nothing
+  you type or transfer is ever logged.
+- **No telemetry and no update checks.** The internet is used only by Trusted HTTPS, for dynv6 and Let's Encrypt.
 
-More: [SECURITY.md](SECURITY.md) · [the HTTPS design and its limits](docs/https-setup.md) · [threat model](docs/security.md).
+More: [SECURITY.md](SECURITY.md) · [threat model](docs/security.md).
 
 ## Known limits
 
-- **A free dynv6 account is needed** for the secure address. dynv6 may delete accounts it considers
-  inactive. Some routers block names that point into your home network (DNS rebinding protection);
-  Companion detects it, but you fix it on the router. See [getting-started](docs/getting-started.md#troubleshooting).
-- **Windows only** for now, and the iPhone in Safari (other phones aren't tested).
-- **Not code-signed:** SmartScreen warns on first run. There's no installer or auto-update; to update,
-  replace the folder.
-- **Not yet verified on a fresh PC:** the first real certificate for a brand-new dynv6 account. The first
-  testers decide ([Alpha tester checklist](docs/release/ALPHA-TEST-CHECKLIST.txt)).
-- **Alpha:** see the [release notes](docs/release-notes.md) for what has been verified on real devices.
+- **Windows and iPhone Safari only.**
+- **Not code-signed, no installer, no automatic updates.** To update, quit Companion and replace its folder.
+- **Not yet set up on a second PC.** The first real certificate for a brand-new dynv6 account is untested.
+- **Local HTTPS is experimental:** tested on one iPhone. A changed network address, a replaced certificate and an
+  expired one haven't been tried on a real device.
+- **Trusted HTTPS needs a dynv6 account,** and dynv6 may delete accounts it considers inactive. Some routers block
+  its kind of address.
+
+## How it's built
+
+| Part | Technology | Where |
+|---|---|---|
+| Protocol, input, pairing, trust | C# (.NET 10), no Windows dependency | `src/host/Companion.Core` |
+| Windows adapters: input, clipboard, network, encrypted storage | C#, Win32 | `src/host/Companion.Windows` |
+| The host: server, sessions, both HTTPS methods, console front end | ASP.NET Core (Kestrel), WebSockets | `src/host/Companion.Host` |
+| The Windows app: tray, window, setup | Windows Forms | `src/host/Companion.Desktop` |
+| The phone app | React, TypeScript, Vite | `src/web` |
+| The protocol contract both sides are tested against | JSON fixtures | `src/shared/protocol` |
+| Tests | xUnit, Vitest, Node's test runner | `tests/host`, `src/web`, `scripts` |
+
+More: [architecture](docs/architecture.md) · [protocol](docs/protocol.md).
 
 ## For developers
 
-Prerequisites: Node.js 22.12+, and the .NET 10 SDK ([details](docs/development.md#prerequisites)). In PowerShell,
-use `npm.cmd` (the default execution policy blocks `npm.ps1`).
+You need Node.js 22.12 or later and the .NET 10 SDK ([details](docs/development.md#prerequisites)). In PowerShell use
+`npm.cmd`, because the default execution policy blocks `npm.ps1`.
 
 ```powershell
 npm install
-npm run dev -- --dry-run --address 127.0.0.1    # console host, prints input instead of moving the mouse
-npm test                                       # .NET + web + script tests
-npm run package:release                        # the portable release ZIP in dist\release
+npm run dev -- --dry-run --address 127.0.0.1    # console host; prints input instead of moving the mouse
+npm test                                       # .NET, web and script tests
 ```
 
-| Command | |
+| Command | What it does |
 |---|---|
-| `npm run dev [-- options]` | Build the web client and run the console host ([options](docs/development.md#host-options)) |
-| `npm test` | .NET unit and integration tests; web typecheck, lint and unit tests; release-script tests |
-| `npm run smoke` | End-to-end test of the real host process (dry run, loopback only) |
-| `npm run check:browser` | Real UI in headless Chrome/Edge with touch emulation (dry run) |
-| `npm run web:dev` | Vite dev server for UI work on the PC |
-| `npm run publish:desktop` | The desktop app for this PC: `dist\companion\Companion.exe` ([desktop.md](docs/desktop.md)) |
-| `npm run package:release` | The release ZIP and its SHA-256: `dist\release\` ([release checklist](docs/release-checklist.md)) |
-| `npm run measure:idle` | Checks a built app and measures idle CPU and memory |
+| `npm run dev [-- options]` | Builds the phone app and runs the console host ([options](docs/development.md#host-options)) |
+| `npm test` | .NET tests; web typecheck, lint and tests; script tests |
+| `npm run smoke` | End-to-end test of the real host process (dry run, loopback) |
+| `npm run check:browser` | The real phone app in headless Chrome or Edge with touch emulation; add `-- --local-https` for Local HTTPS |
+| `npm run publish:desktop` | The Windows app for this PC, in `dist\companion` |
+| `npm run package:release` | The release ZIP and its SHA-256, in `dist\release` |
+| `npm run measure:idle` | Starts a built app in isolation and measures idle CPU and memory |
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for how the project is organized and tested.
-
-```text
-docs/                    guides, design notes, protocol, security, milestone reports, test checklists
-src/host/
-  Companion.Core/        protocol, input dispatcher, pairing, trust, rate limits (pure, cross-platform)
-  Companion.Windows/     SendInput, clipboard, network profile, firewall probe, DPAPI storage
-  Companion.Host/        Kestrel server, WebSocket sessions, HostRuntime, HTTPS (ACME), console host
-  Companion.Desktop/     Companion.exe: the Windows app (tray, window, setup) over the same HostRuntime
-src/web/                 React + TypeScript + Vite phone client
-src/shared/protocol/     protocol contract fixtures used by both test suites
-tests/host/              xUnit test projects
-scripts/                 dev, smoke, browser-check, publish and release scripts (Node)
-```
+How the project is organized and tested: [CONTRIBUTING.md](CONTRIBUTING.md) · [development guide](docs/development.md).
 
 ## Documentation
 
-- [Getting started on Windows](docs/getting-started.md) · [Release notes](docs/release-notes.md) · [Alpha tester checklist](docs/release/ALPHA-TEST-CHECKLIST.txt) · [The desktop app](docs/desktop.md) · [HTTPS setup design](docs/https-setup.md)
-- [Product spec](docs/PRODUCT_SPEC_v0.1.md) · [Architecture](docs/architecture.md) · [Protocol v1](docs/protocol.md) · [Gestures](docs/gestures.md)
-- [Security model](docs/security.md) · [Connection troubleshooting](docs/connection-troubleshooting.md)
-- [Development guide](docs/development.md) · [iPhone test checklist](docs/iphone-safari-test-checklist.md) · [Release checklist](docs/release-checklist.md)
-- Milestone reports: [M0](docs/m0-report.md) … [M1.6](docs/m1.6-report.md), [M1.7](docs/m1.7-report.md)
+- **Using it:** [getting started](docs/getting-started.md) · [the Windows app](docs/desktop.md) ·
+  [connection troubleshooting](docs/connection-troubleshooting.md) · [release notes](docs/release-notes.md)
+- **Secure connection:** [Trusted HTTPS](docs/https-setup.md) · [Local HTTPS](docs/local-https.md) ·
+  [security model](docs/security.md)
+- **Design:** [architecture](docs/architecture.md) · [protocol](docs/protocol.md) · [gestures](docs/gestures.md) ·
+  [keyboard](docs/m1.2-keyboard.md) · [product spec](docs/PRODUCT_SPEC_v0.1.md)
+- **Testing and releasing:** [development guide](docs/development.md) ·
+  [iPhone test checklist](docs/iphone-safari-test-checklist.md) · [release checklist](docs/release-checklist.md)
+- **History:** [milestone reports and plans](docs/reports/README.md)
 
 ## License
 
-Not chosen yet: the project's license must be decided before the first public release (see the
-[release checklist](docs/release-checklist.md)). Third-party components: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Not chosen yet, so for now all rights are reserved. Third-party components:
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

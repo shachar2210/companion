@@ -3,7 +3,7 @@ using Companion.Core.Keyboard;
 namespace Companion.Core.Actions;
 
 /// <summary>
-/// How much an action could do beyond what a paired phone can already do (docs/m1-plan.md §6.2).
+/// How much an action could do beyond what a paired phone can already do (docs/reports/m1-plan.md §6.2).
 /// A paired phone with the keyboard already controls the PC, so tiers guard against configuration
 /// accidents and imported layouts, not against a malicious phone.
 /// </summary>
