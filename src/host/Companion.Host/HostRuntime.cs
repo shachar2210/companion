@@ -9,6 +9,7 @@ using Companion.Core.Networking;
 using Companion.Core.Pairing;
 using Companion.Core.Transfers;
 using Companion.Host.Https;
+using Companion.Host.LocalHttps;
 using Companion.Windows.Clipboard;
 using Companion.Windows.Context;
 using Companion.Windows.Input;
@@ -53,7 +54,14 @@ internal sealed record HostRuntimeOptions
     /// </summary>
     public ManagedHttpsOptions? Managed { get; init; }
 
-    public bool UsesTls => CertificatePath is not null || Managed is not null;
+    /// <summary>
+    /// M1.9 (experimental): Local HTTPS, this PC's own certificate for its <c>.local</c> name, from a single-use root
+    /// each iPhone installs and trusts (<c>docs/local-https.md</c>). Exclusive with the other two. Never created at
+    /// start: only the owner makes it.
+    /// </summary>
+    public LocalHttpsOptions? Local { get; init; }
+
+    public bool UsesTls => CertificatePath is not null || Managed is not null || Local is not null;
 
     public static HostRuntimeOptions From(HostCommandLine commandLine) => new()
     {
@@ -68,6 +76,7 @@ internal sealed record HostRuntimeOptions
         Diagnostics = commandLine.Diagnostics,
         KeyboardLab = commandLine.KeyboardLab,
         NoDnsUpdate = commandLine.NoDnsUpdate,
+        Local = commandLine.LocalHttps ? new LocalHttpsOptions(LocalHttpsOptions.DefaultDirectory(commandLine.ResolvedStateDirectory)) : null,
     };
 }
 
@@ -115,6 +124,9 @@ internal sealed record HostPlatform
 
     /// <summary>M1.7: the first renewal check after start (then every 12 hours); a short delay keeps startup quick.</summary>
     public TimeSpan RenewalFirstCheck { get; init; } = TimeSpan.FromMinutes(1);
+
+    /// <summary>M1.9: answers for the Local HTTPS name on the LAN (mDNS, port 5353). Tests: a fake (no socket).</summary>
+    public Func<NameAnnouncerSetup, INameAnnouncer> Announcer { get; init; } = MdnsResponder.Start;
 
     public TimeProvider Time { get; init; } = TimeProvider.System;
 
@@ -208,7 +220,7 @@ internal sealed record HostStatus(
 }
 
 /// <summary>The network this PC is on now, for the setup's "your network" step (M1.7). Only public details.</summary>
-internal sealed record CurrentNetwork(string? Name, string? InterfaceName, bool Approved, bool Identified, string? Problem, FirewallProfiles Profile = FirewallProfiles.None);
+internal sealed record CurrentNetwork(string? Name, string? InterfaceName, bool Approved, bool Identified, string? Problem, FirewallProfiles Profile = FirewallProfiles.None, Guid? NetworkId = null);
 
 /// <summary>A change of LAN access while the host runs, with how many phones it disconnected.</summary>
 internal sealed record LanChange(LanAccessState State, int Disconnected, LanEndpoint Endpoint, bool DnsKept);
@@ -374,6 +386,13 @@ internal sealed class HostRuntime : IAsyncDisposable
                 return failure;
             }
         }
+        else if (_options.Local is { } local)
+        {
+            if (LoadLocalCertificate(local) is { } failure)
+            {
+                return failure;
+            }
+        }
         else if (_options.UsesTls)
         {
             if (_options.KeyPath is null)
@@ -505,6 +524,7 @@ internal sealed class HostRuntime : IAsyncDisposable
         }
 
         SetUpDns(endpoint);
+        SetUpNameAnnouncer(endpoint);
         WireLanMonitor(endpoint, server);
 
         if (_options.Diagnostics)
@@ -656,6 +676,162 @@ internal sealed class HostRuntime : IAsyncDisposable
         return outcome;
     }
 
+    // ---- Local HTTPS (M1.9, experimental)
+
+    private LocalCertificate? _local;
+    private LocalTrustInfo? _localInfo;
+    private INameAnnouncer? _announcer;
+    private string? _localNameProblem;
+    private CertificateDownloadServer? _download;
+    private readonly SemaphoreSlim _downloadGate = new(1, 1);
+
+    /// <summary>An iPhone downloaded the local root certificate (any thread).</summary>
+    public event Action? CertificateDownloaded;
+
+    /// <summary>The local certificate's public facts while this host serves it (null otherwise).</summary>
+    public LocalTrustInfo? LocalTrust => _localInfo;
+
+    /// <summary>Loads this PC's local certificate. Never makes one: without it the host doesn't start, and never falls back to HTTP.</summary>
+    private HostStartResult? LoadLocalCertificate(LocalHttpsOptions local)
+    {
+        _local = new LocalCertificate(local, _platform.Time);
+        try
+        {
+            var (tls, info) = _local.Load();
+            _localInfo = info;
+            Serve(tls);
+            return null;
+        }
+        catch (InvalidOperationException ex)
+        {
+            return new(HostStartFailure.Certificate, $"Local HTTPS: {ex.Message}.");
+        }
+    }
+
+    /// <summary>
+    /// Answers for the local name on the LAN (mDNS), so phones find this PC by name whatever its address. Only on a LAN
+    /// endpoint the monitor watches: it answers only while LAN access is open, like the listener itself.
+    /// </summary>
+    private void SetUpNameAnnouncer(LanEndpoint endpoint)
+    {
+        if (_localInfo is null || _lanMonitor is not { } lanMonitor || endpoint.IsLoopback)
+        {
+            return;
+        }
+
+        _announcer = Own(_platform.Announcer(new NameAnnouncerSetup(_localInfo.HostName, endpoint, () => lanMonitor.IsOpen)));
+        _localNameProblem = _announcer.Problem;
+        if (_localNameProblem is not null)
+        {
+            Raise(NoticeLevel.Warning, $"Local HTTPS: {_localNameProblem}. iPhones can't find {_localInfo.HostName} until Companion restarts.");
+        }
+    }
+
+    /// <summary>
+    /// Opens the root certificate download for iPhones (the owner asked, in the window): plain HTTP, one public file,
+    /// for <paramref name="lifetime"/> (10 minutes by default), on the approved network only. Replaces an open one.
+    /// </summary>
+    public async Task<CertificateDownloadResult> OpenCertificateDownloadAsync(TimeSpan? lifetime = null)
+    {
+        if (_server is null || _local is null || _localInfo is not { } info || _endpoint is not { } endpoint)
+        {
+            return new(null, "Companion isn't running with Local HTTPS.");
+        }
+
+        if (_networkNeedsApproval || _networkUnidentified || _lanMonitor is { IsOpen: false })
+        {
+            return new(null, "Phones can't reach this PC on this network yet. Allow the network first.");
+        }
+
+        var certificate = _local.RootCertificate(out var problem);
+        if (certificate is null)
+        {
+            return new(null, $"Local HTTPS: {problem}.");
+        }
+
+        CancellationToken stopping;
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                return new(null, "Companion is restarting. Try again in a moment.");
+            }
+
+            stopping = _stop.Token;
+        }
+
+        try
+        {
+            await _downloadGate.WaitAsync(stopping);
+        }
+        catch (OperationCanceledException)
+        {
+            return new(null, "Companion is restarting. Try again in a moment.");
+        }
+
+        try
+        {
+            if (stopping.IsCancellationRequested)
+            {
+                return new(null, "Companion is restarting. Try again in a moment.");
+            }
+
+            await CloseDownloadCoreAsync();
+            var download = await CertificateDownloadServer.StartAsync(new CertificateDownloadOptions
+            {
+                Endpoint = endpoint,
+                Listen = endpoint.IsLoopback ? null : _platform.Listen?.Invoke(endpoint).Address,
+                Certificate = certificate,
+                Fingerprint = info.Fingerprint,
+                Gate = _lanMonitor,
+                Lifetime = lifetime ?? TimeSpan.FromMinutes(10),
+                Time = _platform.Time,
+            }, stopping);
+            download.Downloaded += () =>
+            {
+                Raise(NoticeLevel.Info, "Local HTTPS: an iPhone downloaded this PC's certificate. Compare its fingerprint before trusting it.");
+                CertificateDownloaded?.Invoke();
+            };
+            _download = download;
+            return new(download.Describe(), null);
+        }
+        catch (Exception ex) when (ex is IOException or SocketException)
+        {
+            return new(null, $"Companion couldn't offer the certificate on the network ({ex.Message}).");
+        }
+        catch (OperationCanceledException)
+        {
+            return new(null, "Companion is restarting. Try again in a moment.");
+        }
+        finally
+        {
+            _downloadGate.Release();
+        }
+    }
+
+    /// <summary>Stops offering the certificate (the owner closed the panel); the link stops working.</summary>
+    public async Task CloseCertificateDownloadAsync()
+    {
+        await _downloadGate.WaitAsync();
+        try
+        {
+            await CloseDownloadCoreAsync();
+        }
+        finally
+        {
+            _downloadGate.Release();
+        }
+    }
+
+    private async Task CloseDownloadCoreAsync()
+    {
+        if (_download is { } download)
+        {
+            _download = null;
+            await download.DisposeAsync();
+        }
+    }
+
     // ---- The network, before a start (the desktop setup, M1.7)
 
     /// <summary>The network the host would listen on now, and whether the owner has approved it.</summary>
@@ -681,7 +857,21 @@ internal sealed class HostRuntime : IAsyncDisposable
             NetworkCategory.DomainAuthenticated => FirewallProfiles.Domain,
             _ => FirewallProfiles.Public,
         };
-        return new CurrentNetwork(DisplayText.Sanitize(profile.Name, 64), endpoint.InterfaceName, approvals.IsApproved(profile.NetworkId), Identified: true, approvals.LoadProblem, firewallProfile);
+        return new CurrentNetwork(DisplayText.Sanitize(profile.Name, 64), endpoint.InterfaceName, approvals.IsApproved(profile.NetworkId), Identified: true, approvals.LoadProblem, firewallProfile, profile.NetworkId);
+    }
+
+    /// <summary>The networks the owner allowed, read from the store (a host that isn't running; M1.9).</summary>
+    public static IReadOnlyList<ApprovedNetwork> ListApprovedNetworks(HostRuntimeOptions options, HostPlatform? platform = null)
+    {
+        platform ??= new HostPlatform();
+        return new ApprovedNetworks(platform.ApprovedNetworkStore(options.StateDirectory), TimeProvider.System).List();
+    }
+
+    /// <summary>Forgets one allowed network in the store (a host that isn't running; M1.9).</summary>
+    public static bool ForgetApprovedNetwork(HostRuntimeOptions options, Guid networkId, out string? error, HostPlatform? platform = null)
+    {
+        platform ??= new HostPlatform();
+        return new ApprovedNetworks(platform.ApprovedNetworkStore(options.StateDirectory), TimeProvider.System).Forget(networkId, out error);
     }
 
     /// <summary>The owner allowed the current network (a click in the setup): saves it like the start-up question does.</summary>
@@ -866,6 +1056,7 @@ internal sealed class HostRuntime : IAsyncDisposable
             if (state == LanAccessState.Open)
             {
                 _dnsKeeper?.Trigger();
+                _announcer?.Announce(); // Local HTTPS: phones' caches learn the name again at once.
                 LanChanged?.Invoke(new LanChange(state, 0, endpoint, _dnsKeeper is not null));
             }
             else
@@ -891,7 +1082,20 @@ internal sealed class HostRuntime : IAsyncDisposable
             }
         }
 
-        if (_tls is not null && _dnsKeeper is not null)
+        if (_localInfo is { } local)
+        {
+            // A .local name isn't in DNS: the system resolver can't vouch for it, so it isn't asked.
+            var until = local.Expires.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+            notes = [.. notes,
+                new(local.Expires - DateTimeOffset.UtcNow < LocalCertificate.ExpiryWarning, $"Local HTTPS {local.HostName} (experimental): this PC's own certificate, valid until {until}; each iPhone installs and trusts it once"),
+                new(false, $"Fingerprint {local.Fingerprint}"),
+                endpoint.IsLoopback
+                    ? new(false, "Name        not announced: this PC only")
+                    : _localNameProblem is { } nameProblem
+                        ? new(true, $"Name        {nameProblem}")
+                        : new(false, $"Name        {local.HostName} is answered on this network (mDNS), whatever this PC's address")];
+        }
+        else if (_tls is not null && _dnsKeeper is not null)
         {
             // The keeper checks the name itself (and fixes it if needed), so its outcome replaces the plain check.
             _dnsFirst = await _dnsKeeper.SyncAsync(_stop.Token);
@@ -974,6 +1178,7 @@ internal sealed class HostRuntime : IAsyncDisposable
             server?.Devices.IsSuspended ?? false,
             _options.DryRun,
             _managed is { } managed ? managed.Describe(validFrom, expires)
+                : _localInfo is { } local ? new HttpsHealth(local.HostName, expires, Managed: false, Problem: _localNameProblem, Local: local)
                 : certificateName is not null ? new HttpsHealth(certificateName, expires, Managed: false)
                 : null,
             _networkUnidentified);
@@ -1035,6 +1240,26 @@ internal sealed class HostRuntime : IAsyncDisposable
 
     // ---- Networks
 
+    /// <summary>The networks the owner allowed (M1.9: listed in Settings).</summary>
+    public IReadOnlyList<ApprovedNetwork> ListNetworks()
+    {
+        _approvals ??= new ApprovedNetworks(_platform.ApprovedNetworkStore(_options.StateDirectory), TimeProvider.System);
+        return _approvals.List();
+    }
+
+    /// <summary>The network this host's LAN endpoint is on, when Windows identified it (null on this PC only).</summary>
+    public Guid? CurrentNetworkId => _profile is { NetworkId: var id } && id != Guid.Empty ? id : null;
+
+    /// <summary>Forgets one allowed network; if it is the one in use, LAN access closes at once (phones are disconnected).</summary>
+    public bool ForgetNetwork(Guid networkId, out string? error)
+    {
+        _approvals ??= new ApprovedNetworks(_platform.ApprovedNetworkStore(_options.StateDirectory), TimeProvider.System);
+        var forgotten = _approvals.Forget(networkId, out error);
+        _lanMonitor?.Check();
+        RaiseStatus();
+        return forgotten;
+    }
+
     /// <summary>Forgets every approved network; LAN access closes until a restart approves one again.</summary>
     public int ForgetNetworks(out string? error)
     {
@@ -1076,6 +1301,18 @@ internal sealed class HostRuntime : IAsyncDisposable
         if (_renewalTimer is not null)
         {
             await _renewalTimer.DisposeAsync();
+        }
+
+        // The certificate link stops working with the host. Under its gate, so a download being opened right now is
+        // either never kept or closed here.
+        await _downloadGate.WaitAsync();
+        try
+        {
+            await CloseDownloadCoreAsync();
+        }
+        finally
+        {
+            _downloadGate.Release();
         }
 
         if (_server is { } server)

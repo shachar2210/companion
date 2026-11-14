@@ -16,13 +16,17 @@ internal sealed record HostCommandLine(
     string? TlsKey = null,
     string? StateDirectory = null,
     string? KeyboardLab = null,
-    bool NoDnsUpdate = false)
+    bool NoDnsUpdate = false,
+    bool LocalHttps = false)
 {
     public const string Usage = """
-        Usage: Companion.Host (--tls-cert <file> --tls-key <file> | --insecure-dev-http) [options]
+        Usage: Companion.Host (--tls-cert <file> --tls-key <file> | --local-https | --insecure-dev-http) [options]
 
           --tls-cert <file>    HTTPS: the certificate (PEM, full chain) for this PC's hostname.
           --tls-key <file>     HTTPS: its private key (PEM). Keep both outside the repository.
+          --local-https        HTTPS with this PC's own certificate for a .local name (Local HTTPS,
+                               experimental; docs/local-https.md). Made on first use, kept encrypted in
+                               <state-dir>\local-https. Each iPhone installs and trusts it once (key C).
           --insecure-dev-http  Instead of HTTPS: acknowledges the unencrypted development transport.
                                Do not use it on networks you do not trust.
           --address <ipv4>     Address to listen on and put in the QR code (default: auto-detect the
@@ -46,8 +50,8 @@ internal sealed record HostCommandLine(
     public static string DnsTokenPath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Companion", "S1", "dynv6-token.dpapi");
 
-    /// <summary>True when the host serves HTTPS with the given certificate.</summary>
-    public bool UsesTls => TlsCertificate is not null;
+    /// <summary>True when the host serves HTTPS: with the given certificate, or this PC's local one (M1.9).</summary>
+    public bool UsesTls => TlsCertificate is not null || LocalHttps;
 
     /// <summary>The state directory to use: <c>--state-dir</c>, or <c>%LOCALAPPDATA%\Companion</c>.</summary>
     public string ResolvedStateDirectory => StateDirectory is { } dir
@@ -56,7 +60,7 @@ internal sealed record HostCommandLine(
 
     public static bool TryParse(IReadOnlyList<string> args, out HostCommandLine result, out string? error)
     {
-        bool insecure = false, dryRun = false, help = false, diagnostics = false, noDnsUpdate = false;
+        bool insecure = false, dryRun = false, help = false, diagnostics = false, noDnsUpdate = false, localHttps = false;
         IPAddress? address = null;
         var port = CompanionServerOptions.DefaultPort;
         string? webRoot = null, tlsCertificate = null, tlsKey = null, stateDirectory = null, keyboardLab = null;
@@ -78,6 +82,9 @@ internal sealed record HostCommandLine(
                     break;
                 case "--no-dns-update":
                     noDnsUpdate = true;
+                    break;
+                case "--local-https":
+                    localHttps = true;
                     break;
                 case "-h" or "--help" or "/?":
                     help = true;
@@ -164,13 +171,13 @@ internal sealed record HostCommandLine(
             return false;
         }
 
-        if (tlsCertificate is not null && insecure)
+        if ((tlsCertificate is not null ? 1 : 0) + (localHttps ? 1 : 0) + (insecure ? 1 : 0) > 1)
         {
-            error = "Choose one transport: --tls-cert with --tls-key (HTTPS), or --insecure-dev-http";
+            error = "Choose one transport: --tls-cert with --tls-key (HTTPS), --local-https (HTTPS, this PC's own certificate), or --insecure-dev-http";
             return false;
         }
 
-        result = new HostCommandLine(insecure, dryRun, help, address, port, webRoot, diagnostics, tlsCertificate, tlsKey, stateDirectory, keyboardLab, noDnsUpdate);
+        result = new HostCommandLine(insecure, dryRun, help, address, port, webRoot, diagnostics, tlsCertificate, tlsKey, stateDirectory, keyboardLab, noDnsUpdate, localHttps);
         return true;
     }
 

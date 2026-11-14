@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { CATALOG, generalEntries } from './actions'
 import type { ConnectionSnapshot, ConnectionStatus } from './connection'
-import { usesDns } from './environment'
+import { usesDns, usesLocalName } from './environment'
 import { ACTION_LABELS, connectionCard } from './connectionView'
 import type { PairingRefusal } from './protocol'
 import { MORE_PAGES, actionsUnavailable, quickActions, shortcutHint } from './keyboardUi'
@@ -49,6 +49,14 @@ describe('the connection phase and status label (M1.4)', () => {
     expect(usesDns('127.0.0.1')).toBe(false)
     expect(usesDns('localhost')).toBe(false)
     expect(usesDns('[fe80::1]')).toBe(false)
+  })
+
+  it('treats a .local name as found on the Wi-Fi, with no DNS advice (Local HTTPS, M1.9)', () => {
+    expect(usesDns('companion-k7m2xq.local')).toBe(false)
+    expect(usesLocalName('companion-k7m2xq.local')).toBe(true)
+    expect(usesLocalName('pc-example.dynv6.net')).toBe(false)
+    expect(usesLocalName('companion.local.example.com')).toBe(false)
+    expect(usesLocalName('192.168.1.21')).toBe(false)
   })
 
   it('names the states that need pairing or that someone else caused', () => {

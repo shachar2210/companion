@@ -30,6 +30,29 @@ if (!commandLine.InsecureDevHttp && !commandLine.UsesTls)
     return 2;
 }
 
+if (commandLine.LocalHttps)
+{
+    // --local-https is the owner's explicit choice: the first time, this PC's local certificate is made here (never
+    // replaced; Companion.exe's Settings › Connection replaces it). See docs/local-https.md.
+    var local = new Companion.Host.LocalHttps.LocalCertificate(new Companion.Host.LocalHttps.LocalHttpsOptions(Companion.Host.LocalHttps.LocalHttpsOptions.DefaultDirectory(commandLine.ResolvedStateDirectory)));
+    if (!local.Exists)
+    {
+        try
+        {
+            var made = local.Create(Environment.MachineName, replace: false);
+            ui.Success($"Local HTTPS: made this PC's own certificate for {made.HostName} (experimental). Press C to show it to an iPhone.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            ui.Error($"Local HTTPS: the certificate couldn't be made or saved ({ex.Message}).");
+            ui.Flush();
+            return 2;
+        }
+    }
+
+    ui.OfferCertificateKey();
+}
+
 await using var runtime = new HostRuntime(
     HostRuntimeOptions.From(commandLine),
     (request, _) => Task.Run(() =>
@@ -157,7 +180,8 @@ ui.StartCommandLoop(new ConsoleCommands(
     RevokeAll: () => ReportRevocation(runtime.RevokeAll(), "all devices"),
     ForgetNetworks: ForgetNetworks,
     Quit: Quit,
-    NextFakeApp: fakeApps is null ? null : () => ui.Info($"  [dry-run] app in front: {FakeForegroundApps.Describe(fakeApps.Advance())}")));
+    NextFakeApp: fakeApps is null ? null : () => ui.Info($"  [dry-run] app in front: {FakeForegroundApps.Describe(fakeApps.Advance())}"),
+    ShowCertificate: runtime.LocalTrust is null ? null : () => _ = ShowCertificateAsync()));
 
 await runtime.WaitForShutdownAsync();
 ui.Info("Host stopped; all synthesized buttons were released.");
@@ -233,6 +257,20 @@ void Quit()
 
 void ShowDevices(IReadOnlyList<TrustedDevice> devices) =>
     ui.ShowDevices(devices, runtime.ActiveDeviceId, runtime.DeviceStoreLocation);
+
+// Local HTTPS (M1.9): the root certificate for iPhones, offered for 10 minutes on this network only.
+async Task ShowCertificateAsync()
+{
+    var offered = await runtime.OpenCertificateDownloadAsync();
+    if (offered.Download is { } download)
+    {
+        ui.ShowCertificateDownload(download.Link, download.ExpiresAt, download.Fingerprint);
+    }
+    else
+    {
+        ui.Warn($"  {offered.Problem}");
+    }
+}
 
 void ForgetNetworks()
 {

@@ -17,7 +17,8 @@ internal sealed record ConsoleCommands(
     Action RevokeAll,
     Action ForgetNetworks,
     Action Quit,
-    Action? NextFakeApp = null);
+    Action? NextFakeApp = null,
+    Action? ShowCertificate = null);
 
 /// <summary>
 /// The M0 developer console: security banner, pairing QR code, approval prompts and single-key
@@ -28,7 +29,14 @@ internal sealed record ConsoleCommands(
 /// </summary>
 internal sealed class ConsoleUi
 {
-    private const string Keys = "Keys: [P] new pairing code   [D] devices   [X] revoke one   [R] revoke all   [F] forget networks   [Q] quit";
+    private const string BaseKeys = "Keys: [P] new pairing code   [D] devices   [X] revoke one   [R] revoke all   [F] forget networks   [Q] quit";
+
+    private string Keys => _offersCertificate ? BaseKeys + "   [C] certificate for iPhones" : BaseKeys;
+
+    private volatile bool _offersCertificate;
+
+    /// <summary>Local HTTPS (M1.9): the key list mentions [C], the certificate download for iPhones.</summary>
+    public void OfferCertificateKey() => _offersCertificate = true;
 
     private readonly Lock _gate = new();
     private readonly List<PairingAttempt> _approvals = [];
@@ -151,6 +159,23 @@ internal sealed class ConsoleUi
         Write(ConsoleColor.Cyan, $"  Or type this code in the app (Enter code):  {typedCode}\n");
         Console.WriteLine();
         Console.WriteLine($"  {Keys}");
+        Console.WriteLine();
+    });
+
+    /// <summary>
+    /// Local HTTPS (M1.9): the link to this PC's root certificate, as a QR code for the iPhone's camera, and the
+    /// fingerprint to compare on the iPhone before trusting it. The link is plain HTTP and serves only that file.
+    /// </summary>
+    public void ShowCertificateDownload(Uri link, DateTimeOffset expiresAt, string fingerprint) => Post(() =>
+    {
+        var expires = expiresAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture);
+        Console.WriteLine($"  Install this PC's certificate on the iPhone (Local HTTPS; the link works until {expires}):");
+        Console.WriteLine("  scan this QR code with the iPhone camera, allow the download, then install it in Settings.");
+        Console.WriteLine();
+        WriteQrCode(link.AbsoluteUri);
+        Console.WriteLine();
+        Console.WriteLine($"  Certificate {link.AbsoluteUri}");
+        Write(ConsoleColor.Cyan, $"  Before you trust it, the iPhone must show this SHA-256 fingerprint:\n  Fingerprint {fingerprint}\n");
         Console.WriteLine();
     });
 
@@ -414,6 +439,9 @@ internal sealed class ConsoleUi
                 break;
             case 'a' when commands.NextFakeApp is not null:
                 commands.NextFakeApp(); // Dry run only: the next pretend app in front (M1.5).
+                break;
+            case 'c' when commands.ShowCertificate is not null:
+                commands.ShowCertificate(); // Local HTTPS only (M1.9): the root certificate for iPhones, 10 minutes.
                 break;
             case 'h' or '?':
                 Info($"  {Keys}");

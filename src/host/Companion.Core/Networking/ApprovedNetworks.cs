@@ -107,6 +107,25 @@ public sealed class ApprovedNetworks
         }
     }
 
+    /// <summary>
+    /// Forgets one approval (M1.9: Settings lists them); false when that network wasn't approved. In memory it always
+    /// succeeds; <paramref name="error"/> reports a failed save.
+    /// </summary>
+    public bool Forget(Guid networkId, out string? error)
+    {
+        lock (_gate)
+        {
+            error = null;
+            if (_networks.RemoveAll(n => n.NetworkId == networkId) == 0)
+            {
+                return false;
+            }
+
+            error = Save();
+            return true;
+        }
+    }
+
     /// <summary>Forgets every approval and returns how many there were. In memory it always succeeds; <paramref name="error"/> reports a failed save.</summary>
     public int ForgetAll(out string? error)
     {

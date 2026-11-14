@@ -4,11 +4,17 @@
 // checks the client logic and layout, not WebKit behavior. Set CHROME_PATH to pick a browser.
 // Usage: npm run check:browser
 //        npm run check:browser -- --tls-cert <fullchain.pem> --tls-key <key.pem>
+//        npm run check:browser -- --local-https
 //   The second form serves HTTPS/WSS with that certificate; Chrome maps its hostname to 127.0.0.1 and
 //   must accept the certificate as publicly trusted.
+//   The third (M1.9, Local HTTPS) makes a local certificate in the throwaway state folder, downloads its root over
+//   the certificate link, compares the fingerprint, verifies the chain and name with Node's TLS against that root
+//   alone, and tells Chrome to accept exactly that server key (nothing is installed in any certificate store).
 import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { createHash, X509Certificate } from 'node:crypto'
+import { connect as tlsConnect, checkServerIdentity } from 'node:tls'
 import { join } from 'node:path'
 import { buildAll, poll, startDryRunHost } from './testHost.mjs'
 
@@ -35,6 +41,8 @@ const argValue = (name) => {
   return index > 0 ? process.argv[index + 1] : undefined
 }
 const tls = argValue('--tls-cert') ? { cert: argValue('--tls-cert'), key: argValue('--tls-key') } : undefined
+const local = process.argv.includes('--local-https')
+const secure = Boolean(tls || local)
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const step = (text) => console.log(`\n▶ ${text}`)
@@ -73,8 +81,57 @@ async function launchBrowser(extraArgs = []) {
 
 step('Building web client and host')
 buildAll()
-const host = await startDryRunHost({ tls, keyboardLab: true })
-const browser = await launchBrowser(tls ? [`--host-resolver-rules=MAP ${host.hostName} 127.0.0.1`] : [])
+const host = await startDryRunHost({ tls, local, keyboardLab: true })
+const browser = await launchBrowser(
+  tls ? [`--host-resolver-rules=MAP ${host.hostName} 127.0.0.1`]
+  : local ? [`--host-resolver-rules=MAP ${host.hostName} 127.0.0.1`, `--ignore-certificate-errors-spki-list=${await verifyLocalCertificate()}`]
+  : [],
+)
+
+/**
+ * Local HTTPS (M1.9): what an iPhone owner does, checked by machine. Gets the root certificate over the plain-HTTP link
+ * the host offers (key C), compares its SHA-256 with the fingerprint the host shows, then verifies the server with
+ * Node's TLS (OpenSSL) trusting that root alone: valid for the .local name, refused for any other name or the IP.
+ * Returns the server key's SPKI pin, the only thing Chrome is told to accept (no certificate store is touched).
+ */
+async function verifyLocalCertificate() {
+  step('M1.9 Local HTTPS: the certificate an iPhone would install, and the server it vouches for')
+  host.press('c')
+  const [, link] = await host.waitFor((o) => /Certificate (http:\/\/\S+)/.exec(o), 'the certificate link')
+  const [, fingerprint] = await host.waitFor((o) => /Fingerprint ((?:[0-9A-F]{2} ){31}[0-9A-F]{2})/.exec(o.slice(o.indexOf(link))), 'the fingerprint under the link')
+  const response = await fetch(link)
+  if (response.status !== 200 || response.headers.get('content-type') !== 'application/x-x509-ca-cert' || response.headers.get('cache-control') !== 'no-store') {
+    throw new Error(`the certificate link should serve a certificate, uncached: ${response.status} ${response.headers.get('content-type')}`)
+  }
+  const der = Buffer.from(await response.arrayBuffer())
+  const sha = createHash('sha256').update(der).digest('hex').toUpperCase().match(/../g).join(' ')
+  if (sha !== fingerprint) throw new Error(`the downloaded root (${sha}) doesn't match the fingerprint the PC shows (${fingerprint})`)
+  const root = new X509Certificate(der)
+  if (!root.ca) throw new Error('the downloaded certificate should be a root (CA)')
+  for (const path of ['/', '/ws', '/index.html']) {
+    const other = await fetch(new URL(path, link))
+    if (other.status !== 404) throw new Error(`the certificate link's server must serve nothing else: ${path} gave ${other.status}`)
+  }
+  pass(`the link serves only the root, as a certificate; its SHA-256 matches the PC's fingerprint (${fingerprint.slice(0, 11)} …)`)
+
+  const handshake = (servername) => new Promise((resolve) => {
+    const socket = tlsConnect({ host: '127.0.0.1', port: host.port, servername, ca: root.toString(), rejectUnauthorized: false }, () => {
+      const peer = socket.getPeerCertificate(true)
+      resolve({ authorized: socket.authorized, error: socket.authorizationError, peer })
+      socket.end()
+    })
+    socket.on('error', (error) => resolve({ authorized: false, error: error.message }))
+  })
+  const good = await handshake(host.hostName)
+  if (!good.authorized || checkServerIdentity(host.hostName, good.peer) !== undefined) throw new Error(`a client trusting only this root should accept ${host.hostName}: ${good.error}`)
+  if (good.peer.subjectaltname !== `DNS:${host.hostName}`) throw new Error(`the server certificate should name exactly ${host.hostName}, got ${good.peer.subjectaltname}`)
+  if (checkServerIdentity('192.168.1.20', good.peer) === undefined) throw new Error('the server certificate must not be valid for an IP address')
+  const other = await handshake('companion-other.local')
+  if (other.authorized || checkServerIdentity('companion-other.local', good.peer) === undefined) throw new Error('the server certificate must be refused for any other name')
+  pass(`trusting only that root, OpenSSL accepts ${host.hostName} and refuses other names and the IP address`)
+  // Chrome pins the SHA-256 of the DER SubjectPublicKeyInfo (Node's peer.pubkey is only the raw key).
+  return createHash('sha256').update(new X509Certificate(good.peer.raw).publicKey.export({ type: 'spki', format: 'der' })).digest('base64')
+}
 const cdp = browser.send
 
 /** Evaluates in the page; `gesture` makes it count as a user tap (clipboard APIs need one). */
@@ -194,12 +251,14 @@ try {
   const transport = await evaluate(
     "({ protocol: location.protocol, secure: isSecureContext, badge: document.querySelector('.dev-badge')?.textContent, lock: document.querySelector('.secure-badge')?.getAttribute('aria-label') })",
   )
-  if (tls) {
+  if (secure) {
     // A page on https: can only reach the host over wss: (ws: would be blocked as mixed content).
     if (transport.protocol !== 'https:' || !transport.secure || transport.badge !== undefined || transport.lock !== 'Encrypted (HTTPS)') {
       throw new Error(`expected a secure HTTPS page with the lock and no DEV label, got ${JSON.stringify(transport)}`)
     }
-    pass(`served over HTTPS as ${host.hostName} with a certificate Chrome trusts; socket over wss; a lock, no DEV label`)
+    pass(local
+      ? `served over HTTPS as ${host.hostName} with this PC's own certificate (Chrome accepts exactly its key, as a trusting iPhone would); socket over wss; a lock, no DEV label`
+      : `served over HTTPS as ${host.hostName} with a certificate Chrome trusts; socket over wss; a lock, no DEV label`)
     // Paired over HTTPS: the device is saved, encrypted, in the check's throwaway state directory.
     await poll(() => existsSync(join(host.stateDir, 'trusted-devices.dpapi')), 'the encrypted trusted-device file')
     pass('the device paired over HTTPS is kept in the encrypted trust store (temporary state directory)')
@@ -556,7 +615,7 @@ try {
   await evaluate("document.querySelector('[aria-label=\"Transfer text\"]').click()")
   await until("document.querySelector('.transfer-sheet') !== null && document.querySelector('.touchpad') !== null", 'the transfer panel beside the touchpad')
 
-  if (!tls) {
+  if (!secure) {
     await until("document.querySelector('.transfer-banner')?.textContent.includes('needs the secure HTTPS connection')", 'the HTTPS-only explanation')
     if (!(await evaluate("[...document.querySelectorAll('.transfer-sheet .transfer-button')].every((b) => b.disabled)"))) {
       throw new Error('transfer actions must be disabled over HTTP')
@@ -665,7 +724,7 @@ try {
     }
     await sleep(300) // The panel's entrance.
     await screenshot('14b-actions.png')
-    if (tls) {
+    if (secure) {
       const mark = host.output().length
       await tapAt("[...document.querySelectorAll('.actions-panel .keyboard-more-grid button')].find((b) => b.querySelector('.more-label')?.textContent === 'Copy')")
       await host.waitFor((o) => o.slice(mark).includes('[dry-run] keyboard: 1 shortcut(s), 1 key press(es)'), 'Copy on the PC')
@@ -713,7 +772,7 @@ try {
 
     await cdp('Page.navigate', { url: `${host.baseUrl}/` })
     await until(`${statusText}.startsWith('Connected')`, 'the page connected')
-    if (!tls) {
+    if (!secure) {
       if (await evaluate("document.querySelector('.context-row') !== null")) throw new Error('over HTTP there is no keyboard, so no action row')
       pass('over HTTP the action row stays hidden (it needs the keyboard, which needs HTTPS)')
     } else {
@@ -842,7 +901,7 @@ try {
 
   await kbTap("document.querySelector('.keyboard-toggle')")
   await until(inKeyboardMode, 'keyboard mode above the dock')
-  if (!tls) {
+  if (!secure) {
     if (!(await evaluate(`${composeLine}.readOnly && document.querySelector('.compose-placeholder')?.textContent.includes('HTTPS')`))) throw new Error('over HTTP the text field must be read-only and say typing needs HTTPS')
     if (await evaluate("document.querySelector('.key-strip') !== null")) throw new Error('keyboard mode must not show a permanent key row')
     await kbTap("document.querySelector('.compose-more')")
@@ -1110,7 +1169,7 @@ try {
   await screenshot('11-keyboard-lab.png')
   pass('records only its own field (typing, Backspace, a blocked paste, a test button that keeps the focus, a pad touch); Stop by tap does not restart')
 
-  if (tls) {
+  if (secure) {
     await evaluate(`${labButton('Save on PC')}.scrollIntoView({ block: 'center' })`)
     await tapAt(await centerOf(labButton('Save on PC')))
     let saveStatus = ''
@@ -1238,7 +1297,7 @@ try {
   await screenshot('14-layout-results.png')
   pass('the findings report the touches, keys, ⌨ button and touchpad heights')
 
-  if (tls) {
+  if (secure) {
     await tapButton(layoutButton('Save on PC'))
     let layoutSaveStatus = ''
     await poll(
@@ -1269,7 +1328,7 @@ try {
   step('Home Screen app: opening while the PC is off (service worker, HTTPS only)')
   await cdp('Page.navigate', { url: `${host.baseUrl}/` })
   await until(`${statusText}.startsWith('Connected')`, 'the page connected')
-  if (tls) {
+  if (secure) {
     await until('navigator.serviceWorker.ready.then((r) => r.active?.state === "activated")', 'the service worker to activate')
     await cdp('Page.reload', {})
     await until(`navigator.serviceWorker.controller !== null && ${statusText}.startsWith('Connected')`, 'the page controlled by the service worker')
@@ -1304,8 +1363,10 @@ try {
     if (await evaluate("document.querySelector('.overlay .overlay-spinner') !== null")) throw new Error('the unreachable card must not look like an endless Connecting spinner')
     await evaluate("document.querySelector('.overlay .connection-help summary').click()")
     const help = await evaluate("document.querySelector('.overlay .connection-help').textContent")
-    // DNS matters only for a name (HTTPS); the development transport uses the PC's IP address.
-    if (!help.includes('same Wi-Fi') || help.includes('DNS rebinding protection') !== Boolean(tls)) throw new Error(`the checklist should cover Wi-Fi${tls ? ' and DNS' : ' (and no DNS advice for an IP address)'}: ${help}`)
+    // DNS matters only for a public name (Trusted HTTPS); the development transport uses the PC's IP address, and
+    // Local HTTPS (M1.9) a .local name the Wi-Fi itself answers, where the certificate's trust matters instead.
+    if (!help.includes('same Wi-Fi') || help.includes('DNS rebinding protection') !== Boolean(tls)) throw new Error(`the checklist should cover Wi-Fi${tls ? ' and DNS' : ' (and no DNS advice without a public name)'}: ${help}`)
+    if (local && !help.includes('Install it on this iPhone again')) throw new Error(`with Local HTTPS the checklist should say how to trust a new certificate: ${help}`)
     await screenshot('20-unreachable-help.png')
     await evaluate("[...document.querySelectorAll('.overlay button')].find((b) => b.textContent.trim() === 'Try again').click()")
     await until(`${overlayHeading}?.startsWith('Connecting') || ${overlayHeading}?.startsWith('Can’t reach')`, 'Try again to start over')
@@ -1316,7 +1377,7 @@ try {
     if (!choices.includes('Enter code') || !choices.includes('Use the current pairing')) throw new Error(`Pair again should offer the ways to pair and the current pairing, got ${choices.join(', ')}`)
     if (!(await evaluate("localStorage.getItem('companion.device.v1') !== null"))) throw new Error('Pair again must keep the current credential until a new pairing is approved')
     await screenshot('21-pair-again.png')
-    pass(`no endless spinner: Can’t reach <PC> with Try again, Pair again (the credential stays) and a checklist that covers Wi-Fi${tls ? ' and DNS' : ''}`)
+    pass(`no endless spinner: Can’t reach <PC> with Try again, Pair again (the credential stays) and a checklist that covers Wi-Fi${tls ? ' and DNS' : local ? ' and the certificate’s trust' : ''}`)
   }
 
   console.log(`\nBrowser check passed (Chromium ${browserPath.includes('msedge') ? 'Edge' : 'Chrome'}). Screenshots: ${outDir}`)

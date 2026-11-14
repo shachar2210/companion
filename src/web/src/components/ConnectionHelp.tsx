@@ -1,4 +1,4 @@
-import { usesDns } from '../environment'
+import { usesDns, usesLocalName } from '../environment'
 
 /**
  * The folded "Can't connect?" list (M1.4), on the card when the PC can't be reached and in Settings ›
@@ -20,6 +20,18 @@ export function ConnectionHelp({ open }: { open?: boolean }) {
             Works on another Wi-Fi but not this one? Its DNS may hide private addresses (“DNS rebinding protection”). Allow <b>{host}</b> in the
             router, or set this Wi-Fi’s DNS on the iPhone to a public resolver such as 1.1.1.1 (Settings › Wi-Fi › ⓘ › Configure DNS).
           </li>
+        )}
+        {usesLocalName(host) && (
+          <>
+            <li>
+              The iPhone finds <b>{host}</b> on your Wi-Fi itself. Some guest or mesh networks keep devices from finding each other: use your main
+              home Wi-Fi.
+            </li>
+            <li>
+              Did the PC get a new certificate? Install it on this iPhone again and trust it: Companion window on the PC › Settings › Manage
+              connection › Install on an iPhone.
+            </li>
+          </>
         )}
       </ul>
     </details>

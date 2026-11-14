@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Security.Cryptography;
+using Companion.Host.LocalHttps;
 
 namespace Companion.Host.Https;
 
@@ -40,14 +41,34 @@ internal enum IssueStep
     Saving,
 }
 
-/// <summary>What the owner sees about HTTPS: the name, until when, when it renews, and any problem.</summary>
+/// <summary>Where the certificate a host serves comes from (M1.9): one of two connection methods, Trusted or Local.</summary>
+internal enum HttpsMethod
+{
+    /// <summary>Trusted HTTPS: certificate files the owner keeps (e.g. the S1 scripts), publicly trusted.</summary>
+    Files,
+
+    /// <summary>Trusted HTTPS: Companion's own Let's Encrypt certificate for a dynv6 name, renewed automatically (M1.7).</summary>
+    Managed,
+
+    /// <summary>Local HTTPS (experimental): this PC's own certificate for its .local name, trusted on each iPhone by hand.</summary>
+    Local,
+}
+
+/// <summary>
+/// What the owner sees about HTTPS: the name, until when, when it renews, and any problem. For Local HTTPS (M1.9),
+/// <see cref="Local"/> has the fingerprint, and <see cref="Problem"/> says when the name can't be answered on the network.
+/// </summary>
 internal sealed record HttpsHealth(
     string HostName,
     DateTimeOffset? Expires,
     bool Managed,
     DateTimeOffset? RenewsAround = null,
     string? Problem = null,
-    DateTimeOffset? NextAttempt = null);
+    DateTimeOffset? NextAttempt = null,
+    LocalTrustInfo? Local = null)
+{
+    public HttpsMethod Method => Local is not null ? HttpsMethod.Local : Managed ? HttpsMethod.Managed : HttpsMethod.Files;
+}
 
 /// <summary>
 /// Gets and renews Companion's own certificate (M1.7): a Let's Encrypt certificate for the owner's free dynv6

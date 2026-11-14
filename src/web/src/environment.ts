@@ -50,7 +50,15 @@ export function deviceNameFromUserAgent(userAgent: string, maxTouchPoints = 0): 
   return 'Phone browser'
 }
 
-/** Reached by a name (HTTPS), not by an IP address (the development transport): DNS can be the problem. */
+/**
+ * Reached by a public name (Trusted HTTPS), not by an IP address (the development transport) or this PC's .local name
+ * (Local HTTPS, found on the Wi-Fi itself, M1.9): only then can DNS filtering be the problem.
+ */
 export function usesDns(hostname: string): boolean {
-  return hostname !== '' && hostname !== 'localhost' && !/^[\d.]+$/.test(hostname) && !hostname.includes(':') && !hostname.startsWith('[')
+  return hostname !== '' && hostname !== 'localhost' && !/^[\d.]+$/.test(hostname) && !hostname.includes(':') && !hostname.startsWith('[') && !usesLocalName(hostname)
+}
+
+/** Reached by the PC's .local name (Local HTTPS, M1.9): the Wi-Fi finds the PC, and this iPhone trusts its certificate by hand. */
+export function usesLocalName(hostname: string): boolean {
+  return /^[a-z0-9-]+\.local\.?$/i.test(hostname)
 }
