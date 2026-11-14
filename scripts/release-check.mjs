@@ -4,8 +4,11 @@
 // Never in a release: certificates, private keys, DPAPI files, tokens, settings, logs, debug symbols, or
 // anything naming the developer's machine (user folders, any real dynv6 name, the packager's own user name,
 // e-mail and certificate names, which package-release.mjs passes in at run time and never stores).
+import { spawnSync } from 'node:child_process'
+import { X509Certificate } from 'node:crypto'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { extname, join, relative, sep } from 'node:path'
+import { homedir, userInfo } from 'node:os'
+import { basename, extname, join, relative, sep } from 'node:path'
 
 /** Files every release must have (relative to the release folder). */
 export const required = ['Companion.exe', 'README.txt', 'ALPHA-TEST-CHECKLIST.txt', 'THIRD-PARTY-NOTICES.txt', join('wwwroot', 'index.html'), join('wwwroot', 'manifest.webmanifest')]
@@ -110,4 +113,31 @@ export function checkRelease(folder, { personal = [], scanBinaries = true } = {}
   }
 
   return problems
+}
+
+/**
+ * The packager's own details, which must not appear anywhere in a release: the Windows user name, the Git e-mail,
+ * and the names of this PC's own certificates (the managed one in desktop.json, and the S1 files). Read only to be
+ * searched for; never stored or printed.
+ */
+export function packagerDetails(repository) {
+  const email = spawnSync('git', ['config', 'user.email'], { cwd: repository, encoding: 'utf8' }).stdout?.trim() ?? ''
+  const state = join(process.env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local'), 'Companion')
+  const ownNames = []
+  try {
+    const hostName = JSON.parse(readFileSync(join(state, 'desktop.json'), 'utf8')).hostName
+    if (typeof hostName === 'string') ownNames.push(hostName)
+  } catch {
+    // No settings, or unreadable: nothing to add.
+  }
+
+  try {
+    const names = new X509Certificate(readFileSync(join(state, 'S1', 'cert', 'fullchain.pem'))).subjectAltName ?? ''
+    ownNames.push(...names.split(',').map((n) => n.trim().replace(/^DNS:/, '')))
+  } catch {
+    // No certificate here.
+  }
+
+  return [userInfo().username, email, basename(homedir()), ...ownNames.flatMap((n) => [n, n.split('.')[0]])]
+    .filter((p) => p && p.length >= 3 && !['user', 'admin'].includes(p.toLowerCase()))
 }

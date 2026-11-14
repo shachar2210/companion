@@ -1,3 +1,7 @@
+using System.Security.Cryptography;
+using System.Text;
+using Companion.Host;
+
 namespace Companion.Desktop;
 
 /// <summary>
@@ -13,6 +17,28 @@ namespace Companion.Desktop;
 internal sealed class SingleInstance : IDisposable
 {
     public const string DefaultName = "Companion.Desktop";
+
+    /// <summary>
+    /// The instance a launch belongs to: the normal one, or, for a copy started with developer options, one per data
+    /// folder (M2.0). A test copy with its own <c>--state-dir</c> then neither blocks nor wakes another test copy with a
+    /// different folder; starting the same one twice still hands over. Options without a data folder share one name,
+    /// because they all use the normal data.
+    /// </summary>
+    public static string NameFor(HostCommandLine? overrides)
+    {
+        if (overrides is null)
+        {
+            return DefaultName;
+        }
+
+        if (overrides.StateDirectory is null)
+        {
+            return DefaultName + ".Dev";
+        }
+
+        var folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(overrides.ResolvedStateDirectory)).ToUpperInvariant();
+        return DefaultName + ".Dev." + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(folder)))[..16];
+    }
 
     private readonly Mutex _mutex;
     private readonly EventWaitHandle _show;

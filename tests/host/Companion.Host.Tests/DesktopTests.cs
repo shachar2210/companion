@@ -64,6 +64,32 @@ public sealed class SingleInstanceTests
 
         Assert.True(next.IsFirst); // The abandoned mutex counts as free.
     }
+
+    [Fact]
+    public void A_copy_with_its_own_data_folder_is_its_own_instance_and_the_normal_one_is_never_shared()
+    {
+        static HostCommandLine Options(params string[] args)
+        {
+            Assert.True(HostCommandLine.TryParse(args, out var parsed, out var error), error);
+            return parsed;
+        }
+
+        var a = Path.Combine(Path.GetTempPath(), "companion-instance-a");
+        var b = Path.Combine(Path.GetTempPath(), "companion-instance-b");
+        var normal = SingleInstance.NameFor(null);
+        var copyA = SingleInstance.NameFor(Options("--state-dir", a, "--port", "47625"));
+
+        Assert.Equal(SingleInstance.DefaultName, normal);
+        Assert.NotEqual(normal, copyA);
+        Assert.NotEqual(copyA, SingleInstance.NameFor(Options("--state-dir", b, "--port", "47625")));
+
+        // The same folder is the same instance, however it is written and whatever else is passed.
+        Assert.Equal(copyA, SingleInstance.NameFor(Options("--state-dir", a.ToUpperInvariant() + Path.DirectorySeparatorChar, "--dry-run", "--insecure-dev-http")));
+
+        // Options that keep the normal data folder share one name, apart from the normal instance.
+        Assert.Equal(SingleInstance.DefaultName + ".Dev", SingleInstance.NameFor(Options("--port", "47625", "--insecure-dev-http")));
+        Assert.DoesNotContain("companion-instance", copyA, StringComparison.OrdinalIgnoreCase); // A hash, never the path.
+    }
 }
 
 public sealed class StartupRegistrationTests : IDisposable

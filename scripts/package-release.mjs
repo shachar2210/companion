@@ -9,12 +9,12 @@
 // add README.txt, the Alpha tester's checklist and the third-party notices, check the folder (release-check.mjs: no keys, certificates,
 // settings, logs or build-machine details), zip it, and write the ZIP's SHA-256. Nothing is uploaded or signed.
 import { spawnSync } from 'node:child_process'
-import { createHash, X509Certificate } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { homedir, userInfo } from 'node:os'
+import { homedir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { root } from './dotnet.mjs'
-import { checkRelease, developerTools } from './release-check.mjs'
+import { checkRelease, developerTools, packagerDetails } from './release-check.mjs'
 
 const arg = (name) => {
   const i = process.argv.indexOf(name)
@@ -105,28 +105,7 @@ if (existsSync(join(root, 'LICENSE'))) {
 
 // 3. Check before anything is zipped. Also looked for (never stored or printed): the packager's own user name and
 // e-mail, and the names of this PC's own certificates (the managed one in desktop.json, and the S1 files).
-const email = spawnSync('git', ['config', 'user.email'], { cwd: root, encoding: 'utf8' }).stdout.trim()
-const state = join(process.env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local'), 'Companion')
-const ownNames = []
-try {
-  const hostName = JSON.parse(readFileSync(join(state, 'desktop.json'), 'utf8')).hostName
-  if (typeof hostName === 'string') ownNames.push(hostName)
-} catch {
-  // No settings, or unreadable: nothing to add.
-}
-
-for (const pem of [join(state, 'S1', 'cert', 'fullchain.pem')]) {
-  try {
-    const names = new X509Certificate(readFileSync(pem)).subjectAltName ?? ''
-    ownNames.push(...names.split(',').map((n) => n.trim().replace(/^DNS:/, '')))
-  } catch {
-    // No certificate here.
-  }
-}
-
-const personal = [userInfo().username, email, basename(homedir()), ...ownNames.flatMap((n) => [n, n.split('.')[0]])]
-  .filter((p) => p && p.length >= 3 && !['user', 'admin'].includes(p.toLowerCase()))
-const problems = checkRelease(folder, { personal })
+const problems = checkRelease(folder, { personal: packagerDetails(root) })
 if (problems.length > 0) {
   console.error(`\nThe release folder isn't clean:\n  ${problems.join('\n  ')}`)
   process.exit(1)

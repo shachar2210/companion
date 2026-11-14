@@ -47,9 +47,10 @@ internal static class Program
             return 2;
         }
 
-        // A developer copy with its own options (another port or state folder) doesn't block the normal one.
+        // A developer copy with its own options (another port or state folder) doesn't block the normal one, and
+        // copies with different state folders don't block each other.
         using var instance = SingleInstance.Claim(
-            launch.Overrides is null ? SingleInstance.DefaultName : SingleInstance.DefaultName + ".Dev",
+            SingleInstance.NameFor(launch.Overrides),
             () => app?.ShowFromOtherLaunch());
         if (!instance.IsFirst)
         {
