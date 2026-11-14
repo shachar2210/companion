@@ -633,6 +633,20 @@ Notepad in front on the PC.
 - [ ] Actions panel (dock): Keys page shows Esc, Tab and the arrows; no Ctrl/Alt/Shift/Win there.
 - [ ] Turn Wi-Fi off and on with Ctrl armed: after reconnecting, nothing is armed.
 
+## 8n. Local HTTPS and the simplified Settings (M1.9)
+
+**Local HTTPS (experimental):** the full device checklist is in [local-https.md §9](local-https.md#9-real-iphone-acceptance-checklist)
+(trust, Safari and pairing, features, Home Screen app, network and name, replacing and switching back). Use a copy of
+this branch's build, not your permanent installation, ideally on a second Windows user or test PC.
+
+**Settings (any installation, including yours):**
+- [ ] Settings shows four sections: General, Connection, Network, Advanced. With all well, Connection says "The secure
+      connection is working" and the method; no file paths or certificate data until *Show details* / *Show technical
+      details*.
+- [ ] *Manage connection…*: Trusted HTTPS shows as in use, Local HTTPS as experimental. Back returns to Settings.
+- [ ] *Manage allowed networks*: your home network, marked "this network". Don't forget it unless you mean to.
+- [ ] Your existing installation: no setup appears, the address and phones are unchanged after updating.
+
 ## 9. Known limits (expected, not failures)
 
 Development transport: unencrypted HTTP, pairing lost when the host restarts, no text transfer and no

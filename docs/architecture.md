@@ -101,6 +101,15 @@ The rule from the spec: **motion is lossy, button transitions are reliable, clea
 - **S2 lab** (development only): `src/web/src/lab/` on the phone, `KeyboardLabArchive` on the host
   ([s2-keyboard-lab.md](s2-keyboard-lab.md)).
 
+## Connection methods (M1.9)
+
+The host serves one HTTPS certificate, from one of three sources chosen by the settings (`desktop.json` `https`):
+certificate files, Companion's own Let's Encrypt certificate for a dynv6 name (Trusted HTTPS), or this PC's own
+certificate for a `.local` name (Local HTTPS, experimental). Everything after the certificate is the same code: the
+server, guard, pairing, trusted devices, feature policy, protocol and phone app. Per method only: the dynv6 DNS upkeep
+(Trusted), or an mDNS responder for the name and an on-request certificate download (Local). Design, trust model and
+open questions: [local-https.md](local-https.md); the current architecture overview: [m1.8-report.md](m1.8-report.md) §2.
+
 ## Session lifecycle and threading
 
 Each WebSocket is a `ControlConnection` with one receive loop and phases

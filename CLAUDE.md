@@ -1,7 +1,7 @@
 # Companion: notes for Claude Code
 
 Phone-to-PC companion: a Windows host (C#/.NET 10) plus a phone web client (React/TS/Vite) talking over
-one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: `docs/m0-report.md`, `docs/m0.5-report.md`, then `docs/m1.0a-report.md`, `docs/m1.1-report.md`, `docs/m1.2-keyboard.md`, `docs/m1.3-report.md`, `docs/m1.4-report.md`, `docs/m1.5-report.md`, `docs/m1.6-report.md`, `docs/m1.7-report.md` and `docs/m1.8-report.md` (the reliability review: findings, what is still a risk, and a manual checklist) (plan: `docs/m1-plan.md`; later phases: `docs/m1.5-profiles-proposal.md`; the desktop app: `docs/desktop.md`; HTTPS for new users: `docs/https-setup.md`; publishing: `docs/release-checklist.md`; what each release contains and what is still unverified:
+one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: `docs/m0-report.md`, `docs/m0.5-report.md`, then `docs/m1.0a-report.md`, `docs/m1.1-report.md`, `docs/m1.2-keyboard.md`, `docs/m1.3-report.md`, `docs/m1.4-report.md`, `docs/m1.5-report.md`, `docs/m1.6-report.md`, `docs/m1.7-report.md`, `docs/m1.8-report.md` (the reliability review: findings, what is still a risk, and a manual checklist) and `docs/m1.9-report.md` (two connection methods, Local HTTPS experimental: `docs/local-https.md`; simpler Settings) (plan: `docs/m1-plan.md`; later phases: `docs/m1.5-profiles-proposal.md`; the desktop app: `docs/desktop.md`; HTTPS for new users: `docs/https-setup.md`; publishing: `docs/release-checklist.md`; what each release contains and what is still unverified:
 `docs/release-notes.md`; the tester's checklist shipped in the ZIP: `docs/release/ALPHA-TEST-CHECKLIST.txt`).
 
 ## Commands (run from the repo root)
@@ -17,7 +17,9 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   and `.sha256`); it fails if `scripts/release-check.mjs` finds keys, settings, logs or personal details.
 - `npm run dev -- --dry-run --address 127.0.0.1`: run locally without moving the real mouse or binding the LAN.
 - `npm run dev -- --tls-cert <fullchain.pem> --tls-key <key.pem>`: HTTPS/WSS instead (`docs/s1-https.md`);
-  `npm run check:browser -- --tls-cert … --tls-key …` runs the browser check over HTTPS.
+  `npm run check:browser -- --tls-cert … --tls-key …` runs the browser check over HTTPS;
+  `npm run check:browser -- --local-https` over Local HTTPS (M1.9: a throwaway local certificate, verified with Node's
+  TLS and pinned in Chrome by key; no certificate store is touched).
 - .NET CLI: `node scripts/dotnet.mjs <args>` (prefers the repo-local SDK in `.dotnet/`, sets `DOTNET_ROOT`).
   Tests use Microsoft.Testing.Platform: `node scripts/dotnet.mjs test --project tests/host/<Project>`.
 
@@ -236,8 +238,36 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   - **Tests:** `FakeNetwork` with `HostPlatform.Listen` (127.0.0.2 stands in for the LAN) runs a host "on the
     LAN" without binding a real adapter; `HostPlatform.ResolveName` keeps name lookups inside the test.
   - **The phone's words** name no console keys (P, Y): `Companion.exe` has New code, Approve and Deny.
-- Release (M1.7): the version is `<Version>` in `Directory.Build.props` (0.1.0-alpha.3 on the M1.8 branch, not
-  packaged yet; 0.1.0-alpha.2 is the private Alpha's ZIP;
+- Connection methods and Local HTTPS (M1.9, `docs/local-https.md`, `docs/m1.9-report.md`):
+  - **One host, three certificate sources:** `HostRuntimeOptions` takes exactly one of certificate files, `Managed`
+    (Trusted HTTPS) or `Local` (Local HTTPS, experimental). Everything after the `TlsCertificate` is shared: no second
+    server, pairing system, feature policy or protocol per method. Per method only: the dynv6 DNS upkeep (Trusted) or
+    the name announcer and the certificate download (Local).
+  - **Settings:** `desktop.json` `https` absent = files, `"managed"`, `"local"`. Switching changes only that field
+    (`DesktopSettings.WithMethod`), keeps the other method's setup, and happens only after the owner confirms in the
+    window. Existing installations are never migrated; developer options still override the saved method.
+  - **Single-use root:** `LocalCertificateAuthority` destroys the root's key right after it signs the server
+    certificate; never write, keep or export a root key, and never add a way to sign more certificates with it. The
+    server certificate names one `.local` host, no IP address, serverAuth only, at most 825 days (Apple, user-added
+    roots; 800 used). Made only when the owner asks; never replaced without a confirmation.
+  - **Storage:** one DPAPI file, `%LOCALAPPDATA%\Companion\local-https\certificate.dpapi`; checked at every start
+    against its own root in memory (`CustomRootTrust`). Never read or write a Windows certificate store, never send a
+    private key to the phone, never install anything on the iPhone from code. No usable certificate: no start, no HTTP.
+  - **The certificate download** (`CertificateDownloadServer`) is plain HTTP by necessity: only the public root, at a
+    random path, only while the owner has it open (at most 10 minutes), only on the approved network and subnet;
+    everything else 404; no page, socket or pairing on it, ever. The window shows the fingerprint to compare and never
+    suggests clicking through a certificate warning.
+  - **mDNS** (`MdnsResponder`): answers only its own name (A, and NSEC for "no IPv6"), only while LAN access is open,
+    only to same-subnet peers; shares UDP 5353 (never exclusive); no timer of its own. Tests use loopback and a random
+    port, or a fake `HostPlatform.Announcer`: never port 5353 or the LAN.
+  - **Words:** Local HTTPS is "experimental" and "not yet tested on a real iPhone" everywhere until the owner has run
+    `docs/local-https.md` §9; Trusted HTTPS stays the preselected, recommended choice. Don't call Local HTTPS safer
+    or easier in general.
+- Settings (M1.9): General, Connection, Network, Advanced. Each shows one line when all is well; details, paths and
+  certificate data only on request (or when something needs the owner). Manage connection and Install on your iPhone
+  are pages of Settings (not in the rail). Allowed networks are listed and forgotten one at a time (confirmed).
+- Release (M1.7): the version is `<Version>` in `Directory.Build.props` (0.1.0-alpha.4 on the M1.9 branch, not
+  packaged; 0.1.0-alpha.3 is packaged from `c684646`, 0.1.0-alpha.2 is the earlier private Alpha's ZIP;
   never reuse a version for different contents). Packages go to `dist/release`, never `dist/companion`.
   `release-check.mjs` refuses any `<label>.dynv6.net` that isn't one of its listed examples. Never commit or ship personal details (the owner's dynv6 name or zone id, user paths,
   e-mail); `docs/release-checklist.md` lists what the owner still decides (license, commit e-mail).

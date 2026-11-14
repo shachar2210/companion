@@ -1,6 +1,33 @@
 # Release notes
 
-## 0.1.0-alpha.3: reliability (not packaged yet)
+## 0.1.0-alpha.4: two ways to connect, simpler Settings (not packaged)
+
+M1.9 ([m1.9-report.md](m1.9-report.md)), on the `m1.9-dual-https` branch, from alpha.3 (`c684646`). Not packaged:
+Local HTTPS hasn't been tested on a real iPhone yet.
+
+### New
+
+- **Local HTTPS (experimental).** A second way to a secure address, with no account and no internet: Companion makes a
+  certificate for this PC's `.local` name, and you install and trust it on each iPhone. Shown as experimental in the
+  setup and Settings; Trusted HTTPS stays the recommended default. Design, iPhone steps and the open questions:
+  [local-https.md](local-https.md).
+- **Manage connection** (Settings › Connection): both methods side by side, with what each asks of you. Switching is
+  always confirmed and never deletes the other method's setup, so switching back is one click.
+
+### Changed
+
+- **Settings, simplified:** General, Connection, Network and Advanced. Each says in one line whether all is well;
+  details, paths and certificate data appear only when you open them or when something needs you.
+- **Allowed networks** are listed (Settings › Network › Manage allowed networks), and each can be forgotten on its own.
+- **The first-run setup** asks how to connect: Trusted HTTPS (recommended, preselected) or Local HTTPS (experimental).
+- **The iPhone's "Can't connect?" list** gives advice that fits a `.local` address (no DNS advice there).
+
+### Unchanged on purpose
+
+Existing installations keep exactly what they had: no migration, no new setup. The protocol, pairing rules, stored
+files (trusted devices, networks, certificates) and the pointer and keyboard behavior are unchanged.
+
+## 0.1.0-alpha.3: reliability (packaged 2026-11-11 from `c684646`)
 
 The M1.8 review ([m1.8-report.md](m1.8-report.md)), on the `m1.8-reliability-hardening` branch. No new features.
 **alpha.2 testers who finished the setup are affected by the first two items**; an alpha.3 ZIP should replace

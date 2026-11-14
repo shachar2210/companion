@@ -38,11 +38,14 @@ npm.cmd run package:release      # other PCs: dist\release\Companion-<version>-w
 **A new PC** (nothing in `%LOCALAPPDATA%\Companion`) opens the setup:
 1. **Welcome:** what Companion does, in three sentences.
 2. **Your network:** allow it (only your own home network). Windows recognizes it by its network ID.
-3. **Secure connection:** create a free dynv6 account, paste an HTTP token, choose "Create a new private name",
-   and agree to the Let's Encrypt Subscriber Agreement.
-   - **Companion then:** keeps the token with DPAPI, creates `pc-….dynv6.net`, and gets the certificate
-     (DNS-01, 1 to 3 minutes, with each step shown).
-   - **Advanced:** "I already have a certificate" takes PEM files instead.
+3. **Secure connection (M1.9: a choice):** **Trusted HTTPS** (recommended, preselected) or **Local HTTPS**
+   (experimental), each with what it asks of you.
+   - **Trusted HTTPS:** create a free dynv6 account, paste an HTTP token, choose "Create a new private name", and
+     agree to the Let's Encrypt Subscriber Agreement. Companion then keeps the token with DPAPI, creates
+     `pc-….dynv6.net`, and gets the certificate (DNS-01, 1 to 3 minutes, with each step shown). **Advanced:** "I
+     already have a certificate" takes PEM files instead.
+   - **Local HTTPS:** "Make this PC's certificate" (instant, no account). A later step, **Trust this PC on your
+     iPhone**, shows the certificate's QR code and fingerprint and the iPhone's steps ([local-https.md](local-https.md)).
 4. **Getting ready:** Companion starts and checks:
    - the certificate;
    - the network;
@@ -71,7 +74,9 @@ They start as before. The design is in [https-setup.md](https-setup.md).
 | **Overview** | Running or not, the network, the phone, the secure connection, Start with Windows; below, only what needs you, each with one button (Try again, Allow this network, Renew now, Pair a phone) |
 | **Pair a phone** | QR code, the 8-digit code with a countdown, New code; a request card with the phone's name, address, how it paired and the 6-digit code to compare, then **Approve** / **Deny** |
 | **Devices** | One card per trusted phone: full name, connected or not, paired, last used, until when it stays trusted; **Revoke…** and **Revoke all…** (always confirmed). No ids or file paths |
-| **Settings** | Start with Windows; the secure connection (name, valid until, renews around; Renew now or Use certificate files…); the network (Allow, Forget…); Restart Companion, Open data folder, the version |
+| **Settings** (simplified in M1.9) | **General:** Start with Windows. **Connection:** one line (working or what needs you), the method and name, *Manage connection…*, *Show details* (address, certificate, dates, fingerprint). **Network:** where phones may connect, *Allow this network…* when needed, *Manage allowed networks* (each one with *Forget…*, and *Forget all…*). **Advanced:** the version, Restart Companion, Open data folder, *Show technical details* (address, listening interface, certificate source, data folder, error log; *Use certificate files…*, *Open certificate folder*) |
+| **Manage connection** (M1.9, from Settings) | Trusted HTTPS and Local HTTPS side by side: what each is, what it asks of you, its state, and *Use…* / *Set up…* / *Make this PC's certificate* / *Install on an iPhone…* / *Make a new certificate…*. Every switch and replacement is confirmed |
+| **Install on your iPhone** (M1.9, Local HTTPS) | The certificate's QR code (a 10-minute HTTP link that serves only the public certificate), its fingerprint to compare, the three iPhone steps, what full trust means and how to undo it |
 | **Activity** | Recent events with time and a colored dot, newest first. Never typed or transferred text, codes, keys or tokens |
 
 **Look and feel:**
@@ -122,6 +127,20 @@ in `desktop.json`, or by default the S1 files `%LOCALAPPDATA%\Companion\S1\cert\
 **DNS:** the name's A record follows the PC's private LAN address, only on an approved network (unchanged
 since M1.0b). The token comes from the managed store, or for the S1 setup from `S1\dynv6-token.dpapi`.
 
+**Local HTTPS** (M1.9, experimental; `"https": "local"`; [local-https.md](local-https.md)):
+- **What it is:** this PC's own certificate for a random `companion-xxxxxx.local` name, made only when you ask, from a
+  root whose key is destroyed right after; kept DPAPI-encrypted in `%LOCALAPPDATA%\Companion\local-https`.
+- **On the iPhone:** install the certificate once and turn on full trust for it (Install on your iPhone). Not yet
+  tested on a real iPhone.
+- **The name:** Companion answers for it on your Wi-Fi itself (mDNS), only on an allowed network, so a new address
+  changes nothing for the iPhone.
+- **Renewal:** none; it lasts about two years. Make a new one in Manage connection (same name), and install it again on
+  each iPhone.
+- **Missing, damaged or expired:** Companion doesn't start, and says what to do. It never falls back to HTTP.
+
+**Switching** (Settings › Connection › Manage connection): always confirmed; the other method's setup stays, so
+switching back is one click. iPhones pair again at the new address (Safari keeps one storage per address).
+
 ## Start with Windows
 
 **Off** by default. Only the setup's last step or Settings turns it on.
@@ -138,7 +157,7 @@ since M1.0b). The token comes from the managed store, or for the S1 setup from `
 | Field | Meaning |
 |---|---|
 | `certificatePath`, `keyPath` | Your own certificate files (default: the S1 files) |
-| `https`, `hostName` | `"managed"` and the dynv6 name: Companion's own certificate (M1.7) |
+| `https`, `hostName` | The method in use: absent (certificate files), `"managed"` (Companion's own certificate for `hostName`, M1.7) or `"local"` (Local HTTPS, M1.9). `hostName` stays while Local HTTPS is in use, for switching back |
 | `setup` | `{ "completed": …, "started": … }` from the first-run setup (absent on installations set up before M1.7) |
 | `port`, `address` | Normally absent: 47615 and the automatic LAN address |
 
