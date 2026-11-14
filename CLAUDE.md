@@ -15,6 +15,10 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   `npm run measure:idle` checks it and measures idle CPU and memory (dry run, loopback, temp state).
 - `npm run package:release`: the release ZIP for other PCs (`dist/release/Companion-<version>-win-x64.zip`
   and `.sha256`); it fails if `scripts/release-check.mjs` finds keys, settings, logs or personal details.
+- `npm run verify:release [-- --with-local]`: checks that ZIP like a new user meets it (M2.0): checksum, a clean
+  extraction, the content check, the build identity, and the packaged app started with empty data, with throwaway
+  certificate files and (`--with-local`) a throwaway local certificate. Loopback, dry run, temp folders; it never
+  reads the owner's certificates (unlike `measure:idle`, which serves the S1 certificate when present).
 - `npm run dev -- --dry-run --address 127.0.0.1`: run locally without moving the real mouse or binding the LAN.
 - `npm run dev -- --tls-cert <fullchain.pem> --tls-key <key.pem>`: HTTPS/WSS instead (`docs/s1-https.md`);
   `npm run check:browser -- --tls-cert … --tls-key …` runs the browser check over HTTPS;
@@ -280,6 +284,8 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   - **The setup's firewall row** is re-read every 2 s only while Getting ready shows and isn't green; no other timer.
 - Test copies (`--state-dir`, `--port`: `DesktopLaunch.MayChangeStartup` false) use only their own folder's
   certificate files and token, and show Start with Windows as unavailable; they never write or delete the Run entry.
+  Each `--state-dir` is its own single instance (`SingleInstance.NameFor`, M2.0), so a second test copy or a
+  verification run never wakes or blocks one that is running; options without `--state-dir` share one name.
 - Release (M1.7, M2.0): the version is `<Version>` in `Directory.Build.props` (0.1.0-alpha.4: the M2.0 release
   candidate; 0.1.0-alpha.3 is packaged from `c684646`, 0.1.0-alpha.2 is the earlier private Alpha's ZIP;
   never reuse a version for different contents). Packages go to `dist/release`, never `dist/companion`.

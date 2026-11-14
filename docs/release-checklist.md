@@ -63,10 +63,11 @@ M2.0 did this for `0.1.0-alpha.4`; repeat it for every later version.
       changes, removes the developer console host, and stops if the folder holds keys, certificates, settings, logs,
       debug symbols, this PC's paths, your Git e-mail or a real dynv6 name.
   - Result: `dist\release\Companion-<version>-win-x64.zip` and `.zip.sha256`.
-- [ ] **Extract the ZIP into a new folder and start it from there** (loopback, dry run, a temporary data folder; your
-      own copy isn't touched):
-      `npm.cmd run measure:idle -- --app <the extracted folder> --skip-handoff`.
-      Unit tests can't catch a crash at start, so no package is shared before this passes.
+- [ ] **Verify the ZIP as a new user meets it:** `npm.cmd run verify:release -- --with-local`. It checks the
+      checksum, extracts the ZIP into a new folder, checks the contents and the build name, and starts the packaged
+      app with empty data, with throwaway certificate files and with a throwaway local certificate (loopback, dry
+      run; your own copy, certificates and data aren't touched). Unit tests can't catch a crash at start, so no
+      package is shared before this passes.
 - [ ] **On another PC or a fresh Windows user account,** without Node, .NET or the repository: follow
       `ALPHA-TEST-CHECKLIST.txt` from the ZIP. This has never been done yet.
 

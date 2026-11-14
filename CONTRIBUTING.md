@@ -19,6 +19,7 @@ the easiest to review.
 | `npm test` | All tests: .NET, web (typecheck, oxlint, vitest), release scripts |
 | `npm run smoke`, `npm run check:browser` | End-to-end checks of the real host (dry run, loopback) |
 | `npm run package:release` | The portable release ZIP in `dist\release` (only from a committed working tree) |
+| `npm run verify:release` | Extracts that ZIP into a clean folder and starts it with empty data and throwaway certificates |
 
 **Test rules:**
 - **Never touch the real system:** no real clipboard, no real input outside opt-in tests, no real registry Run

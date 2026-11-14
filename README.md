@@ -167,6 +167,7 @@ npm test                                       # .NET, web and script tests
 | `npm run check:browser` | The real phone app in headless Chrome or Edge with touch emulation; add `-- --local-https` for Local HTTPS |
 | `npm run publish:desktop` | The Windows app for this PC, in `dist\companion` |
 | `npm run package:release` | The release ZIP and its SHA-256, in `dist\release` |
+| `npm run verify:release` | Checks that ZIP as a new user meets it: checksum, contents, a first run from a clean folder |
 | `npm run measure:idle` | Starts a built app in isolation and measures idle CPU and memory |
 
 How the project is organized and tested: [CONTRIBUTING.md](CONTRIBUTING.md) · [development guide](docs/development.md).
