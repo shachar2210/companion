@@ -143,11 +143,17 @@ internal sealed class MainWindow : Form, INavigator, IDialogs
             return;
         }
 
+        if (kind != _current && _pages.TryGetValue(_current, out var previous))
+        {
+            previous.LeavePage();
+        }
+
         _current = kind;
         var page = PageFor(kind);
+        var railItem = kind is PageKind.Connection or PageKind.InstallCertificate ? PageKind.Settings : kind; // Settings' own pages.
         foreach (var (k, item) in _nav)
         {
-            item.Selected = k == kind;
+            item.Selected = k == railItem;
         }
 
         foreach (Control other in _content.Controls)
@@ -160,6 +166,37 @@ internal sealed class MainWindow : Form, INavigator, IDialogs
         if (kind == PageKind.Pair && page is PairPage pair && !pair.Panel.HasRequest && _host.Status.Phase == HostPhase.Running)
         {
             pair.Panel.NewCode();
+        }
+
+        if (page is InstallCertificatePage install)
+        {
+            install.Opened(); // The certificate is offered only while this page is open.
+        }
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        if (RenderOnly)
+        {
+            return;
+        }
+
+        // Hidden to the notification area: nothing stays offered on the network. Shown again: offered again.
+        if (InSetup)
+        {
+            _setup?.WindowVisible(Visible);
+        }
+        else if (_pages.TryGetValue(_current, out var page))
+        {
+            if (!Visible)
+            {
+                page.LeavePage();
+            }
+            else if (page is InstallCertificatePage install)
+            {
+                install.Opened();
+            }
         }
     }
 
@@ -175,7 +212,9 @@ internal sealed class MainWindow : Form, INavigator, IDialogs
             PageKind.Overview => new OverviewPage(_host, this),
             PageKind.Pair => new PairPage(_host),
             PageKind.Devices => new DevicesPage(_host, this),
-            PageKind.Settings => new SettingsPage(_host, this, this),
+            PageKind.Settings => new SettingsPage(_host, this, this, this),
+            PageKind.Connection => new ConnectionPage(_host, this, this),
+            PageKind.InstallCertificate => new InstallCertificatePage(_host, this, this, this),
             _ => new ActivityPage(),
         };
         _pages[kind] = page;
@@ -187,15 +226,37 @@ internal sealed class MainWindow : Form, INavigator, IDialogs
     /// <summary>The first-run setup takes the whole window (no rail) until the owner finishes it.</summary>
     public void ShowSetup(SetupStep step)
     {
+        EnterSetup();
+        _setup!.ShowFirstRun(step);
+    }
+
+    /// <summary>
+    /// The Trusted HTTPS part of the setup, started from Manage connection (M1.9) after the owner confirmed it. It ends
+    /// back on Manage connection, finished or cancelled.
+    /// </summary>
+    public void ShowTrustedSetup()
+    {
+        if (_pages.TryGetValue(_current, out var page))
+        {
+            page.LeavePage();
+        }
+
+        EnterSetup();
+        _setup!.ShowTrustedSetup();
+    }
+
+    private void EnterSetup()
+    {
         if (_setup is null)
         {
-            _setup = new SetupPage(_host, this);
+            _setup = new SetupPage(_host, this, this);
             _setup.Finished += () =>
             {
+                var back = _setup.AddingTrusted ? PageKind.Connection : PageKind.Overview;
                 InSetup = false;
                 _setup.Visible = false;
                 _rail.Visible = true;
-                Navigate(PageKind.Overview);
+                Navigate(back);
             };
             _content.Controls.Add(_setup);
         }
@@ -206,8 +267,6 @@ internal sealed class MainWindow : Form, INavigator, IDialogs
         {
             other.Visible = other == _setup;
         }
-
-        _setup.Show(step);
     }
 
     // ---- Updates from the host (on the UI thread)
@@ -273,6 +332,16 @@ internal sealed class MainWindow : Form, INavigator, IDialogs
     }
 
     public void OnSessionStarted() => _setup?.OnSessionStarted();
+
+    /// <summary>An iPhone downloaded the local certificate (Local HTTPS, M1.9): the panel on screen says so.</summary>
+    public void OnCertificateDownloaded()
+    {
+        _setup?.OnCertificateDownloaded();
+        if (_pages.TryGetValue(PageKind.InstallCertificate, out var page))
+        {
+            ((InstallCertificatePage)page).Panel.OnDownloaded();
+        }
+    }
 
     /// <summary>
     /// Tests answer the window's questions here instead of in a modal dialog (a test never shows one). Null: the

@@ -3,6 +3,7 @@ using Companion.Core.Networking;
 using Companion.Core.Pairing;
 using Companion.Host;
 using Companion.Host.Https;
+using Companion.Host.LocalHttps;
 
 namespace Companion.Desktop;
 
@@ -15,6 +16,9 @@ internal enum OverviewAction
     RenewCertificate,
     OpenSettings,
     Pair,
+
+    /// <summary>Settings › Connection › Manage connection (M1.9).</summary>
+    ManageConnection,
 }
 
 internal sealed record OverviewRow(string Label, string Value, Tone Tone);
@@ -135,6 +139,24 @@ internal static class OverviewPresenter
             return new OverviewRow("Secure connection", "No certificate", Tone.Bad);
         }
 
+        if (https.Method == HttpsMethod.Local)
+        {
+            // Local HTTPS (M1.9): nothing renews by itself; a new certificate means installing it on each iPhone again.
+            if (https.Expires - now < LocalCertificate.ExpiryWarning)
+            {
+                attention = new($"This PC's local certificate expires on {until}. Make a new one in Settings › Connection, then install it on each iPhone again.", OverviewAction.ManageConnection, "Manage connection");
+                return new OverviewRow("Secure connection", $"Local HTTPS · expires {until}", https.Expires - now < TimeSpan.FromDays(7) ? Tone.Bad : Tone.Warning);
+            }
+
+            if (https.Problem is { } announce)
+            {
+                attention = new($"iPhones may not find this PC by its name ({https.HostName}): {announce}. Restarting Companion usually fixes it.", OverviewAction.Retry, "Restart Companion");
+                return new OverviewRow("Secure connection", "Local HTTPS · this PC's name isn't answered", Tone.Warning);
+            }
+
+            return new OverviewRow("Secure connection", $"Local HTTPS (experimental) · valid until {until}", Tone.Good);
+        }
+
         if (https.Managed && https.Problem is { } problem)
         {
             var tone = https.Expires - now < TimeSpan.FromDays(7) ? Tone.Bad : Tone.Warning;
@@ -216,22 +238,50 @@ internal enum SetupStep
     Network,
     SecureConnection,
     Check,
+
+    /// <summary>Local HTTPS only (M1.9): install and trust this PC's certificate on the iPhone.</summary>
+    TrustOnPhone,
     Pair,
     Done,
 }
 
 /// <summary>What the setup can see is already done, so it resumes safely after an interruption.</summary>
-internal sealed record SetupFacts(bool NetworkAllowed, bool CertificateReady, bool HostReady, int TrustedDevices);
+internal sealed record SetupFacts(bool NetworkAllowed, bool CertificateReady, bool HostReady, int TrustedDevices, ConnectionMethod Method = ConnectionMethod.Trusted);
 
 /// <summary>
 /// The first-run setup's order and resume point (M1.7). Progress isn't a stored pointer: every step is checked
 /// against what is really there (an allowed network, a working certificate, a paired phone), so an interrupted
-/// setup resumes at the first step that isn't done, and nothing valid is redone or lost.
+/// setup resumes at the first step that isn't done, and nothing valid is redone or lost. Local HTTPS (M1.9) adds one
+/// step before pairing: trusting this PC's certificate on the iPhone (which the PC can't see, so it is shown again
+/// until a phone is paired).
 /// </summary>
 internal static class SetupFlow
 {
+    /// <summary>The steps with Trusted HTTPS (the recommended method, and the only one before M1.9).</summary>
     public static readonly IReadOnlyList<SetupStep> Steps =
         [SetupStep.Welcome, SetupStep.Network, SetupStep.SecureConnection, SetupStep.Check, SetupStep.Pair, SetupStep.Done];
+
+    /// <summary>The steps with Local HTTPS (experimental).</summary>
+    public static readonly IReadOnlyList<SetupStep> LocalSteps =
+        [SetupStep.Welcome, SetupStep.Network, SetupStep.SecureConnection, SetupStep.Check, SetupStep.TrustOnPhone, SetupStep.Pair, SetupStep.Done];
+
+    public static IReadOnlyList<SetupStep> StepsFor(ConnectionMethod method) => method == ConnectionMethod.Local ? LocalSteps : Steps;
+
+    /// <summary>The step after <paramref name="step"/> for this method (Done stays Done).</summary>
+    public static SetupStep Next(SetupStep step, ConnectionMethod method)
+    {
+        var steps = StepsFor(method);
+        var index = steps.ToList().IndexOf(step);
+        return index < 0 || index + 1 >= steps.Count ? SetupStep.Done : steps[index + 1];
+    }
+
+    /// <summary>The step before <paramref name="step"/> for this method, never before the network step.</summary>
+    public static SetupStep Previous(SetupStep step, ConnectionMethod method)
+    {
+        var steps = StepsFor(method);
+        var index = steps.ToList().IndexOf(step);
+        return index > 1 ? steps[index - 1] : step;
+    }
 
     /// <summary>
     /// Existing installations (M1.6 and the console host's S1 certificate) are recognized and never sent through
@@ -252,13 +302,17 @@ internal static class SetupFlow
         { NetworkAllowed: false } => SetupStep.Network,
         { CertificateReady: false } => SetupStep.SecureConnection,
         { HostReady: false } => SetupStep.Check,
+        { TrustedDevices: 0, Method: ConnectionMethod.Local } => SetupStep.TrustOnPhone,
         { TrustedDevices: 0 } => SetupStep.Pair,
         _ => SetupStep.Done,
     };
 
     /// <summary>"Step 2 of 5" (Welcome isn't counted).</summary>
-    public static string Position(SetupStep step) =>
-        step == SetupStep.Welcome ? string.Empty : $"Step {Steps.ToList().IndexOf(step)} of {Steps.Count - 1}";
+    public static string Position(SetupStep step, ConnectionMethod method = ConnectionMethod.Trusted)
+    {
+        var steps = StepsFor(method).ToList();
+        return step == SetupStep.Welcome || !steps.Contains(step) ? string.Empty : $"Step {steps.IndexOf(step)} of {steps.Count - 1}";
+    }
 
     public static string Title(SetupStep step) => step switch
     {
@@ -266,6 +320,7 @@ internal static class SetupFlow
         SetupStep.Network => "Your network",
         SetupStep.SecureConnection => "Secure connection",
         SetupStep.Check => "Getting ready",
+        SetupStep.TrustOnPhone => "Trust this PC on your iPhone",
         SetupStep.Pair => "Pair your iPhone",
         _ => "You're all set",
     };

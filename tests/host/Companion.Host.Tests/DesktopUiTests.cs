@@ -5,6 +5,7 @@ using Companion.Core.Networking;
 using Companion.Core.Pairing;
 using Companion.Desktop;
 using Companion.Host.Https;
+using Companion.Host.LocalHttps;
 
 namespace Companion.Host.Tests;
 
@@ -135,6 +136,65 @@ internal sealed class FakeDesktopHost : IDesktopHost
     public void FinishSetup(bool startWithWindows) => Calls.Add($"FinishSetup {startWithWindows}");
 
     public void OpenWebPage(Uri page) => Calls.Add($"Open {page}");
+
+    // ---- M1.9: connection methods, networks, technical details
+
+    public static readonly LocalTrustInfo SampleLocal = new(
+        "companion-k7m2xq.local",
+        "9B E0 AC 3B 62 6D 5D EB DD AE 5C 69 F8 F0 99 1D D5 DD AE 32 D8 45 DF AC D8 7A 24 C3 16 3F 19 26",
+        "Companion on DESKTOP-TEST (2026-11-14)",
+        DateTimeOffset.UtcNow.AddDays(-1),
+        DateTimeOffset.UtcNow.AddDays(799));
+
+    public ConnectionSetup Connection { get; set; } = new(ConnectionMethod.Trusted, TrustedKind.Managed, TrustedReady: true, "pc-k7m2x9qa4t.dynv6.net", null, null);
+
+    public string? SwitchMethod(ConnectionMethod method)
+    {
+        Calls.Add($"SwitchMethod {method}");
+        Connection = Connection with { Active = method };
+        return null;
+    }
+
+    public string? MakeLocalCertificate(bool replace)
+    {
+        Calls.Add($"MakeLocalCertificate {replace}");
+        Connection = Connection with { Local = SampleLocal };
+        return null;
+    }
+
+    public CertificateDownloadResult? Download { get; set; } = new(new CertificateDownloadLink(new Uri("http://192.168.1.20:52814/AAAAAAAAAAAAAAAAAAAAAA/Companion.cer"), DateTimeOffset.UtcNow.AddMinutes(10), SampleLocal.Fingerprint), null);
+
+    public Task<CertificateDownloadResult> OpenCertificateDownloadAsync()
+    {
+        Calls.Add("OpenCertificateDownload");
+        return Task.FromResult(Download!);
+    }
+
+    public Task CloseCertificateDownloadAsync()
+    {
+        Calls.Add("CloseCertificateDownload");
+        return Task.CompletedTask;
+    }
+
+    public string? SaveCertificateFile(IWin32Window owner) => null;
+
+    public List<AllowedNetworkView> Networks { get; } = [new(Guid.Parse("6b1f3c1e-0000-4000-8000-000000000001"), "Home Wi-Fi", DateTimeOffset.UtcNow.AddDays(-20), Current: true)];
+
+    public IReadOnlyList<AllowedNetworkView> AllowedNetworks => Networks;
+
+    public string ForgetNetwork(Guid networkId)
+    {
+        Calls.Add($"ForgetNetwork {networkId}");
+        Networks.RemoveAll(n => n.Id == networkId);
+        return "Forgot that network.";
+    }
+
+    public IReadOnlyList<TechnicalDetail> TechnicalDetails { get; set; } =
+    [
+        new("Version", "0.1.0-alpha.4 (abc1234)"),
+        new("Address", "https://pc-k7m2x9qa4t.dynv6.net:47615"),
+        new("Data folder", @"C:\Users\someone\AppData\Local\Companion"),
+    ];
 }
 
 /// <summary>
@@ -272,6 +332,8 @@ public sealed class DesktopUiTests
             Click(window, "Allow “Home Wi-Fi”");
             Assert.Contains("AllowCurrentNetwork", host.Calls);
             Click(window, "Continue");
+            Assert.Contains(AllText(window), t => t.StartsWith("Trusted HTTPS", StringComparison.Ordinal)); // M1.9: the choice, Trusted preselected.
+            Click(window, "Continue");
             Assert.Contains(AllText(window), t => t.Contains("Paste the token here", StringComparison.Ordinal));
 
             window.ShowSetup(SetupStep.Done);
@@ -321,12 +383,46 @@ public sealed class DesktopUiTests
 
             setupHost.Zones = [new Dynv6Zone(7, "my-old-name.dynv6.net", null)];
             setup.ShowSetup(SetupStep.SecureConnection);
+            Click(setup, "Continue"); // Trusted HTTPS, the preselected choice.
             Descendants(setup).OfType<TextBox>().Single().Text = "token-for-the-snapshot";
             Click(setup, "Connect");
             Application.DoEvents();
             Save(setup, Path.Combine(folder!, "setup-3b-choose-name.png"));
+
+            // M1.9: the Local HTTPS path of the setup.
+            setup.ShowSetup(SetupStep.SecureConnection);
+            Descendants(setup).OfType<RadioButton>().Single(r => r.Text.StartsWith("Local HTTPS", StringComparison.Ordinal)).Checked = true;
+            Click(setup, "Continue");
+            Save(setup, Path.Combine(folder!, "setup-3c-local.png"));
+            Click(setup, "Make this PC's certificate");
+            Save(setup, Path.Combine(folder!, "setup-3d-local-ready.png"));
+            setupHost.Status = LocalRunning() with { TrustedDevices = 0 };
+            setup.ShowSetup(SetupStep.Check);
+            Save(setup, Path.Combine(folder!, "setup-4b-check-local.png"));
+
+            // M1.9: Settings with Local HTTPS in use, everything opened, and Manage connection.
+            host.Connection = host.Connection with { Active = ConnectionMethod.Local, Local = FakeDesktopHost.SampleLocal };
+            host.Status = LocalRunning("iPhone · Home Screen");
+            window.Navigate(PageKind.Settings);
+            Save(window, Path.Combine(folder!, "4b-settings-local.png"));
+            Click(window, "Show details");
+            Click(window, "Manage allowed networks");
+            Click(window, "Show technical details");
+            Save(window, Path.Combine(folder!, "4c-settings-opened.png"));
+            window.Navigate(PageKind.Connection);
+            Save(window, Path.Combine(folder!, "6b-connection-local.png"));
+            window.Navigate(PageKind.InstallCertificate);
+            Click(window, "What does full trust mean?");
+            Save(window, Path.Combine(folder!, "7b-install-local.png"));
         });
     }
+
+    internal static HostStatus LocalRunning(string? phone = null) => Running(phone) with
+    {
+        BaseUri = new Uri("https://companion-k7m2xq.local:47615/"),
+        CertificateName = "companion-k7m2xq.local",
+        Https = new HttpsHealth("companion-k7m2xq.local", FakeDesktopHost.SampleLocal.Expires, Managed: false, Local: FakeDesktopHost.SampleLocal),
+    };
 
     private static void Save(Form window, string path)
     {

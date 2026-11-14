@@ -19,6 +19,7 @@ internal sealed class SetupPage : Page
 
     private readonly IDesktopHost _host;
     private readonly IWin32Window _owner;
+    private readonly IDialogs _dialogs;
     private readonly Label _position = Ui.Muted();
     private readonly FlatButton _back = new("Back", ButtonKind.Quiet);
     private readonly FlatButton _next = new("Continue", ButtonKind.Primary);
@@ -31,17 +32,25 @@ internal sealed class SetupPage : Page
     private IReadOnlyList<Host.Https.Dynv6Zone>? _zones;
     private Uri? _terms;
 
-    // Check and pairing
+    /// <summary>The method chosen on the secure connection step (M1.9); null until the owner chooses.</summary>
+    private ConnectionMethod? _choice;
+
+    /// <summary>A resumed setup takes up the method chosen before, once; after that only the owner's choice counts.</summary>
+    private bool _choiceRestored;
+
+    // Check, trust and pairing
     private InfoTable? _checks;
+    private TrustPanel? _trust;
     private PairingPanel? _pairing;
     private Label? _pairState;
     private string? _connectedPhone;
 
-    public SetupPage(IDesktopHost host, IWin32Window owner)
+    public SetupPage(IDesktopHost host, IWin32Window owner, IDialogs dialogs)
         : base("Set up Companion")
     {
         _host = host;
         _owner = owner;
+        _dialogs = dialogs;
         _back.Click += (_, _) => GoBack();
         _next.Click += (_, _) => _onNext?.Invoke();
         _position.Tag = "nowrap";
@@ -61,10 +70,34 @@ internal sealed class SetupPage : Page
         AddFooter(_footer);
     }
 
-    /// <summary>The owner finished the setup.</summary>
+    /// <summary>The owner finished the setup (or, when adding Trusted HTTPS from Settings, finished or cancelled that).</summary>
     public event Action? Finished;
 
     public SetupStep Step => _step;
+
+    /// <summary>M1.9: only the Trusted HTTPS part, started from Manage connection; it ends there again.</summary>
+    public bool AddingTrusted { get; private set; }
+
+    /// <summary>The method the steps follow: the one chosen here, else the one in use.</summary>
+    private ConnectionMethod Method => _choice ?? _host.Connection.Active;
+
+    /// <summary>The first-run setup at <paramref name="step"/> (also when resuming).</summary>
+    public void ShowFirstRun(SetupStep step)
+    {
+        AddingTrusted = false;
+        _choice = null; // Taken up again from the settings (a method chosen before) on the secure connection step.
+        _choiceRestored = false;
+        Show(step);
+    }
+
+    /// <summary>M1.9: set up Trusted HTTPS from Settings (the owner confirmed there); Back cancels.</summary>
+    public void ShowTrustedSetup()
+    {
+        AddingTrusted = true;
+        _choice = ConnectionMethod.Trusted;
+        _zones = null;
+        Show(SetupStep.SecureConnection);
+    }
 
     public override void Refresh(IDesktopHost host)
     {
@@ -82,15 +115,22 @@ internal sealed class SetupPage : Page
     {
         _work?.Cancel();
         _work = new CancellationTokenSource();
+        if (_trust is not null)
+        {
+            _ = _trust.CloseAsync(); // The certificate is offered only while its step is on screen.
+            _trust = null;
+        }
+
         _step = step;
         _checks = null;
         _pairing = null;
         _pairState = null;
         SuspendLayout();
         ClearBody();
-        Title = SetupFlow.Title(step);
-        _position.Text = SetupFlow.Position(step);
-        _back.Visible = step is not (SetupStep.Welcome or SetupStep.Network or SetupStep.Done);
+        Title = AddingTrusted ? "Set up Trusted HTTPS" : SetupFlow.Title(step);
+        _position.Text = AddingTrusted ? string.Empty : SetupFlow.Position(step, Method);
+        _back.Text = AddingTrusted && _zones is null ? "Cancel" : "Back";
+        _back.Visible = AddingTrusted || step is not (SetupStep.Welcome or SetupStep.Network or SetupStep.Done);
         _next.Visible = true;
         _next.Enabled = true;
         switch (step)
@@ -107,6 +147,9 @@ internal sealed class SetupPage : Page
             case SetupStep.Check:
                 BuildCheck();
                 break;
+            case SetupStep.TrustOnPhone:
+                BuildTrustOnPhone();
+                break;
             case SetupStep.Pair:
                 BuildPair();
                 break;
@@ -121,10 +164,32 @@ internal sealed class SetupPage : Page
 
     private void GoBack()
     {
-        var index = SetupFlow.Steps.ToList().IndexOf(_step);
-        if (index > 1)
+        if (AddingTrusted)
         {
-            Show(SetupFlow.Steps[index - 1]);
+            if (_zones is not null)
+            {
+                _zones = null;
+                Show(SetupStep.SecureConnection);
+            }
+            else
+            {
+                Finished?.Invoke(); // Cancelled: nothing was switched.
+            }
+
+            return;
+        }
+
+        if (_step == SetupStep.SecureConnection && _choice is not null && _zones is null)
+        {
+            _choice = null; // Back to the choice of method.
+            Show(SetupStep.SecureConnection);
+            return;
+        }
+
+        var previous = SetupFlow.Previous(_step, Method);
+        if (previous != _step)
+        {
+            Show(previous);
         }
     }
 
@@ -144,7 +209,7 @@ internal sealed class SetupPage : Page
         Add(Ui.CardOf(
             Point("Private", "Your iPhone talks to this PC directly over your Wi-Fi. Mouse movements and typing never go through the internet."),
             Point("You decide", "Every phone must be approved here, on the PC, before it can do anything."),
-            Point("About 10 minutes", "Setup needs this PC and your iPhone on the same home Wi-Fi, and an email address for a free account that gives Companion a secure address.")));
+            Point("About 10 minutes", "Setup needs this PC and your iPhone on the same home Wi-Fi. The recommended secure connection also needs an email address, for a free account.")));
         Primary("Get started", () =>
         {
             _host.BeginSetup();
@@ -201,7 +266,27 @@ internal sealed class SetupPage : Page
 
     private void BuildSecureConnection()
     {
-        Add(Ui.Text("Safari needs a secure (HTTPS) address before it lets Companion use the keyboard and transfer text. Companion gets one for free and renews it by itself: a private name from dynv6 and a certificate from Let's Encrypt. Your iPhone still connects straight to this PC over your Wi-Fi.", color: Theme.Muted), gap: 10);
+        var connection = _host.Connection;
+        if (!_choiceRestored)
+        {
+            _choiceRestored = true;
+            if (!AddingTrusted && _choice is null && connection is { Active: ConnectionMethod.Local, LocalReady: true })
+            {
+                _choice = ConnectionMethod.Local; // A resumed setup that had chosen Local HTTPS.
+            }
+        }
+
+        switch (_choice)
+        {
+            case null:
+                BuildMethodChoice();
+                return;
+            case ConnectionMethod.Local:
+                BuildLocalSetup(connection);
+                return;
+        }
+
+        Add(Ui.Text("Companion gets a free, publicly trusted certificate and renews it by itself: a private name from dynv6 and a certificate from Let's Encrypt. Your iPhone still connects straight to this PC over your Wi-Fi.", color: Theme.Muted), gap: 10);
         if (_zones is null)
         {
             BuildConnectDynv6();
@@ -210,6 +295,111 @@ internal sealed class SetupPage : Page
         {
             BuildChooseName();
         }
+    }
+
+    // ---- 3a. Choosing the method (M1.9)
+
+    /// <summary>
+    /// The two ways to a secure address, with what each asks of the owner. Trusted HTTPS is preselected (recommended,
+    /// proven on a real iPhone); Local HTTPS is marked experimental until a real iPhone has passed its checklist.
+    /// </summary>
+    private void BuildMethodChoice()
+    {
+        Add(Ui.Text("Safari needs a secure (HTTPS) address before it lets Companion use the keyboard, transfer text and open from the Home Screen. Choose how this PC gets one. You can change it later in Settings.", color: Theme.Muted), gap: 10);
+        RadioButton Option(string text, bool selected) => new()
+        {
+            Text = text,
+            Checked = selected,
+            AutoSize = true,
+            Font = Theme.Strong,
+            ForeColor = Theme.Text,
+            Margin = new Padding(0, 0, 0, 6),
+        };
+
+        var trustedCard = ConnectionPresenter.Trusted(_host.Connection);
+        var localCard = ConnectionPresenter.Local(_host.Connection);
+        var trusted = Option("Trusted HTTPS  (recommended)", selected: true);
+        var local = Option("Local HTTPS  (experimental)", selected: false);
+        Add(Ui.CardOf([trusted, Ui.Text(trustedCard.What), .. trustedCard.Tradeoffs.Select(t => (Control)Ui.Muted($"•  {t}"))]), gap: 10);
+        var localOption = Ui.CardOf([local, Ui.Text(localCard.What), .. localCard.Tradeoffs.Select(t => (Control)Ui.Muted($"•  {t}"))]);
+        localOption.Edge = Theme.Warning;
+        Add(localOption);
+
+        // Two cards, so each radio button sits in its own container: they don't uncheck each other by themselves.
+        trusted.CheckedChanged += (_, _) => local.Checked = !trusted.Checked;
+        local.CheckedChanged += (_, _) => trusted.Checked = !local.Checked;
+        Primary("Continue", () =>
+        {
+            _choice = local.Checked ? ConnectionMethod.Local : ConnectionMethod.Trusted;
+            if (_choice == ConnectionMethod.Trusted && _host.Connection.Active == ConnectionMethod.Local)
+            {
+                _host.SwitchMethod(ConnectionMethod.Trusted); // Changed their mind during the setup.
+            }
+
+            Show(SetupStep.SecureConnection);
+        });
+    }
+
+    // ---- 3b. Local HTTPS (M1.9, experimental)
+
+    private void BuildLocalSetup(ConnectionSetup connection)
+    {
+        Add(Ui.Text("Companion makes a certificate for this PC alone; no account, no internet. In the next steps you install it on your iPhone and turn on full trust for it. Experimental: it hasn't been tested on a real iPhone yet.", color: Theme.Muted), gap: 10);
+        if (connection.Local is { } made)
+        {
+            var fingerprint = Ui.Text(made.Fingerprint, Theme.Mono, Theme.Muted);
+            Add(Ui.CardOf(
+                new DotLabel { Text = "This PC's certificate is ready", Tone = Tone.Good, Font = Theme.Strong },
+                Ui.Text($"Your iPhone will reach Companion at https://{made.HostName}:{_host.Status.BaseUri?.Port ?? CompanionServerOptions.DefaultPort}, on your home Wi-Fi only."),
+                Ui.Muted($"Valid until {made.Expires.ToLocalTime().ToString("d MMM yyyy", CultureInfo.InvariantCulture)}. Its fingerprint, to compare on the iPhone later:"),
+                fingerprint), gap: 10);
+            Primary("Continue", () =>
+            {
+                if (_host.Connection.Active != ConnectionMethod.Local && _host.SwitchMethod(ConnectionMethod.Local) is { } problem)
+                {
+                    _dialogs.Inform("Local HTTPS", problem);
+                    return;
+                }
+
+                Show(SetupStep.Check);
+            });
+        }
+        else
+        {
+            Add(Ui.CardOf(
+                Ui.Text("What Companion does now", Theme.Strong),
+                Ui.Muted("•  Makes a new key pair and a certificate for a random name like companion-k7m2xq.local, valid for about two years."),
+                Ui.Muted("•  Destroys the key that signed it right away, so the certificate your iPhone trusts can never vouch for anything else."),
+                Ui.Muted("•  Keeps the server's key encrypted for your Windows account, never in the app's folder and never on the iPhone.")), gap: 10);
+            if (connection.LocalProblem is { } problem)
+            {
+                Add(Ui.Text($"The previous certificate can't be used: {problem}", color: Theme.Warning), gap: 10);
+            }
+
+            Primary("Make this PC's certificate", () =>
+            {
+                var made = _host.MakeLocalCertificate(replace: connection.LocalProblem is not null) ?? _host.SwitchMethod(ConnectionMethod.Local);
+                if (made is not null)
+                {
+                    _dialogs.Inform("Local HTTPS", made);
+                }
+
+                Show(SetupStep.SecureConnection);
+            });
+        }
+
+        var other = new FlatButton("Use Trusted HTTPS instead", ButtonKind.Quiet) { Margin = new Padding(0) };
+        other.Click += (_, _) =>
+        {
+            _choice = null;
+            if (_host.Connection.Active == ConnectionMethod.Local)
+            {
+                _host.SwitchMethod(ConnectionMethod.Trusted);
+            }
+
+            Show(SetupStep.SecureConnection);
+        };
+        Add(Ui.Row(other));
     }
 
     private void BuildConnectDynv6()
@@ -251,6 +441,9 @@ internal sealed class SetupPage : Page
             {
                 case null:
                     return; // Cancelled.
+                case { Length: 0 } when AddingTrusted:
+                    Finished?.Invoke(); // Companion restarts with the files.
+                    return;
                 case { Length: 0 }:
                     Show(SetupStep.Check);
                     return;
@@ -388,6 +581,14 @@ internal sealed class SetupPage : Page
                 if (outcome.Result == RenewalResult.Issued)
                 {
                     MarkDone(progress);
+                    if (AddingTrusted)
+                    {
+                        Finish(Tone.Good, $"Done. {outcome.Message} Companion now uses Trusted HTTPS and renews it by itself; pair your iPhone again at {name}.");
+                        _back.Visible = false;
+                        Primary("Done", () => Finished?.Invoke());
+                        return;
+                    }
+
                     Finish(Tone.Good, $"Done. {outcome.Message} Companion renews it by itself.");
                     Primary("Continue", () => Show(SetupStep.Check));
                     return;
@@ -481,7 +682,8 @@ internal sealed class SetupPage : Page
         };
         if (status.Https is { Expires: { } expires } https)
         {
-            rows.Add(new OverviewRow("Secure address", $"{https.HostName} · valid until {expires.ToLocalTime().ToString("d MMM yyyy", CultureInfo.InvariantCulture)}", Tone.Good));
+            var until = expires.ToLocalTime().ToString("d MMM yyyy", CultureInfo.InvariantCulture);
+            rows.Add(new OverviewRow("Secure address", https.Method == HttpsMethod.Local ? $"{https.HostName} · this PC's own certificate, valid until {until}" : $"{https.HostName} · valid until {until}", Tone.Good));
         }
 
         if (status.Phase == HostPhase.Running)
@@ -492,7 +694,13 @@ internal sealed class SetupPage : Page
                 { NetworkName: { } name } => new OverviewRow("Network", $"Phones on “{name}” can connect", Tone.Good),
                 _ => new OverviewRow("Network", "Checking…", Tone.Neutral),
             });
-            rows.Add(_host.LastDns switch
+            rows.Add(status.Https is { Method: HttpsMethod.Local } local ? local switch
+            {
+                // Local HTTPS: the name is answered on the Wi-Fi itself (mDNS); no DNS provider is involved.
+                { Problem: { } problem } => new OverviewRow("Address", $"iPhones may not find this PC by name: {problem}", Tone.Warning),
+                _ when status.LoopbackOnly => new OverviewRow("Address", "Not answered: Companion runs on this PC only", Tone.Warning),
+                _ => new OverviewRow("Address", $"Your Wi-Fi learns where {local.HostName} is from this PC, whatever its address", Tone.Good),
+            } : _host.LastDns switch
             {
                 { Status: DnsSyncStatus.InSync or DnsSyncStatus.Updated } => new OverviewRow("Address", "The name points to this PC", Tone.Good),
                 { Status: DnsSyncStatus.Pending } => new OverviewRow("Address", "Updated; DNS is catching up (about a minute)", Tone.Neutral),
@@ -509,17 +717,43 @@ internal sealed class SetupPage : Page
         _next.Enabled = status is { Phase: HostPhase.Running, LoopbackOnly: false, NetworkNeedsApproval: false };
         if (status.Phase == HostPhase.Running)
         {
-            Primary("Continue", () => Show(SetupStep.Pair), _next.Enabled);
+            Primary("Continue", () => Show(SetupFlow.Next(SetupStep.Check, Method)), _next.Enabled);
         }
 
         ReflowAll();
+    }
+
+    // ---- 4b. Trusting this PC on the iPhone (Local HTTPS, M1.9)
+
+    private void BuildTrustOnPhone()
+    {
+        Add(Ui.Text("Your iPhone has to trust this PC's certificate before Safari will open Companion. You do it once, on the iPhone; Companion can't and won't do it for you.", color: Theme.Muted), gap: 10);
+        _trust = Add(new TrustPanel(_host, _owner, _dialogs));
+        _ = _trust.OpenAsync();
+        Primary("I've trusted it on my iPhone", () => Show(SetupStep.Pair));
+    }
+
+    /// <summary>An iPhone downloaded the certificate while the trust step is open.</summary>
+    public void OnCertificateDownloaded() => _trust?.OnDownloaded();
+
+    /// <summary>The window was hidden or shown again: the trust step stops or resumes offering the certificate.</summary>
+    public void WindowVisible(bool visible)
+    {
+        if (_trust is null)
+        {
+            return;
+        }
+
+        _ = visible ? _trust.OpenAsync() : _trust.CloseAsync();
     }
 
     // ---- 5. Pairing
 
     private void BuildPair()
     {
-        Add(Ui.Text("Scan the code with your iPhone's Camera, open the link, and approve the request here. Use Safari on the iPhone.", color: Theme.Muted), gap: 8);
+        Add(Ui.Text(Method == ConnectionMethod.Local
+            ? "Scan the code with your iPhone's Camera, open the link in Safari, and approve the request here. If Safari says “This Connection Is Not Private”, don't continue: go back one step, the certificate isn't trusted yet."
+            : "Scan the code with your iPhone's Camera, open the link, and approve the request here. Use Safari on the iPhone.", color: Theme.Muted), gap: 8);
         _pairing = Add(new PairingPanel(_host));
         _pairing.Approved += _ =>
         {

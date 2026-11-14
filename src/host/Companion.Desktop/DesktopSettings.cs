@@ -31,13 +31,20 @@ internal sealed record DesktopSettings
     public string? Address { get; init; }
 
     /// <summary>
-    /// M1.7: <c>"managed"</c> when Companion keeps its own certificate (Let's Encrypt for <see cref="HostName"/>,
-    /// renewed automatically, in <c>%LOCALAPPDATA%\Companion\https</c>); otherwise (absent, as in M1.6) the
-    /// certificate and key files above.
+    /// Which certificate the host serves (the active connection method):
+    /// <list type="bullet">
+    /// <item>absent (M1.6): Trusted HTTPS with the certificate and key files above;</item>
+    /// <item><c>"managed"</c> (M1.7): Trusted HTTPS with Companion's own certificate (Let's Encrypt for
+    /// <see cref="HostName"/>, renewed automatically, in <c>%LOCALAPPDATA%\Companion\https</c>);</item>
+    /// <item><c>"local"</c> (M1.9, experimental): Local HTTPS, this PC's own certificate for its <c>.local</c> name, in
+    /// <c>%LOCALAPPDATA%\Companion\local-https</c>.</item>
+    /// </list>
+    /// Switching methods changes only this field, so the other method's setup (<see cref="HostName"/>, the files)
+    /// stays as it was and switching back needs nothing set up again.
     /// </summary>
     public string? Https { get; init; }
 
-    /// <summary>M1.7: the managed certificate's name, e.g. <c>pc-abcdefghjk.dynv6.net</c>.</summary>
+    /// <summary>M1.7: the managed certificate's name, e.g. <c>pc-abcdefghjk.dynv6.net</c> (kept while Local HTTPS is in use).</summary>
     public string? HostName { get; init; }
 
     /// <summary>M1.7: the first-run setup's progress; absent for installations set up before it existed.</summary>
@@ -45,8 +52,23 @@ internal sealed record DesktopSettings
 
     public const string ManagedHttps = "managed";
 
+    public const string LocalHttps = "local";
+
     [System.Text.Json.Serialization.JsonIgnore]
     public bool UsesManagedHttps => Https == ManagedHttps && !string.IsNullOrWhiteSpace(HostName);
+
+    /// <summary>M1.9: the connection method in use (Trusted HTTPS unless Local HTTPS was chosen).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public ConnectionMethod Method => Https == LocalHttps ? ConnectionMethod.Local : ConnectionMethod.Trusted;
+
+    /// <summary>What Trusted HTTPS means on this PC: Companion's own certificate when one was set up, else certificate files.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public TrustedKind Trusted => string.IsNullOrWhiteSpace(HostName) ? TrustedKind.Files : TrustedKind.Managed;
+
+    /// <summary>The same settings with another method in use; the other method's setup is kept as it is.</summary>
+    public DesktopSettings WithMethod(ConnectionMethod method) => method == ConnectionMethod.Local
+        ? this with { Https = LocalHttps }
+        : this with { Https = Trusted == TrustedKind.Managed ? ManagedHttps : null };
 
     /// <summary>Whether a settings file exists in <paramref name="directory"/> (an M1.6 or later installation).</summary>
     public static bool Exists(string directory) => File.Exists(Path.Combine(directory, FileName));
@@ -109,6 +131,26 @@ internal sealed record DesktopSettings
 /// <summary>The first-run setup (M1.7): started, and finished or not. Every step's own state is checked separately.</summary>
 internal sealed record SetupProgress(bool Completed, DateTimeOffset Started);
 
+/// <summary>How phones get a secure (HTTPS) address for this PC (M1.9). One at a time; the owner switches in Settings.</summary>
+internal enum ConnectionMethod
+{
+    /// <summary>A publicly trusted certificate (Let's Encrypt for a dynv6 name, or the owner's own files): nothing to install on the iPhone.</summary>
+    Trusted,
+
+    /// <summary>Experimental: this PC's own certificate for its .local name, installed and trusted on each iPhone by the owner.</summary>
+    Local,
+}
+
+/// <summary>Where a Trusted HTTPS certificate comes from on this PC.</summary>
+internal enum TrustedKind
+{
+    /// <summary>Certificate files the owner keeps (M1.6, the S1 scripts, or "I already have a certificate").</summary>
+    Files,
+
+    /// <summary>Companion's own Let's Encrypt certificate for a dynv6 name (the first-run setup, M1.7).</summary>
+    Managed,
+}
+
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(DesktopSettings))]
 internal sealed partial class DesktopSettingsJson : JsonSerializerContext;
@@ -157,18 +199,25 @@ internal sealed record DesktopLaunch(bool Background, HostCommandLine? Overrides
         var insecure = o?.InsecureDevHttp == true && o.TlsCertificate is null;
         var stateDirectory = o?.StateDirectory is not null ? o.ResolvedStateDirectory : defaultStateDirectory;
 
-        // Companion's own certificate (M1.7), unless a developer passed certificate files or the HTTP transport.
-        var managed = !insecure && o?.TlsCertificate is null && settings.UsesManagedHttps
+        // Companion's own certificate (M1.7) or this PC's local one (M1.9), unless a developer passed certificate files,
+        // --local-https or the HTTP transport.
+        var fromSettings = !insecure && o?.TlsCertificate is null && o?.LocalHttps != true;
+        var managed = fromSettings && settings.Method == ConnectionMethod.Trusted && settings.UsesManagedHttps
             ? new Host.Https.ManagedHttpsOptions(Host.Https.ManagedHttpsOptions.DefaultDirectory(stateDirectory), settings.HostName!)
             {
                 CertificateAuthority = AcmeStaging ? Host.Https.AcmeClient.LetsEncryptStaging : Host.Https.AcmeClient.LetsEncrypt,
             }
             : null;
+        var local = !insecure && o?.TlsCertificate is null && (o?.LocalHttps == true || settings.Method == ConnectionMethod.Local)
+            ? new Host.LocalHttps.LocalHttpsOptions(Host.LocalHttps.LocalHttpsOptions.DefaultDirectory(stateDirectory))
+            : null;
+        var files = !insecure && managed is null && local is null;
         return new HostRuntimeOptions
         {
             Managed = managed,
-            CertificatePath = insecure || managed is not null ? null : o?.TlsCertificate ?? settings.CertificatePath,
-            KeyPath = insecure || managed is not null ? null : o?.TlsKey ?? settings.KeyPath,
+            Local = local,
+            CertificatePath = files ? o?.TlsCertificate ?? settings.CertificatePath : null,
+            KeyPath = files ? o?.TlsKey ?? settings.KeyPath : null,
             InsecureDevHttp = insecure,
             Address = o?.Address ?? (settings.Address is { } a ? IPAddress.Parse(a) : null),
             Port = o is not null && o.Port != CompanionServerOptions.DefaultPort ? o.Port : settings.Port,

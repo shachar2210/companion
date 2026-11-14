@@ -7,6 +7,7 @@ using Companion.Core.Networking;
 using Companion.Core.Pairing;
 using Companion.Host;
 using Companion.Host.Https;
+using Companion.Host.LocalHttps;
 using Companion.Windows.Networking;
 using Microsoft.Win32;
 
@@ -229,6 +230,7 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
             _window?.OnSessionStarted();
         });
         runtime.SessionEnded += c => Post(() => Log(Tone.Neutral, $"Disconnected: “{c.Device?.Name}” ({c.EndReason}); its buttons and keys were released."));
+        runtime.CertificateDownloaded += () => Post(() => _window?.OnCertificateDownloaded()); // Activity has the runtime's own line.
         runtime.LanChanged += change => Post(() => Log(change.State == LanAccessState.Open ? Tone.Good : Tone.Warning, change.State switch
         {
             LanAccessState.Open => "Network verified again: phones on the LAN can connect.",
@@ -324,7 +326,7 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
     {
         var network = DescribeNetwork();
         var status = _controller.Status;
-        return new SetupFacts(network.Approved, CertificateReady(), status.Phase == HostPhase.Running && !status.LoopbackOnly, Devices.Count);
+        return new SetupFacts(network.Approved, CertificateReady(), status.Phase == HostPhase.Running && !status.LoopbackOnly, Devices.Count, _settings.Method);
     }
 
     private void Log(Tone tone, string line)
@@ -443,6 +445,11 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
             return outcome.Result == RenewalResult.NotDue ? $"Nothing to do yet. {outcome.Message}" : outcome.Message;
         }
 
+        if (_settings.Method == ConnectionMethod.Local)
+        {
+            return "This PC's local certificate doesn't renew by itself: make a new one in Settings › Connection, and install it on each iPhone again.";
+        }
+
         if (!_settings.UsesManagedHttps)
         {
             return "This certificate is managed outside Companion; renew it there, then restart Companion.";
@@ -542,10 +549,14 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
             CertificateAuthority = _launch.AcmeStaging ? AcmeClient.LetsEncryptStaging : AcmeClient.LetsEncrypt,
         };
 
-    /// <summary>A certificate the host can use: Companion's own (saved), or files chosen during the setup or before it.</summary>
-    private bool CertificateReady() => _settings.UsesManagedHttps
-        ? new ManagedHttpsStore(ManagedHttpsOptions.DefaultDirectory(_stateDirectory)).HasCertificate
-        : _settings.Https is null && File.Exists(_settings.CertificatePath) && File.Exists(_settings.KeyPath);
+    /// <summary>A certificate the host can use for the method in use: this PC's local one, Companion's own (saved), or files.</summary>
+    private bool CertificateReady() => _settings.Method == ConnectionMethod.Local
+        ? new LocalCertificate(LocalOptions()).Exists
+        : _settings.UsesManagedHttps
+            ? new ManagedHttpsStore(ManagedHttpsOptions.DefaultDirectory(_stateDirectory)).HasCertificate
+            : _settings.Https is null && File.Exists(_settings.CertificatePath) && File.Exists(_settings.KeyPath);
+
+    private LocalHttpsOptions LocalOptions() => new(LocalHttpsOptions.DefaultDirectory(_stateDirectory));
 
     public CurrentNetwork DescribeNetwork() => HostRuntime.DescribeNetwork(CurrentOptions());
 
@@ -589,6 +600,7 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
         outcome.Certificate?.Dispose(); // The host loads it from the store when it starts.
         if (outcome.Result == RenewalResult.Issued)
         {
+            // The owner set up Trusted HTTPS (the setup, or Manage connection after confirming): it is now in use.
             _settings = _settings with { Https = DesktopSettings.ManagedHttps, HostName = hostName };
             if (_settings.Save(_stateDirectory) is { } problem)
             {
@@ -596,6 +608,10 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
             }
 
             Log(Tone.Good, $"HTTPS: {outcome.Message}");
+            if (Install == InstallState.Ready)
+            {
+                Restart(); // From Settings: serve it now. In the first-run setup, its check step starts the host.
+            }
         }
         else
         {
@@ -646,6 +662,191 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
         if (page.Scheme == Uri.UriSchemeHttps)
         {
             Process.Start(new ProcessStartInfo(page.AbsoluteUri) { UseShellExecute = true })?.Dispose();
+        }
+    }
+
+    // ---- IDesktopHost: connection methods (M1.9)
+
+    public ConnectionSetup Connection
+    {
+        get
+        {
+            var local = new LocalCertificate(LocalOptions());
+            LocalTrustInfo? info = null;
+            string? problem = null;
+            if (local.Exists)
+            {
+                info = local.Describe(out problem);
+            }
+
+            var trustedReady = _settings.Trusted == TrustedKind.Managed
+                ? new ManagedHttpsStore(ManagedHttpsOptions.DefaultDirectory(_stateDirectory)).HasCertificate
+                : File.Exists(_settings.CertificatePath) && File.Exists(_settings.KeyPath);
+            return new ConnectionSetup(_settings.Method, _settings.Trusted, trustedReady, _settings.Trusted == TrustedKind.Managed ? _settings.HostName : null, info, problem);
+        }
+    }
+
+    public string? SwitchMethod(ConnectionMethod method)
+    {
+        if (method == _settings.Method)
+        {
+            return null;
+        }
+
+        var setup = Connection;
+        if (method == ConnectionMethod.Local && !setup.LocalReady)
+        {
+            return setup.LocalProblem is { } problem ? $"This PC's local certificate can't be used: {problem}." : "Make this PC's local certificate first.";
+        }
+
+        // During the first-run setup the owner may go back to Trusted HTTPS before it is set up: that's where it starts.
+        if (method == ConnectionMethod.Trusted && !setup.TrustedReady && Install == InstallState.Ready)
+        {
+            return "Trusted HTTPS isn't set up on this PC yet.";
+        }
+
+        var switched = _settings.WithMethod(method);
+        if (switched.Save(_stateDirectory) is { } saveProblem)
+        {
+            return $"Nothing changed: {saveProblem}.";
+        }
+
+        _settings = switched;
+        Log(Tone.Neutral, method == ConnectionMethod.Local
+            ? $"Connection: now Local HTTPS (experimental). iPhones use {setup.LocalAddress(_settings.Port)} and pair again there, after installing this PC's certificate."
+            : "Connection: now Trusted HTTPS. iPhones paired with it connect as before.");
+
+        // In the setup the check step starts the host; otherwise (or if one runs) a restart serves the new certificate.
+        if (Install == InstallState.Ready || _controller.Runtime is not null)
+        {
+            Restart();
+        }
+
+        return null;
+    }
+
+    public string? MakeLocalCertificate(bool replace)
+    {
+        try
+        {
+            var made = new LocalCertificate(LocalOptions()).Create(Environment.MachineName, replace);
+            Log(Tone.Good, replace
+                ? $"Local HTTPS: made a new certificate for {made.HostName}. Install it on each iPhone again, and remove the old one there."
+                : $"Local HTTPS: made this PC's certificate for {made.HostName}.");
+            if (replace && _settings.Method == ConnectionMethod.Local && _controller.Runtime is not null)
+            {
+                Restart(); // Serve the new one; phones that don't trust it yet can't connect until they do.
+            }
+
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.Security.Cryptography.CryptographicException)
+        {
+            return $"The certificate couldn't be made: {ex.Message}";
+        }
+    }
+
+    public async Task<CertificateDownloadResult> OpenCertificateDownloadAsync() =>
+        _controller.Runtime is { } runtime
+            ? await runtime.OpenCertificateDownloadAsync()
+            : new CertificateDownloadResult(null, "Companion isn't running, so it can't offer the certificate. Choose Try again on the Overview.");
+
+    public Task CloseCertificateDownloadAsync() => _controller.Runtime?.CloseCertificateDownloadAsync() ?? Task.CompletedTask;
+
+    public string? SaveCertificateFile(IWin32Window owner)
+    {
+        var root = new LocalCertificate(LocalOptions()).RootCertificate(out var problem);
+        if (root is null)
+        {
+            return $"There's no certificate to save: {problem}.";
+        }
+
+        using var dialog = new SaveFileDialog
+        {
+            Title = "Save this PC's certificate for your iPhone (public: no key in it)",
+            FileName = "Companion.cer",
+            Filter = "Certificate (*.cer)|*.cer",
+            DefaultExt = "cer",
+            OverwritePrompt = true,
+        };
+        if (dialog.ShowDialog(owner) != DialogResult.OK)
+        {
+            return null;
+        }
+
+        try
+        {
+            File.WriteAllBytes(dialog.FileName, root);
+            Log(Tone.Neutral, "Local HTTPS: saved this PC's certificate as a file. Compare its fingerprint on the iPhone before trusting it.");
+            return string.Empty;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return $"It couldn't be saved there ({ex.GetType().Name}).";
+        }
+    }
+
+    // ---- IDesktopHost: networks and technical details (M1.9)
+
+    public IReadOnlyList<AllowedNetworkView> AllowedNetworks
+    {
+        get
+        {
+            var runtime = _controller.Runtime;
+            var current = runtime?.CurrentNetworkId ?? DescribeNetwork().NetworkId;
+            var networks = runtime?.ListNetworks() ?? HostRuntime.ListApprovedNetworks(CurrentOptions());
+            return [.. networks.Select(n => new AllowedNetworkView(n.NetworkId, n.Name, n.ApprovedAt, n.NetworkId == current))];
+        }
+    }
+
+    public string ForgetNetwork(Guid networkId)
+    {
+        string? error;
+        var forgotten = _controller.Runtime is { } runtime
+            ? runtime.ForgetNetwork(networkId, out error)
+            : HostRuntime.ForgetApprovedNetwork(CurrentOptions(), networkId, out error);
+        var text = error is not null ? $"Allowed networks: {error}."
+            : forgotten ? "Forgot that network. Phones can't connect on it until you allow it again."
+            : "That network wasn't on the list.";
+        Log(Tone.Neutral, text);
+        return text;
+    }
+
+    public IReadOnlyList<TechnicalDetail> TechnicalDetails
+    {
+        get
+        {
+            var status = Status;
+            var runtime = _controller.Runtime;
+            var details = new List<TechnicalDetail>
+            {
+                new("Version", Version),
+                new("Address", status.BaseUri is { } uri ? uri.GetLeftPart(UriPartial.Authority) : "Not running"),
+                new("Listening on", runtime?.Endpoint is { } endpoint
+                    ? endpoint.IsLoopback ? "This PC only (127.0.0.1)" : $"{endpoint.Address} ({endpoint.InterfaceName}), port {_settings.Port}"
+                    : "Not running"),
+            };
+            switch (_settings.Method)
+            {
+                case ConnectionMethod.Local:
+                    details.Add(new("Certificate", $"Local HTTPS (experimental), kept encrypted in {LocalHttpsOptions.DefaultDirectory(_stateDirectory)}"));
+                    if (Connection.Local is { } local)
+                    {
+                        details.Add(new("Fingerprint", local.Fingerprint));
+                    }
+
+                    break;
+                case ConnectionMethod.Trusted when _settings.UsesManagedHttps:
+                    details.Add(new("Certificate", $"Let's Encrypt for {_settings.HostName}, kept encrypted in {ManagedHttpsOptions.DefaultDirectory(_stateDirectory)}"));
+                    break;
+                default:
+                    details.Add(new("Certificate", $"Your files: {_settings.CertificatePath} and {_settings.KeyPath}"));
+                    break;
+            }
+
+            details.Add(new("Data folder", _stateDirectory));
+            details.Add(new("Error log", Path.Combine(_stateDirectory, "desktop-errors.log")));
+            return details;
         }
     }
 

@@ -76,6 +76,14 @@ internal sealed class InfoTable : Control, IReflow
 
     private int RowPadding => LogicalToDeviceUnits(9);
 
+    /// <summary>A status dot before each value (M1.9: details and technical lists have none).</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public bool ShowDots { get; set; } = true;
+
+    /// <summary>Values in a fixed-width font (fingerprints, paths).</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public Font? ValueFont { get; set; }
+
     public void SetRows(IReadOnlyList<OverviewRow> rows)
     {
         _rows = rows;
@@ -83,11 +91,13 @@ internal sealed class InfoTable : Control, IReflow
         Reflow(Width);
     }
 
+    private int ValueX => LabelWidth + LogicalToDeviceUnits(ShowDots ? 18 : 6);
+
     public void Reflow(int width)
     {
         Width = width;
-        var valueWidth = Math.Max(width - LabelWidth - LogicalToDeviceUnits(18), 80);
-        _heights = [.. _rows.Select(r => TextRenderer.MeasureText(r.Value, Font, new Size(valueWidth, 0), TextFormatFlags.WordBreak).Height + (2 * RowPadding))];
+        var valueWidth = Math.Max(width - ValueX, 80);
+        _heights = [.. _rows.Select(r => TextRenderer.MeasureText(r.Value, ValueFont ?? Font, new Size(valueWidth, 0), TextFormatFlags.WordBreak).Height + (2 * RowPadding))];
         Height = Math.Max(_heights.Sum(), 1);
         Invalidate();
     }
@@ -98,7 +108,7 @@ internal sealed class InfoTable : Control, IReflow
         g.Clear(BackColor);
         var y = 0;
         var dot = LogicalToDeviceUnits(8);
-        var valueX = LabelWidth + LogicalToDeviceUnits(18);
+        var valueX = ValueX;
         using var line = new Pen(Theme.Border);
         for (var i = 0; i < _rows.Count && i < _heights.Length; i++)
         {
@@ -106,8 +116,12 @@ internal sealed class InfoTable : Control, IReflow
             var h = _heights[i];
             TextRenderer.DrawText(g, row.Label, Theme.Body, new Rectangle(0, y + RowPadding, LabelWidth, h), Theme.Muted, TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.EndEllipsis);
             var lineHeight = TextRenderer.MeasureText("Ag", Font).Height;
-            Theme.Dot(g, new PointF(LabelWidth + (dot / 2f) + 2, y + RowPadding + (lineHeight / 2f)), dot, Theme.ToneColor(row.Tone));
-            TextRenderer.DrawText(g, row.Value, Font, new Rectangle(valueX, y + RowPadding, Width - valueX, h), Theme.Text, TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak);
+            if (ShowDots)
+            {
+                Theme.Dot(g, new PointF(LabelWidth + (dot / 2f) + 2, y + RowPadding + (lineHeight / 2f)), dot, Theme.ToneColor(row.Tone));
+            }
+
+            TextRenderer.DrawText(g, row.Value, ValueFont ?? Font, new Rectangle(valueX, y + RowPadding, Width - valueX, h), Theme.Text, TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak);
             y += h;
             if (i < _rows.Count - 1)
             {
@@ -463,6 +477,11 @@ internal abstract class Page : Panel
 
     /// <summary>The page shows fresh data (called when it is shown and when the host changes).</summary>
     public abstract void Refresh(IDesktopHost host);
+
+    /// <summary>The owner left the page (another page, or the window hidden): stop anything it offered (M1.9).</summary>
+    public virtual void LeavePage()
+    {
+    }
 
     /// <summary>Adds a control below the previous ones, with a gap after it.</summary>
     protected T Add<T>(T control, int gap = 12)

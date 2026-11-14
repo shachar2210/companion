@@ -10,6 +10,9 @@ namespace Companion.Desktop;
 internal interface INavigator
 {
     void Navigate(PageKind page);
+
+    /// <summary>Runs the Trusted HTTPS part of the setup from Settings (M1.9), then comes back to Manage connection.</summary>
+    void ShowTrustedSetup();
 }
 
 internal enum PageKind
@@ -19,6 +22,12 @@ internal enum PageKind
     Devices,
     Settings,
     Activity,
+
+    /// <summary>Settings › Connection › Manage connection (M1.9); not in the rail.</summary>
+    Connection,
+
+    /// <summary>Manage connection › Install on an iPhone (Local HTTPS, M1.9); not in the rail.</summary>
+    InstallCertificate,
 }
 
 /// <summary>Overview (M1.7): running or not, the network, the phone, HTTPS, and only what needs attention.</summary>
@@ -118,6 +127,9 @@ internal sealed class OverviewPage : Page
                 break;
             case OverviewAction.Pair:
                 _navigator.Navigate(PageKind.Pair);
+                break;
+            case OverviewAction.ManageConnection:
+                _navigator.Navigate(PageKind.Connection);
                 break;
         }
     }
@@ -236,127 +248,6 @@ internal sealed class DevicesPage : Page
         }
 
         Refresh(_host);
-    }
-}
-
-/// <summary>Settings (M1.7): Start with Windows, the secure connection, the network, and a few advanced actions.</summary>
-internal sealed class SettingsPage : Page
-{
-    private readonly IDesktopHost _host;
-    private readonly IWin32Window _owner;
-    private readonly IDialogs _dialogs;
-    private readonly CheckBox _startWithWindows = new() { Text = "Start Companion when I sign in to Windows", AutoSize = true, Font = Theme.Body, ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 6) };
-    private readonly Label _startNote = Ui.Muted();
-    private readonly Label _https = Ui.Text();
-    private readonly Label _httpsNote = Ui.Muted();
-    private readonly FlatButton _renew = new("Renew now");
-    private readonly FlatButton _chooseFiles = new("Use certificate files…");
-    private readonly FlatButton _openFolder = new("Open certificate folder");
-    private readonly Label _network = Ui.Text();
-    private readonly FlatButton _allow = new("Allow this network…", ButtonKind.Primary);
-    private readonly Label _version = Ui.Muted();
-    private bool _updating;
-
-    public SettingsPage(IDesktopHost host, IWin32Window owner, IDialogs dialogs)
-        : base("Settings")
-    {
-        _host = host;
-        _owner = owner;
-        _dialogs = dialogs;
-        _startWithWindows.CheckedChanged += (_, _) =>
-        {
-            if (!_updating)
-            {
-                _host.SetStartWithWindows(_startWithWindows.Checked);
-            }
-        };
-        Add(Section("Start with Windows", _startWithWindows, _startNote));
-
-        _renew.Click += async (_, _) =>
-        {
-            _renew.Enabled = false;
-            _httpsNote.Text = "Renewing… this can take a few minutes.";
-            ReflowAll();
-            _httpsNote.Text = await _host.RenewCertificateAsync();
-            _renew.Enabled = true;
-            ReflowAll();
-        };
-        _chooseFiles.Click += (_, _) =>
-        {
-            if (_host.ChooseCertificateFiles(_owner) is { Length: > 0 } problem)
-            {
-                _dialogs.Inform("Certificate files", problem);
-            }
-        };
-        _openFolder.Click += (_, _) => _host.OpenCertificateFolder();
-        Add(Section("Secure connection (HTTPS)", _https, _httpsNote, Ui.Row(_renew, _chooseFiles, _openFolder)));
-
-        _allow.Click += (_, _) => _host.AllowNetwork();
-        var forget = new FlatButton("Forget allowed networks…", ButtonKind.Danger);
-        forget.Click += (_, _) =>
-        {
-            if (_dialogs.Confirm("Forget allowed networks?", "Phones can't connect until you allow this network again.", "Forget"))
-            {
-                _dialogs.Inform("Networks", _host.ForgetNetworks());
-            }
-        };
-        Add(Section("Network", _network, Ui.Row(_allow, forget)));
-
-        var restart = new FlatButton("Restart Companion");
-        restart.Click += (_, _) => _host.Restart();
-        var data = new FlatButton("Open data folder");
-        data.Click += (_, _) => _host.OpenDataFolder();
-        Add(Section("Advanced", Ui.Muted("Companion keeps its settings, trusted phones and certificate in your Windows profile (%LOCALAPPDATA%\\Companion), encrypted where they are secret. Nothing is kept in the app's own folder."), Ui.Row(restart, data), _version));
-    }
-
-    private static Card Section(string title, params Control[] children)
-    {
-        var heading = Ui.Text(title, Theme.Heading);
-        heading.Margin = new Padding(0, 0, 0, 8);
-        return Ui.CardOf([heading, .. children]);
-    }
-
-    public override void Refresh(IDesktopHost host)
-    {
-        _updating = true;
-        _startWithWindows.Checked = host.Startup == StartupState.On;
-        _updating = false;
-        _startNote.Text = host.Startup switch
-        {
-            StartupState.On => "Companion starts in the notification area after you sign in, without a window.",
-            StartupState.OtherLocation => $"Start with Windows is set for another copy of Companion ({host.StartupOtherPath}). Tick the box to use this one.",
-            _ => "Off: start Companion yourself when you need it.",
-        };
-
-        var status = host.Status;
-        var https = status.Https;
-        _https.Text = https is null
-            ? status.Failure == HostStartFailure.Certificate ? $"Not working: {status.Problem}" : "No certificate is loaded."
-            : https.Expires is { } expires
-                ? $"{https.HostName} · valid until {expires.ToLocalTime().ToString("d MMM yyyy", CultureInfo.InvariantCulture)}"
-                : $"{https.HostName} · no certificate yet";
-        _httpsNote.Text = https switch
-        {
-            { Managed: true, Problem: { } problem } => $"The last renewal failed: {problem}",
-            { Managed: true, RenewsAround: { } renew } => $"Let's Encrypt certificate, renewed automatically around {renew.ToLocalTime().ToString("d MMM", CultureInfo.InvariantCulture)}. Your iPhone keeps its connection when it renews.",
-            { Managed: true } => "Let's Encrypt certificate, renewed automatically.",
-            { Managed: false } => "Certificate files you manage yourself (for example the S1 scripts). Renew them before they expire, then restart Companion.",
-            _ => string.Empty,
-        };
-        _renew.Visible = https?.Managed == true;
-        _openFolder.Visible = https?.Managed != true;
-
-        _network.Text = status switch
-        {
-            { NetworkNeedsApproval: true } => "This PC's network isn't allowed yet, so phones can't connect. Allow it only if it is your own home network.",
-            { NetworkUnidentified: true } => "Windows hadn't identified this PC's network when Companion started, so phones can't connect yet. Companion looks again when the network changes; Restart Companion looks now.",
-            { NetworkName: { } name } => $"Phones may connect on “{name}”. On any other network Companion waits until you allow it.",
-            { LoopbackOnly: true } => "Listening on this PC only.",
-            _ => "Phones may connect only on networks you allow.",
-        };
-        _allow.Visible = status.NetworkNeedsApproval;
-        _version.Text = $"Companion {host.Version}";
-        ReflowAll();
     }
 }
 

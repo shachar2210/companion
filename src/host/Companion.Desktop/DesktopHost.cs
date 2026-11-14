@@ -2,6 +2,7 @@ using System.Windows.Forms;
 using Companion.Core.Pairing;
 using Companion.Host;
 using Companion.Host.Https;
+using Companion.Host.LocalHttps;
 using Companion.Windows.Networking;
 
 namespace Companion.Desktop;
@@ -11,6 +12,28 @@ internal sealed record ActivityEntry(DateTimeOffset At, Tone Tone, string Text);
 
 /// <summary>Whether Windows Firewall lets phones reach Companion on the current network, in plain words.</summary>
 internal sealed record FirewallView(Tone Tone, string Text);
+
+/// <summary>
+/// What is set up for each connection method on this PC, and which one is in use (M1.9). Both can be set up at once;
+/// only the active one is served.
+/// </summary>
+/// <param name="TrustedReady">Trusted HTTPS has a certificate to serve: Companion's own (saved) or the files (both there).</param>
+/// <param name="TrustedName">The dynv6 name of Companion's own certificate; null for certificate files.</param>
+/// <param name="Local">This PC's local certificate, once made.</param>
+/// <param name="LocalProblem">Why the local certificate can't be read, when it can't.</param>
+internal sealed record ConnectionSetup(ConnectionMethod Active, TrustedKind TrustedKind, bool TrustedReady, string? TrustedName, LocalTrustInfo? Local, string? LocalProblem)
+{
+    public bool LocalReady => Local is not null;
+
+    /// <summary>The address phones use with Local HTTPS (null until the certificate is made).</summary>
+    public string? LocalAddress(int port) => Local is { } local ? $"https://{local.HostName}:{port}" : null;
+}
+
+/// <summary>An allowed network, as Settings lists it.</summary>
+internal sealed record AllowedNetworkView(Guid Id, string Name, DateTimeOffset AllowedAt, bool Current);
+
+/// <summary>One line of Settings › Advanced › Technical details: a label and a value (paths, ports: never a secret).</summary>
+internal sealed record TechnicalDetail(string Label, string Value);
 
 /// <summary>
 /// What the window reads and asks for (M1.7). The tray app implements it over the shared host; tests and the
@@ -108,6 +131,45 @@ internal interface IDesktopHost
 
     /// <summary>Opens a web page the owner asked for (dynv6, the CA's terms) in the default browser.</summary>
     void OpenWebPage(Uri page);
+
+    // ---- Connection methods (M1.9)
+
+    /// <summary>What is set up for Trusted and Local HTTPS, and which one is in use.</summary>
+    ConnectionSetup Connection { get; }
+
+    /// <summary>
+    /// Uses the other method, after the owner confirmed in the window, and restarts Companion. Nothing of the other
+    /// method is deleted, so switching back needs nothing set up again. A problem in words, or null.
+    /// </summary>
+    string? SwitchMethod(ConnectionMethod method);
+
+    /// <summary>
+    /// Makes this PC's local certificate, or (<paramref name="replace"/>, confirmed by the owner) a new one for the same
+    /// name. Doesn't switch methods; when Local HTTPS is in use, Companion restarts with the new one. A problem, or null.
+    /// </summary>
+    string? MakeLocalCertificate(bool replace);
+
+    /// <summary>Offers the local root certificate to iPhones for 10 minutes: plain HTTP, one public file, this network only.</summary>
+    Task<CertificateDownloadResult> OpenCertificateDownloadAsync();
+
+    /// <summary>Stops offering it (the owner moved on).</summary>
+    Task CloseCertificateDownloadAsync();
+
+    /// <summary>Saves the local root certificate (public) where the owner chooses, to get it to an iPhone another way. Null when cancelled, else a problem or "".</summary>
+    string? SaveCertificateFile(IWin32Window owner);
+
+    // ---- Networks (M1.9)
+
+    /// <summary>The networks the owner allowed, the current one marked.</summary>
+    IReadOnlyList<AllowedNetworkView> AllowedNetworks { get; }
+
+    /// <summary>Forgets one allowed network (confirmed by the owner); the words for the outcome.</summary>
+    string ForgetNetwork(Guid networkId);
+
+    // ---- Advanced (M1.9)
+
+    /// <summary>Paths, address and certificate source for Settings › Advanced (only when the owner opens them).</summary>
+    IReadOnlyList<TechnicalDetail> TechnicalDetails { get; }
 }
 
 internal static class FirewallWords
