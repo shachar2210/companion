@@ -6,6 +6,7 @@ Companion works today, start from the [README](../../README.md).
 
 | Document | Date | What it covers |
 |---|---|---|
+| [M2.0 report](m2.0-report.md) | 2026-11-15 | Release readiness: what changed, the tests, the release candidate and its verification, the plan to publish |
 | [M2.0 audit](m2.0-audit.md) | 2026-11-14 | Release-readiness review: security, both HTTPS methods, packaging, the Git history; the remediation plan |
 | [M1.9 report](m1.9-report.md) | 2026-11-14 | Two connection methods, Local HTTPS, simpler Settings; the first real-iPhone test of Local HTTPS |
 | [M1.8 report](m1.8-report.md) | 2026-11-11 | Reliability review: stopping, restarting, network changes; a manual checklist |
