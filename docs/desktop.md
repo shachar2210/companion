@@ -51,9 +51,11 @@ npm.cmd run package:release      # other PCs: dist\release\Companion-<version>-w
    - the network;
    - the name pointing at this PC (including a DNS-filter warning);
    - Windows Firewall, read-only.
-5. **Pair your iPhone:** the QR code and typed code. You approve the request; the setup moves on when the phone
-   connects.
-6. **You're all set:** tips (Add to Home Screen; the notification area), and **Start Companion when I sign in**
+5. **Put Companion on your iPhone (M1.9):** an *Open Companion* code (the page only, no pairing token) and the steps to
+   add it to the Home Screen. (Local HTTPS first has *Trust this PC on your iPhone*.)
+6. **Pair your iPhone:** from inside the Home Screen app (Scan QR code, or Enter code). You approve the request; the
+   setup moves on when the phone connects. Safari works too: it offers *Use in Safari instead*.
+7. **You're all set:** tips (open Companion from the Home Screen; the notification area), and **Start Companion when I sign in**
    (unticked).
 
 **Resuming:** each step checks what is really there (an allowed network, a working certificate, a paired

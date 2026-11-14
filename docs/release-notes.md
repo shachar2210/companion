@@ -21,6 +21,11 @@ Local HTTPS hasn't been tested on a real iPhone yet.
 - **Allowed networks** are listed (Settings › Network › Manage allowed networks), and each can be forgotten on its own.
 - **The first-run setup** asks how to connect: Trusted HTTPS (recommended, preselected) or Local HTTPS (experimental).
 - **The iPhone's "Can't connect?" list** gives advice that fits a `.local` address (no DNS advice there).
+- **Pair from the Home Screen app** (after the real-iPhone test): the setup first shows a code that only opens Companion,
+  with the steps to add it to the Home Screen, then the pairing code for the app's Scan QR code. In Safari an unpaired
+  iPhone sees *Add Companion to your Home Screen*; a scanned pairing code waits, unused, until *Use in Safari instead*.
+  Safari and the Home Screen app keep separate pairings and settings on iOS, so this avoids pairing twice.
+- **Getting ready's Windows Firewall row** turns green by itself after you allow Companion.
 
 ### Unchanged on purpose
 

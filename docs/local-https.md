@@ -2,9 +2,11 @@
 
 Date: 2026-11-14. Branch `m1.9-dual-https`.
 
-**Status: experimental proof of concept.** It is built, and tested automatically: unit and integration tests with
-fakes, a dry-run host on loopback, and headless Chrome. **It has not been tested on a real iPhone.** Don't describe it
-as supported or production-ready until the [real-iPhone checklist](#9-real-iphone-acceptance-checklist) has passed.
+**Status: experimental.** Tested automatically (unit and integration tests with fakes, a dry-run host on loopback,
+headless Chrome) and, on 2026-11-14, **the first setup passed on the owner's iPhone**: the certificate download,
+installing it, full trust, Safari over `https://companion-….local`, pairing and use ([m1.9-report.md §11](m1.9-report.md#11-the-real-iphone-test-owner-2026-11-14)).
+The rest of the [real-iPhone checklist](#9-real-iphone-acceptance-checklist) is unverified; don't describe it as
+supported or production-ready before it passes.
 Trusted HTTPS (dynv6 + Let's Encrypt) stays the recommended method and the first-run setup's default.
 
 ## 1. Two ways to a secure address
@@ -21,7 +23,7 @@ security checks and features. One is used at a time.
 | Address | `https://pc-xxxxxxxxxx.dynv6.net:47615` | `https://companion-xxxxxx.local:47615` |
 | Name lookup | Public DNS (some routers filter private answers) | The Wi-Fi itself (mDNS), answered by Companion |
 | Renewal | Automatic, every ~2 months | None: after ~2 years a new certificate, installed again on each iPhone |
-| Verified on a real iPhone | Yes (S1, M1.7) | **No** |
+| Verified on a real iPhone | Yes (S1, M1.7) | First setup, Safari and pairing (2026-11-14); the rest not yet |
 
 Neither is "safer" in general: Trusted HTTPS puts dynv6 and anyone with the token in the trust chain; Local HTTPS asks
 the owner to add a trusted root to the iPhone. Their risks are different and are both described below.
@@ -155,9 +157,12 @@ Once per iPhone, on the same Wi-Fi as the PC:
    Tap *Companion on <PC> (<date>)*, *More Details*, the certificate, and compare its **SHA-256** with the fingerprint
    on the PC. Install it only if every pair matches.
 3. **Trust it:** Settings › General › About › Certificate Trust Settings: turn it on, confirm.
-4. **Pair:** open the pairing QR code as usual. If Safari ever says *This Connection Is Not Private* for Companion,
-   don't continue: the certificate isn't trusted (yet), or it was replaced. Repeat 1 to 3.
-5. **Home Screen:** Share › Add to Home Screen, as with Trusted HTTPS.
+4. **Home Screen (M1.9 polish):** scan the PC's *Open Companion* code (it opens the page, it doesn't pair), then in
+   Safari Share (behind ⋯ on iOS 26), *Add to Home Screen*, *Add*. If Safari ever says *This Connection Is Not
+   Private* for Companion, don't continue: the certificate isn't trusted (yet), or it was replaced. Repeat 1 to 3.
+5. **Pair from the Home Screen app:** open Companion from the Home Screen, tap *Scan QR code* (or *Enter code*), and
+   approve on the PC. The Home Screen app keeps its own pairing and settings, separate from Safari's. Safari alone
+   works too: *Use in Safari instead* on the card Safari shows.
 
 ## 6. Expiry, renewal, recovery and backup
 
@@ -200,11 +205,11 @@ Evidence levels: **automated** (this PC, no iPhone), **expected** (documented pl
 
 | Item | What is known | Status |
 |---|---|---|
-| Safari trusting the root | Documented: profile + Certificate Trust Settings; certificates follow Apple's rules for user-added roots (tested) | Expected; **unverified** |
-| The trust switch exists | iOS 18 reports of the switch missing for some private roots (Apple developer forums, thread 764673) | **Risk; unverified** |
+| Safari trusting the root | Profile + Certificate Trust Settings; certificates follow Apple's rules for user-added roots | **Passed** on the owner's iPhone (2026-11-14) |
+| The trust switch exists | It did on the owner's iPhone; iOS 18 reports of it missing for some private roots (Apple developer forums, thread 764673) | **Passed once**; a risk on other devices |
 | Profile download from an `http://` link opened by the Camera | Safari offers `application/x-x509-ca-cert` as a profile | Expected; **unverified** |
-| `.local` resolution by Safari | iOS resolves `.local` with mDNS; Companion's answers are RFC 6762 and unit-tested; the socket was tested on loopback only | Expected; **unverified** on a real Wi-Fi |
-| HTTPS, WSS, pairing, sign-in | The full browser check passes in headless Chrome over Local HTTPS (pinned key, see below); .NET tests over WSS | Automated (Chromium); **unverified** in WebKit |
+| `.local` resolution by Safari | Companion's own mDNS answer | **Passed** on the owner's home Wi-Fi; other networks unverified |
+| HTTPS, WSS, pairing, use in Safari | Browser check in Chrome, .NET tests; the owner's iPhone | **Passed** on the owner's iPhone (features one by one not reported) |
 | Touchpad, keyboard, Actions, text transfer | Same browser check: all pass | Automated (Chromium); **unverified** on iPhone |
 | Service worker, Home Screen app shell | Registered and served the offline shell in Chrome | Automated (Chromium); **unverified** in WebKit with a user-trusted root |
 | Camera (in-app QR scanner), clipboard | Need a secure context, which a trusted root gives | Expected; **unverified** |
@@ -234,11 +239,15 @@ second Windows user or a test PC if possible. iPhone on the same home Wi-Fi. Wri
       can be turned on. If it isn't there, stop and note the iOS version (known iOS 18 issue).
 - [ ] Tamper test (optional): scan an old or another PC's certificate link: the fingerprint must differ.
 
-**B. Safari and pairing**
-- [ ] Open the pairing QR code: Safari opens `https://companion-xxxxxx.local:47615` **with no certificate warning**;
-      the status bar shows the HTTPS lock, not DEV · HTTP.
+**B. Safari, the Home Screen app and pairing** (the order of the M1.9 polish)
+- [ ] Scan the *Open Companion* code: Safari opens `https://companion-xxxxxx.local:<port>` **with no certificate
+      warning** and shows *Add Companion to your Home Screen* (no pairing yet); the status bar shows the HTTPS lock.
 - [ ] Before trusting (or with trust turned off): Safari shows *This Connection Is Not Private*. Don't continue; note it.
-- [ ] Pair with the QR code and with the typed code; approve on the PC; the confirmation codes match.
+- [ ] Follow the card's three steps; the Home Screen icon opens Companion full screen, unpaired, with *Scan QR code*
+      and *Enter code*. Note whether the camera prompt appears and the scanner works there.
+- [ ] Pair from the Home Screen app with the PC's pairing code; approve on the PC; the confirmation codes match.
+- [ ] Scan the PC's *pairing* code with the Camera instead: Safari shows the card saying the scanned code wasn't used,
+      and the PC shows no request until *Use in Safari instead*.
 
 **C. Features**
 - [ ] Touchpad, gestures, pinch zoom: as with Trusted HTTPS.
@@ -270,9 +279,10 @@ second Windows user or a test PC if possible. iPhone on the same home Wi-Fi. Wri
 
 ## 10. Blockers before offering Local HTTPS as supported
 
-1. **The real-iPhone checklist (§9) hasn't been run.** Everything above iOS is unverified on a device.
-2. **The trust switch may be missing** on some iOS versions for private roots (iOS 18 reports). If confirmed, Local
-   HTTPS can't work on those iPhones at all.
+1. **The rest of the real-iPhone checklist (§9).** The first setup passed (2026-11-14); features one by one, the Home
+   Screen app, network changes and replacing the certificate are unverified.
+2. **The trust switch may be missing** on some iOS versions for private roots (iOS 18 reports). It was there on the
+   owner's iPhone; one device isn't all of them.
 3. **WebKit specifics are unproven:** the service worker and Home Screen app on a `.local` origin trusted through a
    user root; the camera and clipboard there.
 4. **mDNS on real networks** (port sharing with Windows, the firewall rule for UDP, multicast across the Wi-Fi) is

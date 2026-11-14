@@ -266,6 +266,18 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
 - Settings (M1.9): General, Connection, Network, Advanced. Each shows one line when all is well; details, paths and
   certificate data only on request (or when something needs the owner). Manage connection and Install on your iPhone
   are pages of Settings (not in the rail). Allowed networks are listed and forgotten one at a time (confirmed).
+- Onboarding order (M1.9 polish, `docs/m1.9-report.md` §12): Safari and the Home Screen app keep separate storage on
+  iOS, so the phone pairs from the Home Screen app.
+  - **Three codes, three labels:** the certificate (Local HTTPS), *Open Companion* (the page only: never a token, see
+    `OpenAppPanel`), and the pairing code. Only the pairing code carries a token; approval on the PC stays mandatory.
+  - **Safari:** an unpaired iPhone or iPad in a browser over HTTPS (`homeScreenFirst`) shows *Add Companion to your
+    Home Screen*. A pairing link that opened the page is held, never sent, until the owner taps *Use in Safari
+    instead*. Paired pages, the Home Screen app, other devices and the development transport are unchanged.
+  - **Words:** never say Safari's pairing or settings move to the Home Screen app, or that it reconnects by itself,
+    unless that is built and verified.
+  - **The setup's firewall row** is re-read every 2 s only while Getting ready shows and isn't green; no other timer.
+- Test copies (`--state-dir`, `--port`: `DesktopLaunch.MayChangeStartup` false) use only their own folder's
+  certificate files and token, and show Start with Windows as unavailable; they never write or delete the Run entry.
 - Release (M1.7): the version is `<Version>` in `Directory.Build.props` (0.1.0-alpha.4 on the M1.9 branch, not
   packaged; 0.1.0-alpha.3 is packaged from `c684646`, 0.1.0-alpha.2 is the earlier private Alpha's ZIP;
   never reuse a version for different contents). Packages go to `dist/release`, never `dist/companion`.

@@ -647,6 +647,14 @@ this branch's build, not your permanent installation, ideally on a second Window
 - [ ] *Manage allowed networks*: your home network, marked "this network". Don't forget it unless you mean to.
 - [ ] Your existing installation: no setup appears, the address and phones are unchanged after updating.
 
+**Onboarding (M1.9 polish), with a test copy:**
+- [ ] Getting ready: answer Windows Firewall's prompt; the Windows Firewall row turns green by itself within a few
+      seconds (no Back and Continue).
+- [ ] Put Companion on your iPhone: the *Open Companion* code opens the page in Safari without pairing; the Home Screen
+      card's steps match what Safari shows on your iOS version (Share, or ⋯ then Share).
+- [ ] Pair from the Home Screen app; its preferences then stay with it.
+- [ ] In the test copy, Start with Windows is greyed out with a short note (no dialog).
+
 ## 9. Known limits (expected, not failures)
 
 Development transport: unencrypted HTTP, pairing lost when the host restarts, no text transfer and no
