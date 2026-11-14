@@ -10,9 +10,15 @@ import { extname, join, relative, sep } from 'node:path'
 /** Files every release must have (relative to the release folder). */
 export const required = ['Companion.exe', 'README.txt', 'ALPHA-TEST-CHECKLIST.txt', 'THIRD-PARTY-NOTICES.txt', join('wwwroot', 'index.html'), join('wwwroot', 'manifest.webmanifest')]
 
+/**
+ * The developer console host (M2.0). Companion.exe loads Companion.Host.dll and never these three files, and a
+ * tester must not be able to start the wrong program. package-release.mjs removes them; this refuses them.
+ */
+export const developerTools = ['companion.host.exe', 'companion.host.runtimeconfig.json', 'companion.host.deps.json']
+
 /** File extensions and names that must never ship. */
 const forbiddenExtensions = new Set(['.pem', '.key', '.pfx', '.p12', '.crt', '.cer', '.dpapi', '.pdb', '.log', '.env', '.unreadable', '.tmp'])
-const forbiddenNames = new Set(['desktop.json', 'renewal.json', 'desktop-errors.log'])
+const forbiddenNames = new Set(['desktop.json', 'renewal.json', 'desktop-errors.log', ...developerTools])
 
 /** Text that must never appear in a shipped file. Checked as UTF-8 and UTF-16, so binaries are covered too. */
 export const defaultForbiddenText = [

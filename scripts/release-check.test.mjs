@@ -52,6 +52,22 @@ test('keys, certificates, DPAPI files, settings and logs never ship', () => {
   }
 })
 
+test('the developer console host never ships; the library the app loads does (M2.0)', () => {
+  const dir = release()
+  try {
+    writeFileSync(join(dir, 'Companion.Host.dll'), Buffer.from('MZ the host, loaded by Companion.exe'))
+    assert.deepEqual(checkRelease(dir), [])
+    for (const name of ['Companion.Host.exe', 'Companion.Host.runtimeconfig.json', 'Companion.Host.deps.json']) writeFileSync(join(dir, name), 'x')
+    assert.deepEqual(checkRelease(dir).sort(), [
+      'must not ship: Companion.Host.deps.json',
+      'must not ship: Companion.Host.exe',
+      'must not ship: Companion.Host.runtimeconfig.json',
+    ])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('a real dynv6 name is found inside binaries; the app’s own examples and the bare suffix are fine', () => {
   const dir = release()
   try {

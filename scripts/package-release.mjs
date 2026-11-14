@@ -1,7 +1,9 @@
 // Builds the portable release ZIP for other Windows PCs (M1.7): Companion-<version>-win-x64.zip.
 //
-// Usage: npm run package:release [-- --out <dir>]
+// Usage: npm run package:release [-- --out <dir>] [-- --allow-dirty]
 //   Default: dist/release (ignored by Git). Never dist/companion, where a copy may be running.
+//   The working tree must be committed, so the build named in the ZIP is the commit it was built from (M2.0).
+//   --allow-dirty packages anyway and names the build "<commit>-dirty": for trying the script, never for sharing.
 //
 // Steps: publish the self-contained app with the phone's web app (publish-desktop.mjs, deterministic build),
 // add README.txt, the Alpha tester's checklist and the third-party notices, check the folder (release-check.mjs: no keys, certificates,
@@ -12,7 +14,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync,
 import { homedir, userInfo } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { root } from './dotnet.mjs'
-import { checkRelease } from './release-check.mjs'
+import { checkRelease, developerTools } from './release-check.mjs'
 
 const arg = (name) => {
   const i = process.argv.indexOf(name)
@@ -33,6 +35,22 @@ const run = (command, args, options = {}) => {
   if (result.status !== 0) process.exit(result.status ?? 1)
 }
 
+// The build's identity: the commit, and nothing but the commit. Modified or new files (ignored ones don't count)
+// would make the ZIP name a commit it wasn't built from.
+const git = (...args) => spawnSync('git', args, { cwd: root, encoding: 'utf8' })
+const head = git('rev-parse', '--short', 'HEAD').stdout.trim()
+const changes = git('status', '--porcelain').stdout.split(/\r?\n/).filter((line) => line.trim() !== '')
+const allowDirty = process.argv.includes('--allow-dirty')
+if (!head) throw new Error('not a Git repository: the release names the commit it was built from')
+if (changes.length > 0 && !allowDirty) {
+  console.error(`The working tree has ${changes.length} uncommitted change(s):`)
+  for (const change of changes.slice(0, 10)) console.error(`  ${change}`)
+  console.error('Commit them first, so the release names the commit it was built from (or pass --allow-dirty to try the script).')
+  process.exit(1)
+}
+
+const commit = changes.length > 0 ? `${head}-dirty` : head
+
 rmSync(folder, { recursive: true, force: true })
 rmSync(zip, { force: true })
 mkdirSync(out, { recursive: true })
@@ -40,8 +58,12 @@ mkdirSync(out, { recursive: true })
 // 1. The app (self-contained, deterministic paths, English resources only) and the phone's web app.
 run(process.execPath, [join(root, 'scripts', 'publish-desktop.mjs'), '--out', folder, '--release'])
 
+// The developer console host comes along with the project reference; the app never uses these files.
+for (const name of readdirSync(folder)) {
+  if (developerTools.includes(name.toLowerCase())) rmSync(join(folder, name))
+}
+
 // 2. README.txt, the Alpha tester's checklist and the notices.
-const commit = spawnSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim() || 'unknown'
 for (const file of ['README.txt', 'ALPHA-TEST-CHECKLIST.txt']) {
   writeFileSync(join(folder, file), readFileSync(join(root, 'docs', 'release', file), 'utf8')
     .replaceAll('{{VERSION}}', version)

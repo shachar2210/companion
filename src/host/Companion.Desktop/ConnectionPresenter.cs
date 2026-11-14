@@ -149,7 +149,7 @@ internal static class ConnectionPresenter
             actions);
     }
 
-    /// <summary>Local HTTPS on the Manage connection page: always marked experimental until a real iPhone has passed the checklist.</summary>
+    /// <summary>Local HTTPS on the Manage connection page: marked experimental: it has worked on one real iPhone (M1.9), and a network change, a replaced certificate and expiry are still untried there.</summary>
     public static MethodCard Local(ConnectionSetup setup, CultureInfo? culture = null)
     {
         culture ??= CultureInfo.InvariantCulture;
@@ -175,7 +175,7 @@ internal static class ConnectionPresenter
             [
                 "On each iPhone you install it and turn on full trust for it in Settings (a few minutes, once). You can remove it there at any time.",
                 "Works only on your home Wi-Fi, by this PC's local name. No renewals: after about two years you make a new one and install it again.",
-                "Not yet tested on a real iPhone: it may not work there.",
+                "Tested on one iPhone so far: yours may behave differently.",
             ],
             state,
             inUse,

@@ -319,7 +319,7 @@ internal sealed class SetupPage : Page
 
     /// <summary>
     /// The two ways to a secure address, with what each asks of the owner. Trusted HTTPS is preselected (recommended,
-    /// proven on a real iPhone); Local HTTPS is marked experimental until a real iPhone has passed its checklist.
+    /// proven on a real iPhone); Local HTTPS is marked experimental: it has worked on one real iPhone so far.
     /// </summary>
     private void BuildMethodChoice()
     {
@@ -807,7 +807,7 @@ internal sealed class SetupPage : Page
 
     private void BuildPair()
     {
-        Add(Ui.Text("In Companion on your iPhone (from the Home Screen), tap Scan QR code and scan this code, or tap Enter code. Then approve the request here.", color: Theme.Muted), gap: 8);
+        Add(Ui.Text("Open Companion from your iPhone's Home Screen. When its request appears here, compare the code and approve it.", color: Theme.Muted), gap: 8);
         _pairing = Add(new PairingPanel(_host));
         _pairing.Approved += _ =>
         {

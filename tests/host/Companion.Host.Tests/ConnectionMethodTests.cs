@@ -230,14 +230,14 @@ public sealed class ConnectionPresenterTests
         new(Local.HostName, expires ?? Local.Expires, Managed: false, Problem: problem, Local: Local with { Expires = expires ?? Local.Expires });
 
     [Fact]
-    public void Trusted_is_recommended_and_local_is_always_marked_experimental_and_unproven_on_a_real_iPhone()
+    public void Trusted_is_recommended_and_local_is_marked_experimental_and_says_how_far_it_was_tested()
     {
         var trusted = ConnectionPresenter.Trusted(Setup(ConnectionMethod.Trusted));
         var local = ConnectionPresenter.Local(Setup(ConnectionMethod.Local));
 
         Assert.Equal(("Recommended", true), (trusted.Tag, trusted.InUse));
         Assert.Equal(("Experimental", true), (local.Tag, local.InUse));
-        Assert.Contains(local.Tradeoffs, t => t.Contains("Not yet tested on a real iPhone", StringComparison.Ordinal));
+        Assert.Contains(local.Tradeoffs, t => t.Contains("Tested on one iPhone so far", StringComparison.Ordinal));
         Assert.Contains(local.Tradeoffs, t => t.Contains("full trust", StringComparison.Ordinal));
         Assert.Contains(trusted.Tradeoffs, t => t.Contains("dynv6 account", StringComparison.Ordinal));
         Assert.Contains(trusted.Tradeoffs, t => t.Contains("Nothing to install", StringComparison.Ordinal));
@@ -488,7 +488,7 @@ public sealed class SettingsWindowTests
             Click(window, "Continue");
 
             Assert.Contains("NewPairingCode", host.Calls);
-            Assert.Contains(AllText(window), t => t.StartsWith("In Companion on your iPhone (from the Home Screen), tap Scan QR code", StringComparison.Ordinal));
+            Assert.Contains(AllText(window), t => t.StartsWith("Open Companion from your iPhone's Home Screen.", StringComparison.Ordinal));
             Assert.Contains(AllText(window), t => t.StartsWith("In Companion on your iPhone, tap Scan QR code", StringComparison.Ordinal)); // The panel beside the code.
 
             // Even given a pairing link, the panel shows the page alone.
