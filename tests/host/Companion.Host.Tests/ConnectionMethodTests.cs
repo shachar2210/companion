@@ -59,10 +59,34 @@ public sealed class ConnectionSettingsTests : IDisposable
         Assert.Null(problem);
         Assert.Equal((ConnectionMethod.Trusted, TrustedKind.Files), (settings.Method, settings.Trusted));
         var options = new DesktopLaunch(false, null).RuntimeOptions(settings, _folder);
-        Assert.Equal(Path.Combine(DesktopSettings.DefaultCertificateFolder, "fullchain.pem"), options.CertificatePath);
+        Assert.Equal(Path.Combine(_folder, "S1", "cert", "fullchain.pem"), options.CertificatePath);
         Assert.Null(options.Managed);
         Assert.Null(options.Local);
         Assert.False(DesktopSettings.Exists(_folder)); // Reading never creates the file.
+
+        // The owner's normal folder keeps exactly the M1.6 paths (computed here, never read from the real folder).
+        var normal = DesktopSettings.DefaultsFor(DesktopSettings.DefaultStateDirectory);
+        Assert.Equal((Path.Combine(DesktopSettings.DefaultCertificateFolder, "fullchain.pem"), Path.Combine(DesktopSettings.DefaultCertificateFolder, "key.pem")), (normal.CertificatePath, normal.KeyPath));
+        Assert.Equal(HostCommandLine.DnsTokenPath, new DesktopLaunch(false, null).RuntimeOptions(normal, DesktopSettings.DefaultStateDirectory).DnsTokenPath);
+    }
+
+    [Fact]
+    public void A_copy_with_its_own_state_folder_never_uses_the_owners_certificate_token_or_startup_entry()
+    {
+        // A test copy beside the owner's installation (M1.9 real-iPhone test): its own folder, its own defaults.
+        Assert.True(DesktopLaunch.TryParse(["--state-dir", _folder, "--port", "47625"], out var launch, out _));
+        var settings = DesktopSettings.Load(_folder, out _);
+        var options = launch.RuntimeOptions(settings, _folder);
+
+        Assert.StartsWith(_folder, options.CertificatePath!, StringComparison.OrdinalIgnoreCase);
+        Assert.StartsWith(_folder, options.KeyPath!, StringComparison.OrdinalIgnoreCase);
+        Assert.StartsWith(_folder, options.DnsTokenPath, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(47625, options.Port);
+        Assert.Equal(InstallState.Fresh, SetupFlow.Classify(settings, DesktopSettings.Exists(_folder), File.Exists(options.CertificatePath) && File.Exists(options.KeyPath), false)); // The setup, not the owner's certificate.
+        Assert.False(launch.MayChangeStartup); // Never writes or deletes the owner's Run entry.
+        Assert.True(new DesktopLaunch(false, null).MayChangeStartup);
+        Assert.True(DesktopLaunch.TryParse(["--background"], out var normal, out _));
+        Assert.True(normal.MayChangeStartup);
     }
 
     [Fact]

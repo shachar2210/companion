@@ -411,6 +411,13 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
 
     public void SetStartWithWindows(bool on)
     {
+        if (!_launch.MayChangeStartup)
+        {
+            ThemedDialog.Inform(_window, "Start with Windows", "This copy of Companion was started with developer options (its own port or data folder), so it never changes Start with Windows. Your normal Companion's setting stays as it is.");
+            _window?.ShowStatus();
+            return;
+        }
+
         var problem = on ? _startup.Enable(_exePath) : _startup.Disable();
         if (problem is not null)
         {

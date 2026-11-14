@@ -70,6 +70,17 @@ internal sealed record DesktopSettings
         ? this with { Https = LocalHttps }
         : this with { Https = Trusted == TrustedKind.Managed ? ManagedHttps : null };
 
+    /// <summary>
+    /// The defaults for a state folder (M1.9): the S1 certificate files inside that folder. For the normal folder
+    /// (<c>%LOCALAPPDATA%\Companion</c>) these are the paths M1.6 used; a copy started with its own <c>--state-dir</c> (a
+    /// test copy) never falls back to the owner's real certificate files.
+    /// </summary>
+    public static DesktopSettings DefaultsFor(string directory) => new()
+    {
+        CertificatePath = Path.Combine(directory, "S1", "cert", "fullchain.pem"),
+        KeyPath = Path.Combine(directory, "S1", "cert", "key.pem"),
+    };
+
     /// <summary>Whether a settings file exists in <paramref name="directory"/> (an M1.6 or later installation).</summary>
     public static bool Exists(string directory) => File.Exists(Path.Combine(directory, FileName));
 
@@ -80,13 +91,13 @@ internal sealed record DesktopSettings
         var path = Path.Combine(directory, FileName);
         try
         {
+            var defaults = DefaultsFor(directory);
             if (!File.Exists(path))
             {
-                return new DesktopSettings();
+                return defaults;
             }
 
-            var loaded = JsonSerializer.Deserialize(File.ReadAllText(path), DesktopSettingsJson.Default.DesktopSettings) ?? new DesktopSettings();
-            var defaults = new DesktopSettings();
+            var loaded = JsonSerializer.Deserialize(File.ReadAllText(path), DesktopSettingsJson.Default.DesktopSettings) ?? defaults;
             var port = loaded.Port is > 0 and <= 65535 ? loaded.Port : defaults.Port;
             var address = loaded.Address is { } a && IPAddress.TryParse(a, out _) ? a : null;
             if (loaded.Port != port || loaded.Address != address)
@@ -105,7 +116,7 @@ internal sealed record DesktopSettings
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             problem = $"{path} couldn't be read ({ex.GetType().Name}); using the defaults";
-            return new DesktopSettings();
+            return DefaultsFor(directory);
         }
     }
 
@@ -167,6 +178,12 @@ internal sealed record DesktopLaunch(bool Background, HostCommandLine? Overrides
     /// <summary>Developers: get certificates from Let's Encrypt's staging CA (not trusted by phones) to test the setup.</summary>
     public const string StagingFlag = "--acme-staging";
 
+    /// <summary>
+    /// Only a normal launch may change Start with Windows (M1.9). A copy started with developer options (its own port or
+    /// state folder, e.g. a test copy beside the owner's installation) must never rewrite or delete the owner's Run entry.
+    /// </summary>
+    public bool MayChangeStartup => Overrides is null;
+
     public static bool TryParse(IReadOnlyList<string> args, out DesktopLaunch launch, out string? error)
     {
         var background = args.Contains(BackgroundFlag, StringComparer.OrdinalIgnoreCase);
@@ -227,6 +244,9 @@ internal sealed record DesktopLaunch(bool Background, HostCommandLine? Overrides
             Diagnostics = o?.Diagnostics == true,
             KeyboardLab = o?.KeyboardLab,
             NoDnsUpdate = o?.NoDnsUpdate == true,
+
+            // The S1 token of this state folder: a copy with its own --state-dir never uses the owner's real token.
+            DnsTokenPath = Path.Combine(stateDirectory, "S1", "dynv6-token.dpapi"),
         };
     }
 }
