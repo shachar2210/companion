@@ -1,6 +1,6 @@
 # Keyboard mode: one row and a palette (after M1.7)
 
-Date: 2026-11-07. Branch `keyboard-ux-refinement`, from `m1.7-first-run-release` (`8a37889`). Phone app only:
+Date: 2026-11-07. Branch `keyboard-ux-refinement`, from `m1.7-first-run-release` (`4dd5ddb`). Phone app only:
 no protocol, host, pairing or desktop change.
 
 ## What changed

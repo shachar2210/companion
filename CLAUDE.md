@@ -287,12 +287,16 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   Each `--state-dir` is its own single instance (`SingleInstance.NameFor`, M2.0), so a second test copy or a
   verification run never wakes or blocks one that is running; options without `--state-dir` share one name.
 - Release (M1.7, M2.0): the version is `<Version>` in `Directory.Build.props` (0.1.0-alpha.4: the M2.0 release
-  candidate; 0.1.0-alpha.3 is packaged from `c684646`, 0.1.0-alpha.2 is the earlier private Alpha's ZIP;
+  candidate; 0.1.0-alpha.3 is packaged from `6831dcb`, whose ZIP names its id from before the history rewrite, 0.1.0-alpha.2 is the earlier private Alpha's ZIP;
   never reuse a version for different contents). Packages go to `dist/release`, never `dist/companion`.
   `package-release.mjs` packages only a committed working tree (the ZIP names its commit) and removes the developer
   console host (`Companion.Host.exe`), which `release-check.mjs` refuses.
   `release-check.mjs` refuses any `<label>.dynv6.net` that isn't one of its listed examples. Never commit or ship personal details (the owner's dynv6 name or zone id, user paths,
-  e-mail); `docs/release-checklist.md` lists what the owner still decides (license, commit e-mail).
+  e-mail); `docs/release-checklist.md` lists what the owner still decides (license).
+- History (2026-11-15): rewritten once, before the first upload, to remove personal details; every commit id
+  changed (old ids: `docs/release-notes.md`). Commits use the owner's GitHub noreply address, set in this
+  repository's own Git config; a local `pre-push` hook refuses any other address. Never rewrite history again,
+  and never push or fetch the pre-rewrite backup into this repository, without the owner's explicit approval.
 
 ## Testing on this machine
 

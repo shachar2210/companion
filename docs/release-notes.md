@@ -1,9 +1,19 @@
 # Release notes
 
+**Commit ids changed on 2026-11-15.** The history was rewritten once, before the first upload, to remove personal
+details from old commits (the [M2.0 report, §11](reports/m2.0-report.md#11-the-history-privacy-rewrite-2026-11-15)).
+The source of every commit is otherwise the same. ZIPs built before that date name the old id in their `README.txt`:
+
+| ZIP | Old id in its `README.txt` | The same commit now |
+|---|---|---|
+| 0.1.0-alpha.2 | `229c4e3` | `ad7c75e` |
+| 0.1.0-alpha.3 | `c684646` | `6831dcb` |
+| 0.1.0-alpha.4, first candidate (replaced, never shared) | `50e3aa2` | `a0fdf29` |
+
 ## 0.1.0-alpha.4: two ways to connect, simpler Settings (release candidate, 2026-11-14)
 
 M1.9 ([report](reports/m1.9-report.md)) and the M2.0 release preparation ([audit](reports/m2.0-audit.md)), from alpha.3
-(`c684646`). The ZIP's `README.txt` names the commit it was built from. Not sent to anyone yet.
+(`6831dcb`). The ZIP's `README.txt` names the commit it was built from. Not sent to anyone yet.
 
 ### Verified on a real iPhone (the developer's, 2026-11-14)
 
@@ -54,7 +64,7 @@ With Local HTTPS, from an isolated test copy:
 Existing installations keep exactly what they had: no migration, no new setup. The protocol, pairing rules, stored
 files (trusted devices, networks, certificates) and the pointer and keyboard behavior are unchanged.
 
-## 0.1.0-alpha.3: reliability (packaged 2026-11-11 from `c684646`)
+## 0.1.0-alpha.3: reliability (packaged 2026-11-11 from `6831dcb`)
 
 The M1.8 review ([m1.8-report.md](reports/m1.8-report.md)), on the `m1.8-reliability-hardening` branch. No new features.
 **alpha.2 testers who finished the setup are affected by the first two items**; an alpha.3 ZIP should replace

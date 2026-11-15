@@ -14,18 +14,15 @@ runs by itself: every step is the owner's. State on 2026-11-14, after M2.0 ([aud
 
   Both are compatible with what Companion ships. `npm run package:release` copies `LICENSE` into the ZIP once it
   exists.
-- [ ] **The commit e-mail.** All commits carry the address from your Git config. In a private repository only
-      collaborators see it.
-  - **Keep it:** nothing to do.
-  - **Hide it from now on:** set GitHub's `…@users.noreply.github.com` address in your Git config, and turn on
-    "Block command line pushes that expose my email" in GitHub's settings.
-  - **Remove it from old commits:** only by rewriting history (section E).
+- [x] **The commit e-mail** (done 2026-11-15): every commit now carries your GitHub noreply address, which is also
+      this repository's own `user.email`. Optional: turn on "Keep my email addresses private" and "Block command
+      line pushes that expose my email" in GitHub's e-mail settings.
 - [ ] **Old builds in `dist/`:** `dist/companion` (2026-11-07) and the alpha.1 to alpha.3 folders and ZIPs. Git
       ignores them; delete what you no longer want.
 
 ## B. Integrate (no merge commits, nothing rewritten)
 
-`main` is at M1.2 (`99bcbc9`). Every later branch, up to `m2.0-release-readiness`, lies on one straight line after it.
+`main` is at M1.2 (`00c165a`; ids changed in the history rewrite of 2026-11-15). Every later branch, up to `m2.0-release-readiness`, lies on one straight line after it.
 
 ```powershell
 git switch main
@@ -41,7 +38,8 @@ git tag -a v0.1.0-alpha.4 <the commit named in the ZIP's README.txt> -m "Compani
 
 - [ ] **Check once more that nothing secret is tracked:**
   - `git log --all -p | Select-String "PRIVATE KEY"` finds only the release check's own search words;
-  - `git ls-files -ci --exclude-standard` prints nothing.
+  - `git ls-files -ci --exclude-standard` prints nothing;
+  - `git log --all --format="%ae %ce" | sort -u` shows only your noreply address.
 - [ ] **Create the repository on GitHub as Private,** empty: no README, no license, no `.gitignore`.
 - [ ] **Push `main` and the tag only:**
   ```powershell
@@ -97,14 +95,10 @@ pull request. It has not run yet: the first push shows whether the tests pass aw
 ## G. Before the repository becomes public
 
 - [ ] **A license** (section A).
-- [ ] **The history.** No key, token or certificate was ever committed. Personal details that are in it: your commit
-      e-mail (every commit), your real dynv6 name and its zone id (8 commits before M1.7), and this PC's Windows name
-      (one report, until M2.0). Choose one:
-  - **Keep the history:** accept that these become public. The dynv6 name is already in public certificate logs.
-  - **Start the public repository from one commit** of the final tree, and keep the full history in the private
-    one. The simplest clean result.
-  - **Rewrite** the address and the name with `git filter-repo`. Every commit id changes, so tags and clones must
-    be redone.
+- [x] **The history** (done 2026-11-15, before the first upload): the commit e-mail, the real dynv6 name and zone id,
+      and this PC's Windows name were rewritten out of every commit and branch ([M2.0 report,
+      §11](reports/m2.0-report.md#11-the-history-privacy-rewrite-2026-11-15)). No key, token or certificate was ever
+      committed. The original history is kept only in a backup outside the repository: never push it.
 - [ ] **Personal details in documents:** the reports under `docs/reports` and the test checklists describe your own
       tests (dates, your iPhone model and iOS version, old LAN addresses). Decide whether they stay.
 - [ ] **How people report security problems:** SECURITY.md points at GitHub's private vulnerability reporting.

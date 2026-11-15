@@ -2,7 +2,7 @@
 
 Status: **draft for review**, written 2026-11-02, revised 2026-11-03 after the owner's review
 (zero-cost requirement; approved decisions in §14). S1 is done and verified on the owner's iPhone ([s1-https.md](../s1-https.md)). M1.0a is done and verified on the iPhone, including the SEC-1 fix ([m1.0a-report.md](m1.0a-report.md)). M1.1 (text and clipboard) is done and verified on the iPhone ([m1.1-report.md](m1.1-report.md)). M1.2 (keyboard and actions) is in progress on branch `m1.2-keyboard`: the S2 keyboard lab is ready for the iPhone run ([s2-keyboard-lab.md](../s2-keyboard-lab.md)), and the host and phone foundations that don't depend on Safari are built and tested ([m1.2-keyboard.md](../m1.2-keyboard.md)); the text capture and keyboard UI wait for the S2 results.
-Baseline: commit `a09be6a` (M0.5 refinements). Facts marked † are policies or browser behavior that
+Baseline: commit `d4f776e` (M0.5 refinements). Facts marked † are policies or browser behavior that
 change; re-check them before relying on them.
 
 **Preserved unchanged in all of M1:**
