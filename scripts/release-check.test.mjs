@@ -1,10 +1,11 @@
 // node --test scripts/: the release content check (M1.7), on throwaway folders.
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { checkRelease } from './release-check.mjs'
+import { checkRelease, packagerDetails } from './release-check.mjs'
 
 function release() {
   const dir = mkdtempSync(join(tmpdir(), 'companion-release-test-'))
@@ -50,6 +51,14 @@ test('keys, certificates, DPAPI files, settings and logs never ship', () => {
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('the packager\'s details include this PC\'s name and every Git e-mail', () => {
+  const details = packagerDetails(process.cwd())
+  assert.ok(hostname().length < 3 || details.includes(hostname()))
+  const global = spawnSync('git', ['config', '--global', 'user.email'], { encoding: 'utf8' }).stdout.trim()
+  const local = spawnSync('git', ['config', 'user.email'], { encoding: 'utf8' }).stdout.trim()
+  for (const email of [global, local]) assert.ok(email.length < 3 || details.includes(email))
 })
 
 test('the developer console host never ships; the library the app loads does (M2.0)', () => {

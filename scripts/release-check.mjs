@@ -7,7 +7,7 @@
 import { spawnSync } from 'node:child_process'
 import { X509Certificate } from 'node:crypto'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { homedir, userInfo } from 'node:os'
+import { homedir, hostname, userInfo } from 'node:os'
 import { basename, extname, join, relative, sep } from 'node:path'
 
 /** Files every release must have (relative to the release folder). */
@@ -116,12 +116,14 @@ export function checkRelease(folder, { personal = [], scanBinaries = true } = {}
 }
 
 /**
- * The packager's own details, which must not appear anywhere in a release: the Windows user name, the Git e-mail,
- * and the names of this PC's own certificates (the managed one in desktop.json, and the S1 files). Read only to be
+ * The packager's own details, which must not appear anywhere in a release: the Windows user name, this PC's name,
+ * every Git e-mail (the repository's and the global one, which can differ), and the names of this PC's own certificates (the managed one in desktop.json, and the S1 files). Read only to be
  * searched for; never stored or printed.
  */
 export function packagerDetails(repository) {
-  const email = spawnSync('git', ['config', 'user.email'], { cwd: repository, encoding: 'utf8' }).stdout?.trim() ?? ''
+  const emails = [[], ['--global']].flatMap((scope) =>
+    (spawnSync('git', ['config', ...scope, '--get-all', 'user.email'], { cwd: repository, encoding: 'utf8' }).stdout ?? '')
+      .split(/\r?\n/).map((line) => line.trim()))
   const state = join(process.env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local'), 'Companion')
   const ownNames = []
   try {
@@ -138,6 +140,6 @@ export function packagerDetails(repository) {
     // No certificate here.
   }
 
-  return [userInfo().username, email, basename(homedir()), ...ownNames.flatMap((n) => [n, n.split('.')[0]])]
+  return [userInfo().username, hostname(), ...emails, basename(homedir()), ...ownNames.flatMap((n) => [n, n.split('.')[0]])]
     .filter((p) => p && p.length >= 3 && !['user', 'admin'].includes(p.toLowerCase()))
 }
