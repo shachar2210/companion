@@ -147,6 +147,26 @@ internal static class Theme
         g.FillEllipse(brush, center.X - (diameter / 2), center.Y - (diameter / 2), diameter, diameter);
     }
 
+    /// <summary>
+    /// "Working on it": a ring with a gap, where a status dot would be. <paramref name="frame"/> (0 to 11) turns the gap
+    /// by 30 degrees a frame, so successive frames read as turning (see <see cref="BusyAnimation"/>).
+    /// </summary>
+    public static void Spinner(Graphics g, PointF center, float diameter, Color color, int frame)
+    {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var width = Math.Max(diameter / 4.5f, 1.5f);
+        var d = diameter - width;
+        using var pen = new Pen(color, width) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        g.DrawArc(pen, center.X - (d / 2), center.Y - (d / 2), d, d, (frame % 12 * 30) - 90, 270);
+    }
+
+    /// <summary>Whether Windows shows animations (Settings › Accessibility › Visual effects): when off, spinners stand still.</summary>
+    public static bool Animations => !SystemParametersInfo(0x1042 /* SPI_GETCLIENTAREAANIMATION */, 0, out var on, 0) || on;
+
+    [DllImport("user32.dll", SetLastError = false)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SystemParametersInfo(uint action, uint param, [MarshalAs(UnmanagedType.Bool)] out bool value, uint winIni);
+
     /// <summary>The dark tray menu (ToolStrip) colors.</summary>
     public static ToolStripRenderer MenuRenderer() =>
         HighContrast ? new ToolStripSystemRenderer() : new ToolStripProfessionalRenderer(new MenuColors());

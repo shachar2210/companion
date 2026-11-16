@@ -281,7 +281,11 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
     instead*. Paired pages, the Home Screen app, other devices and the development transport are unchanged.
   - **Words:** never say Safari's pairing or settings move to the Home Screen app, or that it reconnects by itself,
     unless that is built and verified.
-  - **The setup's firewall row** is re-read every 2 s only while Getting ready shows and isn't green; no other timer.
+  - **The setup's firewall row** is re-read every 2 s only while Getting ready shows and isn't green; no other polling.
+  - **Waits never look stuck** (2026-11-16, the owner's fresh install): every setup wait shows a turning ring
+    (`BusyAnimation`) and says what it waits for beside the button; nothing turns when the owner has to act (a red row,
+    a pairing request). The ring's timer only repaints, runs only while busy and on screen, and stands still when
+    Windows' animations are off.
 - Test copies (`--state-dir`, `--port`: `DesktopLaunch.MayChangeStartup` false) use only their own folder's
   certificate files and token, and show Start with Windows as unavailable; they never write or delete the Run entry.
   Each `--state-dir` is its own single instance (`SingleInstance.NameFor`, M2.0), so a second test copy or a

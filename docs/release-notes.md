@@ -10,6 +10,27 @@ The source of every commit is otherwise the same. ZIPs built before that date na
 | 0.1.0-alpha.3 | `c684646` | `6831dcb` |
 | 0.1.0-alpha.4, first candidate (replaced, never shared) | `50e3aa2` | `a0fdf29` |
 
+## Unreleased (after 0.1.0-alpha.4)
+
+### Verified: a clean install of alpha.4 (the developer's PC and iPhone, 2026-11-16)
+
+After removing every earlier installation, its data, startup entry, shortcut and firewall rules (and, on the iPhone,
+the Home Screen app, Companion's website data and the old certificate profile), the published alpha.4 ZIP was
+downloaded from the private GitHub release and set up like a new user's: the SHA-256 matched; Trusted HTTPS with a new
+dynv6 token and a new `pc-…` name in an existing account; the first real Let's Encrypt certificate on a fresh install
+(about 20 seconds); Windows Firewall's question (Public pre-ticked; no administrator prompt); Safari without a warning;
+the Home Screen app; pairing by the in-app scanner with approval on the PC; the touchpad and the features.
+Seen on the way: Microsoft Defender checks the new, unsigned program in the cloud on its first start (up to 10 s); with
+the ZIP unblocked, SmartScreen didn't ask.
+
+### Changed
+
+- **The setup never looks stuck while it works.** Every wait shows a turning ring and says beside the button what it
+  waits for: checking the token, getting the certificate (and its step under way), starting, the address and Windows
+  Firewall on Getting ready, the iPhone's request and its connection. Nothing turns when the owner has to act.
+- **Extracting:** the tester checklist, the ZIP's README and the docs say to type the full path in Explorer's
+  Extract All box, which doesn't expand `%LOCALAPPDATA%`; the checklist mentions Defender's first-start check.
+
 ## 0.1.0-alpha.4: two ways to connect, simpler Settings (release candidate, 2026-11-14)
 
 M1.9 ([report](reports/m1.9-report.md)) and the M2.0 release preparation ([audit](reports/m2.0-audit.md)), from alpha.3

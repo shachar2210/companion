@@ -75,7 +75,8 @@ Details: [Trusted HTTPS](docs/https-setup.md) · [Local HTTPS](docs/local-https.
 1. **Download** `Companion-<version>-win-x64.zip` and its `.sha256` from the repository's Releases page.
 2. **Check it** in PowerShell: `Get-FileHash .\Companion-<version>-win-x64.zip`. The value must match the `.sha256`.
 3. **Unblock and extract:** right-click the ZIP › Properties › tick **Unblock** › OK, then extract it, for example
-   to `%LOCALAPPDATA%\Programs\Companion`.
+   to `C:\Users\<you>\AppData\Local\Programs\Companion` (`%LOCALAPPDATA%\Programs\Companion`; Explorer's **Extract All**
+   box needs the full path, it doesn't expand `%LOCALAPPDATA%`).
 4. **Run `Companion.exe`.** The Alpha isn't code-signed, so Windows SmartScreen may warn: choose **More info › Run
    anyway**, but only for a ZIP whose SHA-256 matched.
 5. **Follow the setup.** It allows your home network, sets up the secure connection, and asks Windows Firewall for

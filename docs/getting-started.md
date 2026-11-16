@@ -9,8 +9,9 @@ on the same home Wi-Fi. No developer tools.
 2. Check it: in PowerShell, run `Get-FileHash .\Companion-<version>-win-x64.zip`. The value must match the `.sha256`
    file. If it doesn't, don't run it.
 3. Right-click the ZIP › **Properties**. If it says the file came from another computer, tick **Unblock** › OK.
-4. Extract it, for example to `%LOCALAPPDATA%\Programs\Companion`. Any folder you own works; Companion never writes
-   into it.
+4. Extract it, for example to `%LOCALAPPDATA%\Programs\Companion`. Explorer's **Extract All** box doesn't expand
+   `%LOCALAPPDATA%`: type the full path (`C:\Users\<you>\AppData\Local\Programs\Companion`). Any folder you own works;
+   Companion never writes into it.
 5. Double-click **Companion.exe**.
    - **SmartScreen:** "Windows protected your PC" means the Alpha isn't code-signed. Choose **More info › Run
      anyway** only for a ZIP whose SHA-256 matched.

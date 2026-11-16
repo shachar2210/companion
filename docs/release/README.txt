@@ -21,8 +21,10 @@ INSTALL
 1. Right-click the downloaded ZIP > Properties. If you see "This file came from
    another computer...", tick Unblock and choose OK. (This only stops Windows from
    asking about every file inside; it doesn't change any security setting.)
-2. Extract the ZIP to a folder of your own, for example
-   %LOCALAPPDATA%\Programs\Companion  (paste that into Explorer's address bar).
+2. Right-click the ZIP > Extract All, to a folder of your own, for example
+   C:\Users\<your Windows user name>\AppData\Local\Programs\Companion
+   Type the full path: the Extract All box doesn't understand %LOCALAPPDATA%. (To see
+   yours, paste %LOCALAPPDATA% into Explorer's address bar.)
    Companion doesn't need administrator rights and doesn't write into this folder.
 3. Double-click Companion.exe.
 

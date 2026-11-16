@@ -289,15 +289,76 @@ internal sealed class NavItem : Button
     }
 }
 
-/// <summary>A line with a colored status dot in front: "● Connected".</summary>
+/// <summary>
+/// Turns a control's spinner (<see cref="Theme.Spinner"/>) while Companion works on something the owner waits for, so a
+/// wait never looks stuck. Its timer runs only while the control is busy, visible and on screen: never while idle, hidden
+/// or minimized to the tray, and not at all when Windows' animations are off (the spinner then stands still). It only
+/// repaints; it never polls or changes anything.
+/// </summary>
+internal sealed class BusyAnimation : IDisposable
+{
+    private readonly Control _owner;
+    private readonly System.Windows.Forms.Timer _timer = new() { Interval = 80 };
+
+    public BusyAnimation(Control owner)
+    {
+        _owner = owner;
+        _timer.Tick += (_, _) =>
+        {
+            if (!_owner.Visible)
+            {
+                _timer.Enabled = false; // Hidden without a VisibleChanged (e.g. a parent page swapped out).
+                return;
+            }
+
+            Frame = (Frame + 1) % 12;
+            _owner.Invalidate();
+        };
+        owner.VisibleChanged += (_, _) => Update();
+        owner.HandleCreated += (_, _) => Update();
+        owner.HandleDestroyed += (_, _) => _timer.Enabled = false;
+        owner.Disposed += (_, _) => Dispose();
+    }
+
+    /// <summary>The spinner's position, 0 to 11.</summary>
+    public int Frame { get; private set; }
+
+    public bool Busy
+    {
+        get;
+        set
+        {
+            if (field == value)
+            {
+                return;
+            }
+
+            field = value;
+            Update();
+            _owner.Invalidate();
+        }
+    }
+
+    /// <summary>Whether the timer is running right now (tests).</summary>
+    internal bool Turning => _timer.Enabled;
+
+    public void Dispose() => _timer.Dispose();
+
+    private void Update() => _timer.Enabled = Busy && _owner.Visible && _owner.IsHandleCreated && Theme.Animations;
+}
+
+/// <summary>A line with a colored status dot in front: "● Connected"; while <see cref="Busy"/>, a turning ring instead.</summary>
 internal sealed class DotLabel : Label
 {
+    private readonly BusyAnimation _busy;
+
     public DotLabel()
     {
         AutoSize = true;
         Font = Theme.Body;
         ForeColor = Theme.Text;
         Padding = new Padding(LogicalToDeviceUnits(16), 0, 0, 0);
+        _busy = new BusyAnimation(this);
     }
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -311,11 +372,30 @@ internal sealed class DotLabel : Label
         }
     }
 
+    /// <summary>Companion is still working on this line: a turning ring replaces the dot.</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public bool Busy
+    {
+        get => _busy.Busy;
+        set => _busy.Busy = value;
+    }
+
+    /// <summary>Whether the ring is turning right now (tests).</summary>
+    internal bool Turning => _busy.Turning;
+
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
         var lineHeight = TextRenderer.MeasureText("Ag", Font).Height;
-        Theme.Dot(e.Graphics, new PointF(LogicalToDeviceUnits(5), lineHeight / 2f), LogicalToDeviceUnits(8), Theme.ToneColor(Tone));
+        var center = new PointF(LogicalToDeviceUnits(5), lineHeight / 2f);
+        if (Busy)
+        {
+            Theme.Spinner(e.Graphics, center, LogicalToDeviceUnits(10), Theme.Accent, _busy.Frame);
+        }
+        else
+        {
+            Theme.Dot(e.Graphics, center, LogicalToDeviceUnits(8), Theme.ToneColor(Tone));
+        }
     }
 }
 

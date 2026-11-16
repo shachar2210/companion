@@ -24,6 +24,9 @@ internal sealed class SetupPage : Page
     private readonly FlatButton _back = new("Back", ButtonKind.Quiet);
     private readonly FlatButton _next = new("Continue", ButtonKind.Primary);
     private readonly Panel _footer = new() { Dock = DockStyle.Bottom, BackColor = Theme.Background };
+
+    /// <summary>What Companion is busy with, beside the button that waits for it (in place of the step's position).</summary>
+    private readonly DotLabel _waiting = new() { Visible = false, UseMnemonic = false, Font = Theme.Small, ForeColor = Theme.Muted };
     private SetupStep _step;
     private Action? _onNext;
     private CancellationTokenSource? _work;
@@ -75,8 +78,40 @@ internal sealed class SetupPage : Page
         _position.Dock = DockStyle.Fill;
         _position.TextAlign = ContentAlignment.MiddleCenter;
         _position.AutoSize = false;
-        _footer.Controls.AddRange([_position, _back, _next]);
+        _footer.Controls.AddRange([_position, _back, _next, _waiting]);
+        _footer.Layout += (_, _) => PlaceWaiting();
         AddFooter(_footer);
+    }
+
+    /// <summary>The footer's busy line (tests).</summary>
+    internal DotLabel WaitingLine => _waiting;
+
+    /// <summary>
+    /// Shows what Companion is working on (a turning ring and <paramref name="text"/>) beside the button, or nothing.
+    /// Every wait in the setup says so, so a step whose button is waiting never looks stuck.
+    /// </summary>
+    private void Waiting(string? text)
+    {
+        _waiting.Text = text ?? string.Empty;
+        _waiting.AccessibleName = text;
+        _waiting.Visible = text is not null;
+        _waiting.Busy = text is not null;
+        _position.Visible = text is null;
+        PlaceWaiting();
+    }
+
+    private void PlaceWaiting()
+    {
+        if (!_waiting.Visible)
+        {
+            return;
+        }
+
+        var left = _back.Visible ? _back.Right : _footer.Padding.Left;
+        var right = _next.Visible ? _next.Left : _footer.Width - _footer.Padding.Right;
+        var room = Math.Max(right - left - LogicalToDeviceUnits(24), LogicalToDeviceUnits(80));
+        _waiting.MaximumSize = new Size(room, 0);
+        _waiting.Location = new Point(left + ((right - left - _waiting.Width) / 2), (_footer.Height - _waiting.Height) / 2);
     }
 
     /// <summary>The owner finished the setup (or, when adding Trusted HTTPS from Settings, finished or cancelled that).</summary>
@@ -148,6 +183,7 @@ internal sealed class SetupPage : Page
         _back.Visible = AddingTrusted || step is not (SetupStep.Welcome or SetupStep.Network or SetupStep.Done);
         _next.Visible = true;
         _next.Enabled = true;
+        Waiting(null);
         switch (step)
         {
             case SetupStep.Welcome:
@@ -485,6 +521,7 @@ internal sealed class SetupPage : Page
             connect.Enabled = token.Enabled = false;
             status.ForeColor = Theme.Muted;
             status.Text = "Checking the token with dynv6…";
+            Waiting("Checking the token with dynv6…");
             ReflowAll();
             try
             {
@@ -500,6 +537,7 @@ internal sealed class SetupPage : Page
             {
                 status.Text = $"That didn't work: {ex.Message}. Check the token and this PC's internet connection.";
                 status.ForeColor = Theme.Bad;
+                Waiting(null);
                 connect.Enabled = token.Enabled = true;
                 ReflowAll();
             }
@@ -578,12 +616,13 @@ internal sealed class SetupPage : Page
 
             result.Visible = false;
             progress.Controls.Clear();
+            Waiting("Getting your certificate: usually 1 to 3 minutes…");
             try
             {
                 var name = choice is Host.Https.Dynv6Zone zone ? zone.Name : null;
                 if (name is null)
                 {
-                    progress.Controls.Add(new DotLabel { Text = "Creating your name at dynv6", Tone = Tone.Neutral });
+                    progress.Controls.Add(new DotLabel { Text = "Creating your name at dynv6", Tone = Tone.Neutral, Busy = true });
                     ReflowAll();
                     name = (await _host.CreateNameAsync(_work!.Token)).Name;
                     MarkDone(progress);
@@ -592,7 +631,7 @@ internal sealed class SetupPage : Page
                 var reporter = new Progress<IssueStep>(step =>
                 {
                     MarkDone(progress);
-                    progress.Controls.Add(new DotLabel { Text = SetupFlow.Describe(step), Tone = Tone.Neutral });
+                    progress.Controls.Add(new DotLabel { Text = SetupFlow.Describe(step), Tone = Tone.Neutral, Busy = true });
                     ReflowAll();
                 });
                 var outcome = await _host.GetCertificateAsync(name, reporter, _work!.Token);
@@ -634,6 +673,13 @@ internal sealed class SetupPage : Page
 
         void Finish(Tone tone, string text)
         {
+            Waiting(null);
+            if (tone != Tone.Good && progress.Controls.Count > 0 && progress.Controls[^1] is DotLabel stopped)
+            {
+                stopped.Busy = false; // The step that failed stops turning; the message below says why.
+                stopped.Tone = Tone.Bad;
+            }
+
             result.Text = text;
             result.ForeColor = tone == Tone.Good ? Theme.Good : Theme.Bad;
             result.Visible = true;
@@ -648,6 +694,7 @@ internal sealed class SetupPage : Page
     {
         if (progress.Controls.Count > 0 && progress.Controls[^1] is DotLabel last)
         {
+            last.Busy = false;
             last.Tone = Tone.Good;
         }
     }
@@ -657,7 +704,7 @@ internal sealed class SetupPage : Page
     private void BuildCheck()
     {
         Add(Ui.Text("Companion starts and checks that your iPhone will be able to reach it.", color: Theme.Muted), gap: 10);
-        _checks = new InfoTable();
+        _checks = new InfoTable { NeutralIsBusy = true }; // A grey row here is one still being checked.
         var card = new Card { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(16, 4, 16, 4) };
         _checks.Dock = DockStyle.Top;
         card.Controls.Add(_checks);
@@ -740,7 +787,46 @@ internal sealed class SetupPage : Page
             Primary("Continue", () => Show(SetupFlow.Next(SetupStep.Check, Method)), _next.Enabled);
         }
 
+        Waiting(CheckWaitingFor(status, rows));
         ReflowAll();
+    }
+
+    /// <summary>
+    /// What Getting ready still waits for, in the owner's words, or null when nothing is pending: everything is green, or
+    /// a red row needs the owner (it says what to do; a turning ring there would suggest waiting helps).
+    /// </summary>
+    internal static string? CheckWaitingFor(HostStatus status, IReadOnlyList<OverviewRow> rows)
+    {
+        if (status.Phase == HostPhase.Failed || rows.Any(r => r.Tone == Tone.Bad))
+        {
+            return null;
+        }
+
+        if (status.Phase != HostPhase.Running)
+        {
+            return "Starting Companion…";
+        }
+
+        var pending = rows.Where(r => r.Tone == Tone.Neutral).Select(r => r.Label).ToList();
+        if (pending.Count == 0)
+        {
+            return null;
+        }
+
+        if (pending is ["Windows Firewall"])
+        {
+            return "Waiting for Windows Firewall: answer its question when it appears…";
+        }
+
+        static string Words(string label) => label switch
+        {
+            "Windows Firewall" => label,
+            _ => "the " + label.ToLowerInvariant(),
+        };
+
+        return pending.Count == 1
+            ? $"Still checking {Words(pending[0])}…"
+            : $"Still checking {string.Join(", ", pending.SkipLast(1).Select(Words))} and {Words(pending[^1])}…";
     }
 
     // ---- 4b. Trusting this PC on the iPhone (Local HTTPS, M1.9)
@@ -812,14 +898,18 @@ internal sealed class SetupPage : Page
         _pairing.Approved += _ =>
         {
             _pairState!.Text = "Paired. Waiting for your iPhone to connect…";
+            Waiting("Waiting for your iPhone to connect…");
             ReflowAll();
         };
         _pairState = Add(Ui.Text(string.Empty, color: Theme.Muted));
         Primary("Continue", () => Show(SetupStep.Done), enabled: _host.Devices.Count > 0);
         _back.Visible = true;
+        Waiting(WaitingForRequest);
         _pairing.NewCode();
         UpdatePairState();
     }
+
+    private const string WaitingForRequest = "Waiting for your iPhone's request…";
 
     private void UpdatePairState()
     {
@@ -833,17 +923,30 @@ internal sealed class SetupPage : Page
             _connectedPhone = phone;
             _pairState.Text = $"{phone} is connected.";
             _pairState.ForeColor = Theme.Good;
+            Waiting(null);
         }
 
         _next.Enabled = _host.Devices.Count > 0;
         ReflowAll();
     }
 
-    public void OnPairingRequested(PairingAttempt attempt) => _pairing?.OnRequested(attempt);
+    public void OnPairingRequested(PairingAttempt attempt)
+    {
+        _pairing?.OnRequested(attempt);
+        if (_step == SetupStep.Pair)
+        {
+            Waiting(null); // Now it is the owner's turn: compare the code, then Approve or Deny.
+        }
+    }
 
     public void OnPairingDecided(PairingAttempt attempt, PairingDecision decision)
     {
         _pairing?.OnDecided(attempt, decision);
+        if (_step == SetupStep.Pair && decision != PairingDecision.Approved && _host.Status.ConnectedDevice is null)
+        {
+            Waiting(WaitingForRequest); // Denied, timed out or withdrawn: the next request is awaited again.
+        }
+
         UpdatePairState();
     }
 

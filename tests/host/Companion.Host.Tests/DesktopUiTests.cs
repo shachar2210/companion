@@ -121,9 +121,21 @@ internal sealed class FakeDesktopHost : IDesktopHost
 
     public Task<Uri?> TermsOfServiceAsync(CancellationToken cancellationToken) => Task.FromResult<Uri?>(new Uri("https://letsencrypt.org/repository/"));
 
+    /// <summary>When set, a certificate request waits for it (tests look at the window meanwhile).</summary>
+    public TaskCompletionSource<RenewalOutcome>? CertificateGate { get; set; }
+
+    /// <summary>The progress of the last certificate request (tests report its steps).</summary>
+    public IProgress<IssueStep>? CertificateProgress { get; private set; }
+
     public Task<RenewalOutcome> GetCertificateAsync(string hostName, IProgress<IssueStep> progress, CancellationToken cancellationToken)
     {
         Calls.Add($"GetCertificate {hostName}");
+        CertificateProgress = progress;
+        if (CertificateGate is { } gate)
+        {
+            return gate.Task;
+        }
+
         return Task.FromResult(new RenewalOutcome(RenewalResult.Issued, "New certificate."));
     }
 
@@ -392,6 +404,19 @@ public sealed class DesktopUiTests
             Click(setup, "Connect");
             Application.DoEvents();
             Save(setup, Path.Combine(folder!, "setup-3b-choose-name.png"));
+
+            // 2026-11-16: a wait shows a turning ring and says what it waits for.
+            // The app runs under WinForms' context; by now this test thread has a plain one, which would report progress
+            // from the thread pool.
+            SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+            setupHost.CertificateGate = new TaskCompletionSource<RenewalOutcome>();
+            Descendants(setup).OfType<CheckBox>().Single(c => c.Text.StartsWith("I agree", StringComparison.Ordinal)).Checked = true;
+            Click(setup, "Get certificate");
+            setupHost.CertificateProgress!.Report(IssueStep.WaitingForDns);
+            Application.DoEvents();
+            Save(setup, Path.Combine(folder!, "setup-3e-certificate-waiting.png"));            setupHost.CertificateGate.SetResult(new RenewalOutcome(RenewalResult.Issued, "New certificate."));
+            Application.DoEvents();
+            setupHost.CertificateGate = null;
 
             // M1.9: the Local HTTPS path of the setup.
             setup.ShowSetup(SetupStep.SecureConnection);

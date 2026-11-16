@@ -60,6 +60,7 @@ internal static class Layouts
 /// <summary>Label / value rows with a status dot ("Network · Home Wi-Fi · phones can connect").</summary>
 internal sealed class InfoTable : Control, IReflow
 {
+    private readonly BusyAnimation _busy;
     private IReadOnlyList<OverviewRow> _rows = [];
     private int[] _heights = [];
 
@@ -70,7 +71,21 @@ internal sealed class InfoTable : Control, IReflow
         BackColor = Theme.Surface;
         Margin = Padding.Empty;
         AccessibleRole = AccessibleRole.Table;
+        _busy = new BusyAnimation(this);
     }
+
+    /// <summary>
+    /// A neutral row is one still being checked (the setup's Getting ready): it shows a turning ring instead of a grey dot.
+    /// Elsewhere neutral only means "for your information", so this is off by default.
+    /// </summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public bool NeutralIsBusy { get; set; }
+
+    /// <summary>Whether a row's ring is turning right now (tests).</summary>
+    internal bool Turning => _busy.Turning;
+
+    /// <summary>Whether a row shows the ring (tests).</summary>
+    internal bool Busy => _busy.Busy;
 
     private int LabelWidth => LogicalToDeviceUnits(150);
 
@@ -87,6 +102,7 @@ internal sealed class InfoTable : Control, IReflow
     public void SetRows(IReadOnlyList<OverviewRow> rows)
     {
         _rows = rows;
+        _busy.Busy = ShowDots && NeutralIsBusy && rows.Any(r => r.Tone == Tone.Neutral);
         AccessibleDescription = string.Join("; ", rows.Select(r => $"{r.Label}: {r.Value}"));
         Reflow(Width);
     }
@@ -118,7 +134,15 @@ internal sealed class InfoTable : Control, IReflow
             var lineHeight = TextRenderer.MeasureText("Ag", Font).Height;
             if (ShowDots)
             {
-                Theme.Dot(g, new PointF(LabelWidth + (dot / 2f) + 2, y + RowPadding + (lineHeight / 2f)), dot, Theme.ToneColor(row.Tone));
+                var center = new PointF(LabelWidth + (dot / 2f) + 2, y + RowPadding + (lineHeight / 2f));
+                if (_busy.Busy && row.Tone == Tone.Neutral)
+                {
+                    Theme.Spinner(g, center, LogicalToDeviceUnits(10), Theme.Accent, _busy.Frame);
+                }
+                else
+                {
+                    Theme.Dot(g, center, dot, Theme.ToneColor(row.Tone));
+                }
             }
 
             TextRenderer.DrawText(g, row.Value, ValueFont ?? Font, new Rectangle(valueX, y + RowPadding, Width - valueX, h), Theme.Text, TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak);

@@ -20,13 +20,18 @@ If either fails, that's exactly what we need to hear.
 [ ] (YOU) Check the ZIP: in PowerShell run  Get-FileHash <path to the ZIP>  and compare
     the result with the .sha256 you received. If it differs, stop and tell me.
 [ ] (YOU) Right-click the ZIP > Properties > tick Unblock (if shown) > OK.
-[ ] (YOU) Extract it to a folder of your own, for example
-    %LOCALAPPDATA%\Programs\Companion  (paste into Explorer's address bar).
+[ ] (YOU) Right-click the ZIP > Extract All, to a folder of your own, for example
+    C:\Users\<your Windows user name>\AppData\Local\Programs\Companion
+    Type the full path: the Extract All box doesn't understand %LOCALAPPDATA%. (To see
+    yours, paste %LOCALAPPDATA% into Explorer's address bar.) Not inside a Git repository
+    or a folder that OneDrive syncs.
 
 2. START COMPANION
 [ ] (YOU) Double-click Companion.exe.
 [ ] If "Windows protected your PC" appears: this Alpha isn't code-signed yet. Only
     because the file came from me and its SHA-256 matched: More info > Run anyway.
+[ ] Microsoft Defender may say it is checking the file in the cloud (up to 10 seconds)
+    the first time: that is normal for a new, unsigned program. Wait for it.
 [ ] The Companion window opens with the Welcome step. No administrator prompt.
 
 3. YOUR NETWORK, AND THE METHOD
