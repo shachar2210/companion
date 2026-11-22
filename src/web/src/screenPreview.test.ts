@@ -45,11 +45,16 @@ function setup(features = ['screen']) {
   const captures = () => sent.filter((m): m is Extract<ClientMessage, { type: 'screen.capture' }> => m.type === 'screen.capture')
   const lastCapture = () => captures()[captures().length - 1]!
 
-  /** The PC answers the last capture with a picture of `bytes` bytes. */
-  const answer = (bytes = 40000, id = lastCapture().id, display = lastCapture().display) => {
+  /**
+   * The PC answers the last capture with a picture of `bytes` bytes, and (unless `shown` is false) the page shows it
+   * right away, as the preview's image reports when it loaded.
+   */
+  const answer = (bytes = 40000, id = lastCapture().id, display = lastCapture().display, shown = true) => {
     const parts = Math.ceil(bytes / 32768)
     client.handle({ type: 'screen.frame', id, display, width: 1920, height: 1080, format: 'jpeg', bytes, parts, displays: DISPLAYS })
     for (let part = 0; part < parts; part++) client.binary(new ArrayBuffer(Math.min(32768, bytes - part * 32768)))
+    const url = client.getSnapshot().image?.url
+    if (shown && url) client.pictureShown(url)
   }
 
   const openEnabled = () => {
@@ -111,11 +116,14 @@ describe('Screen Preview on the phone (M2.1)', () => {
     t.advance(1)
     expect(t.captures()).toHaveLength(2)
 
-    // A slow picture (3 s): nothing more is asked meanwhile; the next one follows right after it.
+    // A slow picture (3 s): nothing more is asked meanwhile; then the connection stays idle about as long as pictures
+    // took lately (300 and 3000 ms, smoothed: 1650 ms), so the touchpad's messages find it free.
     t.advance(3000)
     expect(t.captures()).toHaveLength(2)
     t.answer()
-    t.advance(0)
+    t.advance(1649)
+    expect(t.captures()).toHaveLength(2)
+    t.advance(1)
     expect(t.captures()).toHaveLength(3)
     expect(t.snapshot().auto).toBe(true)
   })
@@ -342,5 +350,172 @@ describe('Screen Preview quality and Save/Share (M2.1)', () => {
     expect(t.snapshot().shareable).toBe(t.snapshot().image)
     t.client.prepareShare()
     expect(t.snapshot().preparing).toBe(false)
+  })
+})
+
+describe('Screen Preview Auto Refresh rates (M2.1)', () => {
+  /** Auto Refresh at `rate`, the first (full) picture answered; returns the helpers. */
+  const auto = (rate: number) => {
+    const t = setup()
+    t.client.setAutoRate(rate)
+    t.openEnabled()
+    t.client.setAuto(true)
+    t.advance(50)
+    t.answer()
+    return t
+  }
+
+  /** Answers each capture `ms` after it was asked for, for `total` ms; returns the times captures were asked for. */
+  const run = (t: ReturnType<typeof setup>, ms: number, total: number, startAt = 0) => {
+    const asked: number[] = []
+    let clock = startAt
+    let answered = t.captures().length
+    const until = startAt + total
+    while (clock < until) {
+      // Step to the next capture, then answer it after `ms`.
+      for (let i = 0; i < 10_000 && t.captures().length === answered && clock < until; i++) {
+        t.advance(1)
+        clock += 1
+      }
+      if (t.captures().length === answered) break
+      asked.push(clock)
+      t.advance(ms)
+      clock += ms
+      t.answer()
+      answered = t.captures().length
+    }
+    return asked
+  }
+
+  it('starts at once a second (the default) and offers 1, 2 and 4; anything else is ignored', () => {
+    const t = setup()
+    expect(t.snapshot().rate).toBe(1)
+    for (const wrong of [0, 3, 5, 8, Number.NaN, '4' as unknown as number]) t.client.setAutoRate(wrong)
+    expect(t.snapshot().rate).toBe(1)
+    t.client.setAutoRate(4)
+    expect(t.snapshot().rate).toBe(4)
+    // The choice survives closing and opening the preview.
+    t.openEnabled()
+    t.client.close()
+    t.client.open()
+    expect(t.snapshot().rate).toBe(4)
+  })
+
+  it('at 4 a second asks every 250 ms when pictures come quickly, always light pictures, one at a time', () => {
+    const t = auto(4)
+    const before = t.captures().length
+    const asked = run(t, 60, 3000, 50)
+    const gaps = asked.slice(1).map((at, i) => at - asked[i]!)
+    expect(gaps.every((gap) => gap === 250)).toBe(true)
+    expect(asked.length).toBeGreaterThanOrEqual(11)
+    expect(t.captures().slice(before).every((c) => c.quality === 'preview')).toBe(true)
+    expect(t.snapshot().achievedRate).toBeCloseTo(4, 1)
+  })
+
+  it('2 a second asks every 500 ms', () => {
+    const t = auto(2)
+    const asked = run(t, 60, 3000, 50)
+    expect(asked.slice(1).map((at, i) => at - asked[i]!).every((gap) => gap === 500)).toBe(true)
+  })
+
+  it('never overlaps: while a picture is on its way nothing more is asked, however long it takes', () => {
+    const t = auto(4)
+    t.advance(250)
+    const count = t.captures().length
+    t.advance(10_000)
+    expect(t.captures()).toHaveLength(count)
+  })
+
+  it('slows down by itself when pictures take long, saying so, and speeds up again when they are quick', () => {
+    const t = auto(4)
+    // 400 ms a picture (a slow connection): the connection stays idle as long again, so about 1.25 a second.
+    const slow = run(t, 400, 6000, 50)
+    const slowGaps = slow.slice(-4).map((at, i, all) => (i === 0 ? 0 : at - all[i - 1]!)).slice(1)
+    expect(slowGaps.every((gap) => gap >= 790 && gap <= 810)).toBe(true)
+    expect(t.snapshot().achievedRate!).toBeLessThan(4 * 0.8)
+    // Quick again (60 ms): back to every 250 ms within a few pictures.
+    const quick = run(t, 60, 3000, 6050)
+    const lastGaps = quick.slice(-4).map((at, i, all) => (i === 0 ? 0 : at - all[i - 1]!)).slice(1)
+    expect(lastGaps.every((gap) => gap === 250)).toBe(true)
+  })
+
+  it('waits for the picture to show before asking for the next, so a phone that cannot keep up slows it down', () => {
+    const t = auto(4)
+    t.advance(250)
+    expect(t.lastCapture().quality).toBe('preview')
+    const count = t.captures().length
+    t.advance(50)
+    t.answer(40000, t.lastCapture().id, 0, false) // Arrived, not shown yet.
+    t.advance(500)
+    expect(t.captures()).toHaveLength(count)
+    t.client.pictureShown('blob:test/elsewhere') // Another picture's URL changes nothing.
+    t.advance(10)
+    expect(t.captures()).toHaveLength(count)
+    t.client.pictureShown(t.snapshot().image!.url)
+    expect(t.snapshot().shownMs).toBe(510)
+    // Shown 610 ms after it was asked for: the connection rests about as long (smoothed with the first picture's 50 ms:
+    // 330 ms), rather than the 250 ms pace.
+    t.advance(329)
+    expect(t.captures()).toHaveLength(count)
+    t.advance(1)
+    expect(t.captures()).toHaveLength(count + 1)
+  })
+
+  it('a picture that never shows (a hidden page) counts as shown after a second, and as slow', () => {
+    const t = auto(4)
+    t.advance(250)
+    const count = t.captures().length
+    t.advance(50)
+    t.answer(40000, t.lastCapture().id, 0, false)
+    t.advance(999)
+    expect(t.captures()).toHaveLength(count)
+    t.advance(1)
+    // Shown (by the wait) 1050 ms after it was asked for: the next waits about as long again.
+    expect(t.captures()).toHaveLength(count)
+    t.advance(600)
+    expect(t.captures()).toHaveLength(count + 1)
+  })
+
+  it('changing the rate while Auto Refresh runs applies to the next picture', () => {
+    const t = auto(1)
+    // Next one due 1 s after the first started; switching to 4 a second brings it forward.
+    t.client.setAutoRate(4)
+    t.advance(200)
+    expect(t.captures()).toHaveLength(2)
+    t.advance(60)
+    t.answer()
+    t.client.setAutoRate(1)
+    t.advance(900)
+    expect(t.captures()).toHaveLength(2)
+    t.advance(100)
+    expect(t.captures()).toHaveLength(3)
+  })
+
+  it('at 4 a second the app going to the background, closing or a disconnection stops it at once and leaves no timer', () => {
+    for (const stop of ['hidden', 'close', 'disconnect'] as const) {
+      const t = auto(4)
+      run(t, 60, 1000, 50)
+      t.advance(10)
+      if (stop === 'hidden') t.client.pageHidden()
+      if (stop === 'close') t.client.close()
+      if (stop === 'disconnect') t.client.sessionEnded()
+      const count = t.captures().length
+      t.advance(10_000)
+      expect(t.captures()).toHaveLength(count)
+      expect(t.snapshot().auto).toBe(false)
+      if (stop !== 'disconnect') expect(t.timers.size).toBe(0)
+    }
+  })
+
+  it('a refusal (locked PC) at 4 a second keeps asking only at the chosen pace, never faster', () => {
+    const t = auto(4)
+    t.advance(250)
+    t.client.handle({ type: 'screen.refused', id: t.lastCapture().id, error: 'locked' })
+    // Refused 50 ms after it was asked for: the next one starts 250 ms after the refused one did, not sooner.
+    const count = t.captures().length
+    t.advance(199)
+    expect(t.captures()).toHaveLength(count)
+    t.advance(1)
+    expect(t.captures()).toHaveLength(count + 1)
   })
 })

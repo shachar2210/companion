@@ -306,6 +306,10 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   - **Quality:** `screen.capture` `quality`: `preview` for Auto Refresh (≤ 1920 px, JPEG 80), `full` for what the owner
     asks for (native up to 4K, JPEG 90). Chosen from measurements (`ScreenQualityBenchmark`, docs §7): change them only
     with new measurements. JPEG only.
+  - **Auto Refresh's pace** (docs §12, `ScreenRateBenchmark`): 1, 2 or 4 a second (`autoRefreshRates`; 1 by default),
+    the owner's choice on the phone. The next request waits for the previous picture to show, then at least as long as
+    pictures recently took (the connection idle at least half the time), so it slows down by itself; never queue,
+    overlap or prefetch pictures. The `screen` budget stays at least twice the fastest rate.
   - **Two surfaces in the preview:** the picture's box only zooms and pans; the touchpad beside it is the app's own
     `Touchpad` (same settings and actions), its own element. Never let a gesture on the picture send input, and don't add
     clicking on the picture (pointing stays relative).

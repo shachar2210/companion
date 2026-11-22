@@ -229,4 +229,10 @@ describe('settings (M1.3)', () => {
     for (const choice of ['compact', 'large', 'hidden'] as const) expect(sanitize({ mouseButtons: choice }).mouseButtons).toBe(choice)
     expect(sanitize({ mouseButtons: 'floating' }).mouseButtons).toBe('compact')
   })
+
+  it('keep Screen Preview Auto Refresh at once a second unless 2 or 4 a second was chosen (M2.1)', () => {
+    expect(DEFAULT_SETTINGS.screenAutoRate).toBe(1)
+    for (const rate of [1, 2, 4] as const) expect(sanitize({ screenAutoRate: rate }).screenAutoRate).toBe(rate)
+    for (const wrong of [0, 3, 5, 10, '4', null, -1, 4.5]) expect(sanitize({ screenAutoRate: wrong }).screenAutoRate).toBe(1)
+  })
 })

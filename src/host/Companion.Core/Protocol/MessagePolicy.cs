@@ -57,14 +57,15 @@ public sealed record RateBudgets(BudgetSpec Motion, BudgetSpec Control, BudgetSp
     /// the burst covers the largest transfer (at most 128 parts), and parts are paced one at a time by
     /// acknowledgements anyway. Keyboard (M1.2): typed text, keys, holds and actions; a fast typist sends
     /// about 10 messages a second, and iOS key repeat about 20. Screen (M2.1): the phone asks for one picture at a time,
-    /// at most about once a second with Auto Refresh; the burst leaves room for quick taps on Refresh.
+    /// with Auto Refresh at most 4 a second (the fastest rate the owner can choose, fixtures' autoRefreshRates): the
+    /// sustained rate is twice that, and the burst leaves room for quick taps on Refresh, Share and the displays.
     /// </summary>
     public static RateBudgets Default { get; } = new(
         Motion: new(250, 250),
         Control: new(60, 30),
         Keyboard: new(120, 60),
         Transfer: new(256, 128),
-        Screen: new(10, 4));
+        Screen: new(20, 8));
 }
 
 /// <summary>

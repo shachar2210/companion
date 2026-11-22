@@ -894,9 +894,19 @@ try {
     const { identifier: screenScripts } = await cdp('Page.addScriptToEvaluateOnNewDocument', {
       source: `(() => {
         const Native = window.WebSocket
+        // Screen Preview's requests and answers, counted (times only), to prove captures never overlap.
+        window.__screen = { asked: 0, answered: 0, overlaps: 0 }
         window.WebSocket = class extends Native {
+          send(data) {
+            if (typeof data === 'string' && data.includes('"screen.capture"')) {
+              if (window.__screen.asked > window.__screen.answered) window.__screen.overlaps += 1
+              window.__screen.asked += 1
+            }
+            return super.send(data)
+          }
           set onmessage(handler) {
             super.onmessage = (event) => {
+              if (typeof event.data === 'string' && /"type":"screen\.(frame|refused)"/.test(event.data)) window.__screen.answered += 1
               if (!window.__oneDisplay || typeof event.data !== 'string') return handler(event)
               const message = JSON.parse(event.data)
               if (Array.isArray(message.displays)) message.displays = message.displays.slice(0, 1)
@@ -950,7 +960,7 @@ try {
       await until(`${image}?.complete && ${image}.naturalWidth === 1920 && ${source}.startsWith('blob:')`, 'the first picture (display 1, 1920 × 1080)')
       await host.waitFor((o) => o.slice(mark).includes('Screen Preview: “') && o.slice(mark).includes('” is viewing this PC\'s screen.'), 'the PC to say the phone is viewing its screen')
       const footer = await evaluate(footerText)
-      if (!/^Display 1 · 1920 × 1080 · \d\d:\d\d:\d\d · \d+ KB in \d+\.\d s$/.test(footer)) throw new Error(`unexpected footer: ${footer}`)
+      if (!/^Display 1 · 1920 × 1080 · \d\d:\d\d:\d\d · \d+ KB in \d+\.\d s( · shown in \d+ ms)?$/.test(footer)) throw new Error(`unexpected footer: ${footer}`)
       if (!(await evaluate(`${pad} !== null`))) throw new Error('the preview should show its touchpad by default')
       await screenshot('14b-screen-preview.png')
       await colorScheme('dark')
@@ -1165,6 +1175,51 @@ try {
         if (sources.size < 3 || sources.size > 5) throw new Error(`Auto Refresh should bring about one picture a second while the pointer moves (3 to 5 in 3.6 s), got ${sources.size}`)
         if (moves < step / 2) throw new Error(`the pointer should keep moving during Auto Refresh: ${moves} moves for ${step} finger moves`)
         pass(`Auto Refresh brought ${sources.size} pictures in 3.6 s while the preview's touchpad moved the pointer (${moves} moves reached the PC for ${step} finger moves)`)
+      }
+
+      // 4 pictures a second (the owner's choice beside the footer), still one at a time, while the touchpad moves the
+      // pointer; then back to once a second. The choice is the phone's setting; Auto Refresh stays on throughout.
+      {
+        const rateButton = (rate) => `document.querySelector('.screen-rate button[aria-label^="${rate} picture"]')`
+        if ((await evaluate(`${rateButton(1)}.getAttribute('aria-checked')`)) !== 'true') throw new Error('Auto Refresh should start at 1 picture a second')
+        await press(rateButton(4))
+        await until(`${rateButton(4)}.getAttribute('aria-checked') === 'true'`, '4 pictures a second chosen')
+        await sleep(600)
+        const marks = await evaluate('({ ...window.__screen })')
+        const sources = new Set()
+        const moveMark = host.output().length
+        const p = await centerOf(pad)
+        const started = Date.now()
+        let step = 0
+        await touch('touchStart', [[p.x, p.y]])
+        while (Date.now() - started < 3000) {
+          step += 1
+          await touch('touchMove', [[p.x + (step % 20) * 4, p.y + (step % 10) * 3]])
+          sources.add(await evaluate(source))
+          await sleep(30)
+        }
+        await touch('touchEnd', [])
+        const counts = await evaluate('({ ...window.__screen })')
+        const asked = counts.asked - marks.asked
+        const fast = await evaluate(footerText)
+        await screenshot('14m-screen-preview-4-a-second.png')
+        await sleep(300)
+        const moves = [...host.output().slice(moveMark).matchAll(/\[dry-run\] (\d+) move\(s\)/g)].reduce((sum, m) => sum + Number(m[1]), 0)
+        if (asked < 9 || asked > 13) throw new Error(`4 a second should ask for about 12 pictures in 3 s, asked for ${asked}`)
+        if (sources.size < 8) throw new Error(`4 a second should show a new picture about every 250 ms, saw ${sources.size} in 3 s`)
+        if (counts.overlaps !== 0) throw new Error(`a capture was asked for while another was on its way (${counts.overlaps} times)`)
+        if (moves < step / 2) throw new Error(`the pointer should keep moving at 4 pictures a second: ${moves} moves for ${step} finger moves`)
+        if (!/^Updating [34]\.\d\/s · \d\d:\d\d:\d\d · \d+ KB in \d\.\d\d s( · shown in \d+ ms)?$/.test(fast)) throw new Error(`the footer should show the rate achieved: ${fast}`)
+        if ((await evaluate("JSON.parse(localStorage.getItem('companion.settings.v1')).screenAutoRate")) !== 4) throw new Error('the rate should be kept in the phone\'s settings')
+
+        await press(rateButton(1))
+        await sleep(1200)
+        const slowMark = (await evaluate('window.__screen')).asked
+        await sleep(3000)
+        const slow = (await evaluate('window.__screen')).asked - slowMark
+        if (slow < 2 || slow > 4) throw new Error(`back at 1 a second, Auto Refresh should ask about 3 times in 3 s, asked ${slow}`)
+        if ((await evaluate('window.__screen.overlaps')) !== 0) throw new Error('captures overlapped')
+        pass(`4 a second: ${asked} pictures asked for in 3 s, ${sources.size} shown, never two at once, the pointer kept moving (${moves} moves for ${step} finger moves), the footer says "${fast}"; back at 1 a second: ${slow} in 3 s`)
       }
       // The app going to the background stops it at once.
       await evaluate("Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); document.dispatchEvent(new Event('visibilitychange'))")

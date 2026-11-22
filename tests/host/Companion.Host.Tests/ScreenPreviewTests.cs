@@ -422,7 +422,8 @@ public sealed class ScreenPreviewTests : IDisposable
         await OpenAsync(phone);
         await phone.ButtonAsync("left", "down");
 
-        for (var i = 1; i <= 12; i++)
+        // Past the budget's burst (plus screen.open, which drew from it too): the session closes.
+        for (var i = 1; i <= RateBudgets.Default.Screen.Burst + 2; i++)
         {
             await phone.SendAsync(new { v = 1, type = "screen.capture", id = i });
         }

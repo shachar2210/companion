@@ -338,7 +338,9 @@ A picture of the PC's screen on the phone, one at a time: [screen-preview.md](sc
   discarded. A phone's binary message still closes the session (1003).
 - **One at a time.** At most one capture per session (`busy` otherwise; never queued) and one on the PC. The phone sends
   the next request only after the previous answer, gives up after 15 s, and drops a late answer by its id. Auto Refresh
-  asks at most about once a second. Requests have their own budget (burst 10, 4 a second; more closes with 4008).
+  asks for 1, 2 or 4 pictures a second (`autoRefreshRates`, the owner's choice on the phone; once a second by default),
+  only after the previous picture arrived and showed, and slower by itself when pictures take long. Requests have their
+  own budget (burst 20, 8 a second: twice the fastest rate; more closes with 4008).
 - **Stops.** `screen.close`, every end of the session, and the switch turning off stop a picture between two parts.
   When the switch changes while the preview is open, the phone hears `screen.state` at once.
 - **Never kept.** Pictures exist only in memory on both sides: never written to disk, logged or cached.

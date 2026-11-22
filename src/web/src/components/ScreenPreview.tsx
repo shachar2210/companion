@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
 import type { ConnectionSnapshot, HostConnection } from '../connection'
 import type { Diagnostics } from '../diagnostics'
+import { SCREEN_AUTO_REFRESH_RATES } from '../protocol'
 import type { ScreenProblem, ScreenSnapshot } from '../screenPreview'
 import { browserShareEnvironment, shareScreenshot, shareWords } from '../screenShare'
 import { fitSize, fitView, panBy, resizeView, toggleZoom, zoomAt, type Point, type Size, type View } from '../screenView'
@@ -24,7 +25,8 @@ interface ScreenPreviewProps {
  * Screen Preview (M2.1): a picture of the PC's screen over the whole app, to check the PC without walking to it. Not a
  * remote desktop: touches on the picture zoom and pan it and never reach the PC. Beside or under it (optional), the
  * same touchpad as the main screen moves the PC's pointer, so the owner can watch and point at once; Auto Refresh shows
- * the result about once a second. Save/Share exports the PC's picture itself, whatever the zoom.
+ * the result 1, 2 or 4 times a second (the owner's choice, slower by itself when the PC, the connection or this phone
+ * can't keep up). Save/Share exports the PC's picture itself, whatever the zoom.
  */
 export function ScreenPreview({ connection, snapshot, onClose, settings, onSettingsChange, diagnostics, touchpadActions }: ScreenPreviewProps) {
   const screen = connection.screen
@@ -35,6 +37,10 @@ export function ScreenPreview({ connection, snapshot, onClose, settings, onSetti
   useEffect(() => () => {
     if (noticeTimer.current) clearTimeout(noticeTimer.current)
   }, [])
+
+  // The owner's Auto Refresh rate, kept in the phone's settings.
+  const rate = settings.screenAutoRate
+  useEffect(() => screen.setAutoRate(rate), [screen, rate])
 
   const say = (text: string | null) => {
     if (noticeTimer.current) clearTimeout(noticeTimer.current)
@@ -81,7 +87,7 @@ export function ScreenPreview({ connection, snapshot, onClose, settings, onSetti
           aria-pressed={state.auto}
           disabled={!ready}
           onClick={() => screen.setAuto(!state.auto)}
-          title="Ask for a new picture about once a second"
+          title={`Ask for new pictures, up to ${rate === 1 ? 'one' : rate} a second`}
         >
           Auto
         </button>
@@ -140,7 +146,7 @@ export function ScreenPreview({ connection, snapshot, onClose, settings, onSetti
         </div>
       )}
       <div className="screen-stage" data-touchpad={padShown ? 'on' : undefined} style={{ '--screen-ratio': String(ratio) } as CSSProperties}>
-        <Viewport state={state} />
+        <Viewport state={state} onShown={(url) => screen.pictureShown(url)} />
         {padShown && (
           // The same touchpad as the main screen: its own element, so its touches never reach the picture's gestures.
           <div className="screen-pad">
@@ -148,15 +154,31 @@ export function ScreenPreview({ connection, snapshot, onClose, settings, onSetti
           </div>
         )}
       </div>
-      <p className="screen-footer" role="status">
-        {notice ?? footer(state)}
-      </p>
+      <div className="screen-footer-row">
+        <p className="screen-footer" role="status">
+          {notice ?? footer(state, settings.diagnostics)}
+        </p>
+        <div className="segmented screen-rate" role="radiogroup" aria-label="Auto Refresh pictures a second">
+          {SCREEN_AUTO_REFRESH_RATES.map((choice) => (
+            <button
+              key={choice}
+              type="button"
+              role="radio"
+              aria-checked={rate === choice}
+              aria-label={`${choice} ${choice === 1 ? 'picture' : 'pictures'} a second`}
+              onClick={() => onSettingsChange({ ...settings, screenAutoRate: choice })}
+            >
+              {choice}/s
+            </button>
+          ))}
+        </div>
+      </div>
     </div>
   )
 }
 
 /** The picture, zoomed and panned by touch, with what is happening over it. */
-function Viewport({ state }: { state: ScreenSnapshot }) {
+function Viewport({ state, onShown }: { state: ScreenSnapshot; onShown: (url: string) => void }) {
   const box = useRef<HTMLDivElement | null>(null)
   const [boxSize, setBoxSize] = useState<Size>({ width: 0, height: 0 })
   const [view, setViewState] = useState<View>({ scale: 1, x: 0, y: 0 })
@@ -224,6 +246,9 @@ function Viewport({ state }: { state: ScreenSnapshot }) {
           src={image.url}
           alt="Your PC's screen"
           draggable={false}
+          // Decoded and on screen: Auto Refresh may ask for the next one (a phone that can't keep up slows it down).
+          onLoad={() => onShown(image.url)}
+          onError={() => onShown(image.url)}
           style={{
             width: `${fitSize(boxSize, picture).width}px`,
             height: `${fitSize(boxSize, picture).height}px`,
@@ -365,7 +390,7 @@ function problemWords(problem: ScreenProblem): { title: string; text: string } {
   }
 }
 
-function footer(state: ScreenSnapshot): string {
+function footer(state: ScreenSnapshot, diagnostics: boolean): string {
   if (state.autoPaused) return 'Auto Refresh stopped while Companion was in the background.'
   if (state.preparing) return 'Getting a full-quality screenshot…'
   const image = state.image
@@ -375,5 +400,13 @@ function footer(state: ScreenSnapshot): string {
   const size = display ? `${display.width} × ${display.height}` : `${image.width} × ${image.height}`
   const time = new Date(image.receivedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
   const kb = Math.max(1, Math.round(image.blob.size / 1024))
-  return `Display ${image.display + 1} · ${size} · ${state.auto ? 'updating · ' : ''}${time} · ${kb} KB in ${(image.elapsedMs / 1000).toFixed(1)} s`
+  // Developer diagnostics on (phone Settings): how long the picture took to decode and show after its last part.
+  const shown = diagnostics && state.shownMs !== null ? ` · shown in ${Math.round(state.shownMs)} ms` : ''
+  if (state.auto) {
+    // The rate achieved, and whether it is slower than chosen (the PC, the connection or this phone can't keep up).
+    const achieved = state.achievedRate
+    const pace = achieved === null ? 'Updating' : achieved < state.rate * 0.8 ? `Slowed to ${achieved.toFixed(1)}/s` : `Updating ${achieved.toFixed(1)}/s`
+    return `${pace} · ${time} · ${kb} KB in ${(image.elapsedMs / 1000).toFixed(2)} s${shown}`
+  }
+  return `Display ${image.display + 1} · ${size} · ${time} · ${kb} KB in ${(image.elapsedMs / 1000).toFixed(1)} s${shown}`
 }

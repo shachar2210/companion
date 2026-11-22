@@ -3,6 +3,7 @@
 
 import {
   SCREEN_AUTO_REFRESH_MS,
+  SCREEN_AUTO_REFRESH_RATES,
   SCREEN_CAPTURE_TIMEOUT_MS,
   SCREEN_PART_BYTES,
   type ClientMessage,
@@ -34,6 +35,13 @@ export interface ScreenImage {
  */
 export type ScreenProblem = 'disabled' | 'locked' | 'no_display' | 'too_large' | 'failed' | 'timeout' | 'disconnected'
 
+/** Auto Refresh's pictures a second, as the owner chose it (1, the default; 2; 4). */
+export type AutoRate = (typeof SCREEN_AUTO_REFRESH_RATES)[number]
+
+export function isAutoRate(value: unknown): value is AutoRate {
+  return SCREEN_AUTO_REFRESH_RATES.some((rate) => rate === value)
+}
+
 export interface ScreenSnapshot {
   /** The preview is open on this phone. */
   open: boolean
@@ -56,6 +64,15 @@ export interface ScreenSnapshot {
   shareable: ScreenImage | null
   /** A full-quality picture for Save/Share is on its way. */
   preparing: boolean
+  /** Auto Refresh's chosen pictures a second. */
+  rate: AutoRate
+  /**
+   * Auto Refresh's pictures a second over the last few, once there are enough to tell; null otherwise. Below `rate`
+   * when the PC, the connection or this phone can't keep up (see {@link ScreenPreviewClient}).
+   */
+  achievedRate: number | null
+  /** The last picture: from its last part to on screen (decoded and shown), in ms; null until it showed. */
+  shownMs: number | null
 }
 
 export interface ScreenEnvironment {
@@ -86,12 +103,21 @@ const CLOSED: ScreenSnapshot = {
   autoPaused: false,
   shareable: null,
   preparing: false,
+  rate: 1,
+  achievedRate: null,
+  shownMs: null,
 }
 
 const PC_PROBLEMS = ['disabled', 'locked', 'no_display', 'too_large', 'failed'] as const satisfies readonly ScreenProblem[]
 
 /** A busy answer (rare: the previous picture's last part had just left) is retried once, after this. */
 const BUSY_RETRY_MS = 500
+
+/** A picture that hasn't shown after this counts as shown (a hidden page, a picture that won't decode), and as slow. */
+const SHOWN_WAIT_MS = 1000
+
+/** Auto Refresh's achieved rate is measured over this many pictures. */
+const RATE_WINDOW = 6
 
 /** The picture whose parts are arriving: kept only until it is complete. A stale one is counted off and dropped. */
 interface Assembly {
@@ -104,10 +130,16 @@ interface Assembly {
 }
 
 /**
- * Screen Preview's state on the phone. It never stacks requests: there is at most one capture in flight, and Auto
- * Refresh asks for the next picture only after the previous answer, at least {@link SCREEN_AUTO_REFRESH_MS} after the
- * previous request started. Closing the preview, a disconnection or the app going to the background stops Auto
- * Refresh at once. React reads it through subscribe/getSnapshot (useSyncExternalStore).
+ * Screen Preview's state on the phone. It never stacks requests: there is at most one capture in flight. Auto Refresh
+ * asks for the next picture only after the previous one arrived and showed, and no sooner than both
+ * <ul>
+ * <li>1/rate after the previous request started (rate: the owner's choice, 1 a second by default), and</li>
+ * <li>as long after it showed as pictures recently took from request to screen (smoothed), so the connection
+ * carries pictures at most about half the time and the touchpad's and keyboard's messages always find it idle.</li>
+ * </ul>
+ * A slow PC, connection or phone therefore slows Auto Refresh down by itself, and it speeds up again when they recover.
+ * Closing the preview, a disconnection or the app going to the background stops Auto Refresh at once. React reads it
+ * through subscribe/getSnapshot (useSyncExternalStore).
  */
 export class ScreenPreviewClient {
   private readonly listeners = new Set<() => void>()
@@ -126,6 +158,13 @@ export class ScreenPreviewClient {
   private lastStartedAt = -Infinity
   /** Another display was chosen while a picture was on its way: ask again once it is answered. */
   private again = false
+  /** The picture that arrived and hasn't shown yet: Auto Refresh waits for it (or SHOWN_WAIT_MS). */
+  private showing: { url: string; startedAt: number; arrivedAt: number } | null = null
+  private shownTimer: unknown = null
+  /** Recent pictures' time from request to screen, smoothed; null before the first. */
+  private busyMs: number | null = null
+  /** When recent Auto Refresh pictures showed, to tell the achieved rate. */
+  private autoShown: number[] = []
 
   private readonly send: (message: ClientMessage) => void
   private readonly env: ScreenEnvironment
@@ -167,6 +206,8 @@ export class ScreenPreviewClient {
     this.dropPending()
     this.assembly = null
     this.clearNext()
+    this.clearShowing()
+    this.autoShown = []
     if (this.snapshot.open && wasConnected) this.update({ loading: false, auto: false, problem: 'disconnected' })
     else if (this.snapshot.loading || this.snapshot.auto) this.update({ loading: false, auto: false })
   }
@@ -177,7 +218,9 @@ export class ScreenPreviewClient {
     if (this.snapshot.open) return
     this.again = false
     this.wantFull = false
-    this.update({ ...CLOSED, open: true, display: this.snapshot.display, problem: this.isAvailable ? null : 'disconnected' })
+    this.busyMs = null
+    this.autoShown = []
+    this.update({ ...CLOSED, open: true, display: this.snapshot.display, rate: this.snapshot.rate, problem: this.isAvailable ? null : 'disconnected' })
     if (this.isAvailable) this.send({ type: 'screen.open' })
   }
 
@@ -187,13 +230,15 @@ export class ScreenPreviewClient {
     if (this.isAvailable) this.send({ type: 'screen.close' })
     this.dropPending()
     this.clearNext()
+    this.clearShowing()
+    this.autoShown = []
     this.again = false
     this.wantFull = false
     this.prepared = false
     // Parts of a picture still on its way are counted off and dropped (or the PC's refusal ends it).
     if (this.assembly) this.assembly = { ...this.assembly, chunks: null, frame: null }
     this.dropPictures()
-    this.update({ ...CLOSED, display: this.snapshot.display })
+    this.update({ ...CLOSED, display: this.snapshot.display, rate: this.snapshot.rate })
   }
 
   /** The owner asked for a picture: full quality. */
@@ -217,8 +262,27 @@ export class ScreenPreviewClient {
   setAuto(on: boolean): void {
     if (on === this.snapshot.auto) return
     this.clearNext()
-    this.update({ auto: on && this.canAsk(), autoPaused: false })
+    this.autoShown = []
+    this.update({ auto: on && this.canAsk(), autoPaused: false, achievedRate: null })
     if (this.snapshot.auto && !this.pending) this.scheduleNext()
+  }
+
+  /** The owner's Auto Refresh rate (pictures a second). Anything but 1, 2 or 4 is ignored. Applies from the next picture. */
+  setAutoRate(rate: number): void {
+    if (!isAutoRate(rate) || rate === this.snapshot.rate) return
+    this.autoShown = []
+    this.update({ rate, achievedRate: null })
+    if (this.snapshot.auto && !this.pending && !this.showing && this.nextTimer !== null) this.scheduleNext()
+  }
+
+  /**
+   * The page shows the picture at `url` (its image loaded, or failed to): Auto Refresh may ask for the next one. Until
+   * then it waits, so a phone that can't decode and show pictures as fast as they come slows Auto Refresh down.
+   */
+  pictureShown(url: string): void {
+    const showing = this.showing
+    if (!showing || showing.url !== url) return
+    this.finishShowing(this.env.now())
   }
 
   selectDisplay(display: number): void {
@@ -243,7 +307,8 @@ export class ScreenPreviewClient {
   pageHidden(): void {
     if (!this.snapshot.auto) return
     this.clearNext()
-    this.update({ auto: false, autoPaused: true })
+    this.autoShown = []
+    this.update({ auto: false, autoPaused: true, achievedRate: null })
   }
 
   // ---- The PC's answers
@@ -284,7 +349,15 @@ export class ScreenPreviewClient {
     const quality = this.pending.quality
     const now = this.env.now()
     const image: ScreenImage = { url: this.env.createUrl(blob), blob, ...assembly.frame, quality, receivedAt: now, elapsedMs: Math.max(0, now - this.pending.startedAt) }
+    const startedAt = this.pending.startedAt
     this.finishPending()
+    // Auto Refresh's next request waits until this one shows (pictureShown), or SHOWN_WAIT_MS.
+    this.clearShowing()
+    this.showing = { url: image.url, startedAt, arrivedAt: now }
+    this.shownTimer = this.env.setTimeout(() => {
+      this.shownTimer = null
+      if (this.showing?.url === image.url) this.finishShowing(this.env.now())
+    }, SHOWN_WAIT_MS)
     // What Save/Share exports: the picture shown when it is full quality. A newer light picture makes an older full one
     // stale, unless it was made for Save/Share (the owner tapped Share for it); a light one is never exported.
     let shareable: ScreenImage | null
@@ -295,7 +368,7 @@ export class ScreenPreviewClient {
       shareable = this.prepared && this.snapshot.shareable?.display === image.display ? this.snapshot.shareable : null
       if (!shareable) this.prepared = false
     }
-    this.update({ image, loading: false, problem: null, shareable, preparing: this.snapshot.preparing && quality !== 'full' })
+    this.update({ image, loading: false, problem: null, shareable, preparing: this.snapshot.preparing && quality !== 'full', shownMs: null })
     if (previous) this.env.revokeUrl(previous.url)
     this.afterAnswer()
   }
@@ -309,6 +382,7 @@ export class ScreenPreviewClient {
       // Off on the PC: nothing more is asked for (a picture on its way is refused by the PC too), and the pictures this
       // phone has are let go: the owner withdrew the permission.
       this.clearNext()
+      this.clearShowing()
       this.dropPending()
       this.wantFull = false
       this.prepared = false
@@ -394,13 +468,39 @@ export class ScreenPreviewClient {
       this.refresh()
       return
     }
-    if (this.snapshot.auto) this.scheduleNext()
+    // Auto Refresh goes on once the picture shows (pictureShown or SHOWN_WAIT_MS), or now after a refusal or timeout.
+    if (this.snapshot.auto && !this.showing) this.scheduleNext()
+  }
+
+  /** The picture showed (or the wait ran out): note how long it took, and let Auto Refresh go on. */
+  private finishShowing(at: number): void {
+    const showing = this.showing!
+    this.clearShowing()
+    const busy = Math.max(0, at - showing.startedAt)
+    this.busyMs = this.busyMs === null ? busy : (this.busyMs + busy) / 2
+    let achievedRate = this.snapshot.achievedRate
+    if (this.snapshot.auto) {
+      this.autoShown = [...this.autoShown, at].slice(-RATE_WINDOW)
+      const first = this.autoShown[0]!
+      achievedRate = this.autoShown.length >= 3 && at > first ? ((this.autoShown.length - 1) * 1000) / (at - first) : null
+    }
+    this.update({ shownMs: Math.max(0, at - showing.arrivedAt), achievedRate })
+    if (this.snapshot.auto && !this.pending && this.nextTimer === null) this.scheduleNext()
+  }
+
+  private clearShowing(): void {
+    if (this.shownTimer !== null) this.env.clearTimeout(this.shownTimer)
+    this.shownTimer = null
+    this.showing = null
   }
 
   private scheduleNext(): void {
     this.clearNext()
     if (!this.snapshot.auto || !this.canAsk()) return
-    const wait = Math.max(0, SCREEN_AUTO_REFRESH_MS - (this.env.now() - this.lastStartedAt))
+    const now = this.env.now()
+    // No sooner than the owner's rate allows, and leaving the connection idle at least as long as pictures take.
+    const period = this.snapshot.rate === 1 ? SCREEN_AUTO_REFRESH_MS : 1000 / this.snapshot.rate
+    const wait = Math.max(0, period - (now - this.lastStartedAt), this.busyMs ?? 0)
     this.nextTimer = this.env.setTimeout(() => {
       this.nextTimer = null
       // Auto Refresh's pictures are the light ones.

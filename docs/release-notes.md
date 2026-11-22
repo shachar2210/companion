@@ -40,6 +40,12 @@ the ZIP unblocked, SmartScreen didn't ask.
   itself through the iPhone's share sheet (or a download), whatever the zoom; and **the touchpad inside Screen Preview**
   (under the picture upright, beside it turned, optional), so the owner can watch the PC and point at once. The
   checklist is [screen-preview.md §9](screen-preview.md#9-what-still-needs-a-real-iphone).
+- **Faster Auto Refresh, to compare on the iPhone:** 1, 2 or 4 pictures a second (once a second stays the default),
+  chosen beside the preview's footer. Still one picture at a time and the same light pictures; it waits for each
+  picture to show and slows down by itself when the PC, the Wi-Fi or the phone can't keep up. Measured on the
+  development PC first: 4 a second costs about a percent or two of the PC and doesn't change input timings
+  ([screen-preview.md §12](screen-preview.md#12-faster-auto-refresh-measurements-and-design)). The PC's budget for
+  Screen Preview's requests is now 8 a second (burst 20).
 
 ### Changed
 

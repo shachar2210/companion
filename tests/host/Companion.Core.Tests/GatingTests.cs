@@ -3,6 +3,7 @@ using System.Net.NetworkInformation;
 using System.Text;
 using Companion.Core.Networking;
 using Companion.Core.Protocol;
+using Companion.Core.Screen;
 
 namespace Companion.Core.Tests;
 
@@ -72,6 +73,34 @@ public sealed class MessageGateTests
         Assert.Equal(Admission.Accept, gate.Admit(new PingMessage(1), 30, screen));
         _time.Advance(TimeSpan.FromSeconds(1));
         Assert.Equal(Admission.Accept, gate.Admit(new ScreenCaptureMessage(100, 0), 60, screen));
+    }
+
+    [Fact]
+    public void The_fastest_Auto_Refresh_with_taps_on_Refresh_never_reaches_the_screen_budget()
+    {
+        // A minute at 4 pictures a second (the fastest the phone offers), plus a tap on Refresh every second and five
+        // quick taps at once: all accepted, so a session is never closed for using Screen Preview as designed.
+        var gate = new MessageGate(RateBudgets.Default, _time);
+        var screen = new HashSet<Feature> { Feature.Screen };
+        var id = 0;
+        for (var tick = 0; tick < 240; tick++)
+        {
+            Assert.Equal(Admission.Accept, gate.Admit(new ScreenCaptureMessage(++id, 0), 60, screen));
+            if (tick % 4 == 0)
+            {
+                Assert.Equal(Admission.Accept, gate.Admit(new ScreenCaptureMessage(++id, 0, ScreenQuality.Full), 60, screen));
+            }
+
+            if (tick == 120)
+            {
+                for (var tap = 0; tap < 5; tap++)
+                {
+                    Assert.Equal(Admission.Accept, gate.Admit(new ScreenCaptureMessage(++id, 0, ScreenQuality.Full), 60, screen));
+                }
+            }
+
+            _time.Advance(TimeSpan.FromMilliseconds(250));
+        }
     }
 
     [Fact]

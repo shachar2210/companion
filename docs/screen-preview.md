@@ -126,7 +126,7 @@ No prompt per picture: the owner decides once (the switch), and sees while it ha
 - **Activity:** "Screen Preview: "<iPhone>" is viewing this PC's screen." / "… stopped viewing …", and the switch's
   changes.
 
-Rate limits: Screen Preview's requests draw from their own budget (burst 10, 4 a second; more closes the session with
+Rate limits: Screen Preview's requests draw from their own budget (burst 20, 8 a second: twice Auto Refresh's fastest; more closes the session with
 4008, which releases every button), so they can never use up what the touchpad needs. One capture at a time per
 session (`busy` otherwise) and one at a time on the PC.
 
@@ -157,9 +157,12 @@ session (`busy` otherwise) and one at a time on the PC.
 - **States:** opening, getting the picture, and each problem in plain words (off on the PC, locked, no display, too
   large, no answer in time, not connected). Over an older picture, a line says it is older, so it never passes for a
   new one. The Refresh button turns into a spinner while a picture is on its way.
-- **Auto Refresh:** off whenever the preview opens. When on, the next request starts at least 1 s after the previous one
-  started and only once its answer arrived: a slow picture is skipped past, never stacked. Its pictures are the light
-  ones. It stops at once when the preview closes, the connection drops, or the app goes to the background (and says
+- **Auto Refresh:** off whenever the preview opens. Its pace is the owner's choice beside the footer: **1/s** (the
+  default), **2/s** or **4/s**, kept in the phone's settings. The next request starts no sooner than 1/rate after the
+  previous one started, only once its answer arrived *and showed* on the phone, and no sooner than the time pictures
+  recently took from request to screen (smoothed) after it showed: a slow picture is skipped past, never stacked, and a
+  slow PC, connection or phone slows Auto Refresh down by itself (the footer then says "Slowed to 2.6/s"); it speeds up
+  again when they recover ([§12](#12-faster-auto-refresh-measurements-and-design)). Its pictures are the light ones. It stops at once when the preview closes, the connection drops, or the app goes to the background (and says
   so); it stays off until tapped again. The touchpad works throughout: input goes to the PC on its own path and never
   waits for pictures ([§4](#4-how-a-picture-travels-to-the-iphone)).
 - **Save/Share** exports the PC's picture as it arrived, whatever the zoom or orientation: a real JPEG file named
@@ -209,8 +212,9 @@ At 3840 × 2160 (synthetic): JPEG 90 903 KB in 22 ms; PNG 1367 KB in 125 ms. Man
   loopback: 20 moves and a click sent while a 4 MiB picture streamed all arrived, in order (`ScreenPreviewTests`); in the
   browser check, 41 of 45 finger moves reached the PC during Auto Refresh (the rest merged into larger moves by the
   phone's usual per-frame coalescing).
-- **To tune after the iPhone test:** `ScreenCaptureLimits.Preview` and `.Full`, and the Auto Refresh pace
-  (`SCREEN_AUTO_REFRESH_MS`, in the fixtures as `autoRefreshMs`). The footer's "KB in s" shows real sizes and times.
+- **To tune after the iPhone test:** `ScreenCaptureLimits.Preview` and `.Full`, and the Auto Refresh rates
+  (`SCREEN_AUTO_REFRESH_RATES`, in the fixtures as `autoRefreshRates`; the default `autoRefreshMs`). The footer's "KB in
+  s" shows real sizes and times; with Settings › Developer › diagnostics on, also how long each picture took to show.
 
 ## 8. Tests
 
@@ -225,7 +229,8 @@ At 3840 × 2160 (synthetic): JPEG 90 903 KB in 22 ms; PNG 1367 KB in 125 ms. Man
 - **Desktop:** the switch is off until clicked, says who is viewing, and the Overview row and tray line
   (`DesktopUiTests`, `DesktopTests`); `desktop.json` without the field reads as off. Opt-in snapshots
   `1d-overview-screen-preview.png` and `4d-settings-screen-preview.png`.
-- **Web:** the contract, `screenPreview.test.ts` (no stacking, Auto Refresh pacing and stops, timeout and late parts,
+- **Web:** the contract, `screenPreview.test.ts` (no stacking, Auto Refresh pacing and stops, the 1/2/4 rates, waiting
+  for a picture to show, slowing down and recovering, no timer left behind at 4/s, timeout and late parts,
   busy retry, switch off and on, refusals, display choice, broken parts, close mid-picture, disconnection),
   `screenView.test.ts` (fit, pinch, limits, pan, double tap, rotation), and `connection.test.ts` (binary routing only
   with the feature, reopening after a reconnection).
@@ -243,7 +248,8 @@ At 3840 × 2160 (synthetic): JPEG 90 903 KB in 22 ms; PNG 1367 KB in 125 ms. Man
   keeping its own scale and the first tap after a pinch working, the preview's touchpad moving, clicking and scrolling
   on the PC without moving the picture, Save/Share while zoomed (the whole 1920 × 1080 picture as a named JPEG file,
   files only; a quiet cancel; the download fallback), Refresh keeping the zoom, Auto Refresh about once a second while
-  the touchpad moves the pointer, stopping in the background and staying off on return, display 2 at 2560 × 1440 when
+  the touchpad moves the pointer, then at 4 a second (about 12 requests in 3 s, never two at once, the pointer still
+  moving, the footer showing the rate, the choice kept in the phone's settings) and back to once a second, stopping in the background and staying off on return, display 2 at 2560 × 1440 when
   asked for and 1920 × 1080 under Auto Refresh, Share during Auto Refresh (prepared, then shared at 2560 × 1440), Close.
   The layout with two displays and with one (the check trims the PC's display list on the page's socket, so the real code
   renders the one-display layout), with and without the touchpad, upright (390 × 844), turned (844 × 390), shorter
@@ -280,14 +286,17 @@ once a second, the PC's viewing indicator. Still to check, after the polish:
    Auto works (Chromium alone swallows a tap right after a fast swipe, [§11](#11-found-on-the-real-iphone)).
 5. **Layout:** upright (touchpad under), turned (touchpad beside), the Touchpad button hiding it, the Home Screen app's
    safe areas.
-6. **Permission and disconnection:** unticking Screen Preview on the PC clears the picture on the iPhone at once; Wi-Fi
+6. **Faster Auto Refresh (1/s against 4/s):** see [§12](#12-faster-auto-refresh-measurements-and-design), "On the
+   iPhone".
+7. **Permission and disconnection:** unticking Screen Preview on the PC clears the picture on the iPhone at once; Wi-Fi
    off and on: the last picture stays marked, the preview opens again with a fresh picture, Auto Refresh off.
-7. Still from the first list: a second display if available, a scaled display (125 %, 150 %), Win+L and a UAC prompt
+8. Still from the first list: a second display if available, a scaled display (125 %, 150 %), Win+L and a UAC prompt
    ("Your PC is locked").
 
 ## 10. Limits and trade-offs
 
-- **Pictures, not video:** about one a second at most; fast motion looks like a slideshow, on purpose.
+- **Pictures, not video:** at most 4 a second (once a second by default); fast motion looks like a slideshow, on
+  purpose. Each picture is a whole JPEG: no video codec, no WebRTC, no differences between pictures.
 - **GDI's view of the screen:** what Windows composes for screen copies. Hardware-overlay video and DRM-protected
   content may show black; some games in exclusive fullscreen may not be captured.
 - **No input through the picture:** tapping the picture never clicks the PC. Controlling the PC stays the touchpad's job,
@@ -328,3 +337,99 @@ clicked its buttons instead of tapping them after the gestures.
   pointer and touch events), or the app's gesture code.
 - **The check now** asserts that the page keeps its own scale and that the first tap right after a pinch works; it
   clicks buttons only where a swipe came just before. On the iPhone this is checked by hand ([§9](#9-what-still-needs-a-real-iphone) item 4).
+
+## 12. Faster Auto Refresh: measurements and design
+
+The owner asked (2026-11-22) for a smoother Auto Refresh, ideally 4 pictures a second, with the same pictures and path:
+measure first, keep input first, slow down by itself, and report rather than force it if it costs responsiveness.
+
+### Measured on the development PC
+
+`ScreenRateBenchmark` (opt-in: `COMPANION_SCREEN_BENCHMARK=1` and `COMPANION_SCREEN_CAPTURE_TESTS=1`; numbers only, the
+pictures stay in memory; `COMPANION_SCREEN_BENCHMARK_OUT=<folder>` writes the table there). One 1920 × 1080 display,
+8 logical processors, the real desktop, 2026-11-22.
+
+One picture (20 each, after warming up):
+
+| Profile | Size | Capture (copy + JPEG) p50 / p95 | Copy alone | CPU of the capturing thread |
+|---|---|---|---|---|
+| full: native, JPEG 90 | 295 KB | 80 / 88 ms | 78 ms | ≤ 16 ms |
+| **preview: 1920, JPEG 80** (Auto Refresh) | 225 KB | 80 / 83 ms | 79 ms | ≤ 16 ms |
+| 1600, JPEG 75 | 162 KB | 79 / 83 ms | 79 ms | ≤ 16 ms |
+| 1280, JPEG 75 | 123 KB | 80 / 83 ms | 79 ms | ≤ 16 ms |
+| 1280, JPEG 70 | 112 KB | 80 / 82 ms | 79 ms | ≤ 16 ms |
+
+The capture's time is almost all GDI's screen copy *waiting* (for the desktop's compositor), not work: the JPEG takes
+a few milliseconds (§7) and the thread's CPU time stays within one 15.6 ms scheduler tick. A smaller picture doesn't make
+the copy faster. Back to back, the PC makes about 12.5 pictures a second.
+
+Sustained, over a real WSS session on loopback (the real host stack, a recording input controller), with a phone-like
+client moving the pointer 60 times a second and pinging 10 times a second, 8 s each:
+
+| Scenario | Pictures/s | Request → last part p50 / p95 | Mbit/s | Whole PC's CPU | Ping p50 / p95 / max | Host stall max | Input max |
+|---|---|---|---|---|---|---|---|
+| no pictures | 0 | | 0 | 9.1 % | 0.59 / 1.09 / 8.5 ms | 0 | 0.23 ms |
+| 1/s, preview | 1.00 | 61 / 117 ms | 1.8 | 6.1 % | 0.55 / 0.74 / 2.4 ms | 0 | 0.03 ms |
+| 2/s, preview | 1.98 | 86 / 105 ms | 3.7 | 6.9 % | 0.52 / 0.67 / 2.8 ms | 0 | 0.03 ms |
+| **4/s, preview** | 3.94 | 72 / 104 ms | 7.3 | 7.8 % | 0.48 / 0.73 / 0.8 ms | 0 | 0.07 ms |
+| 5/s, preview | 4.86 | 85 / 103 ms | 9.0 | 7.0 % | 0.52 / 0.75 / 0.9 ms | 0 | 0.01 ms |
+| 4/s, 1280/75 | 3.96 | 90 / 108 ms | 4.0 | 8.7 % | 0.52 / 0.73 / 0.8 ms | 0 | 0.07 ms |
+| 5/s, 1280/75 | 4.96 | 92 / 110 ms | 5.0 | 7.8 % | 0.50 / 0.75 / 0.9 ms | 25 ms (once) | 0.02 ms |
+| as fast as possible | 12.6 | 80 / 87 ms | 23.3 | 11.4 % | 0.41 / 0.75 / 1.7 ms | 0 | 0.02 ms |
+
+The whole PC's CPU includes everything else running (the "no pictures" row is the noise level), so the cost of 4
+pictures a second is within it: at most a percent or two of the PC. The pings travel through the same receive loop as
+the pointer: their round trip didn't change at any rate, and the host's own input timings stayed under 0.25 ms. The
+one 25 ms stall (at 5/s, light pictures) is the host's stall monitor seeing a single late tick, the kind a garbage
+collection or another program causes; it didn't repeat.
+
+### Estimated for the iPhone (not measured)
+
+Loopback has no Wi-Fi, so the transfer is estimated from the sizes; the footer's "KB in s" measures it on the iPhone.
+
+| Rate | Bandwidth (preview, ~225 KB) | One picture over Wi-Fi at 20 / 50 Mbit/s | Connection busy at 50 Mbit/s |
+|---|---|---|---|
+| 1/s | 1.8 Mbit/s | 90 / 36 ms | about 4 % |
+| 2/s | 3.7 Mbit/s | 90 / 36 ms | about 7 % |
+| 4/s | 7.3 Mbit/s | 90 / 36 ms | about 15 % |
+| 5/s | 9.0 Mbit/s | 90 / 36 ms | about 18 % |
+
+The picture travels from the PC to the phone, while the touchpad's messages travel from the phone to the PC: on the
+same TCP connection, but in the other direction, so they never queue behind a picture. What a picture can delay is the
+PC's small answers (pongs, keyboard acknowledgements), by at most one 32 KB part on the PC's side (§7), plus Wi-Fi's
+shared airtime. Decoding and showing a 1920 × 1080 JPEG takes an iPhone a few milliseconds to a few tens, measured on
+the phone itself as "shown in … ms" (Settings › Developer › diagnostics).
+
+### What was built
+
+- **The rate is the owner's choice** beside the footer: 1/s (the default, the safe fallback), 2/s, 4/s. 5/s isn't
+  offered: it adds little over 4 and the copy's ~80 ms wait makes the PC's limit about 12.
+- **Same pictures:** Auto Refresh keeps the light profile (1920, JPEG 80) at every rate. The measurements didn't call
+  for a lighter one (the PC's cost is the copy's wait, not the size, and 7.3 Mbit/s is a small share of home Wi-Fi);
+  1280/75 (4 Mbit/s at 4/s) is measured and ready if the iPhone shows otherwise. Refresh, the first picture and
+  Save/Share stay full quality.
+- **Never queued or overlapping:** as before, one request at a time, the next only after the answer, the PC refusing a
+  second (`busy`) and capturing one at a time for everyone.
+- **Input first, and slowing down by itself:** the next request waits until the picture is on screen (the image's load
+  event; a picture that doesn't show within a second counts as shown, and as slow), and then at least as long as
+  pictures took lately from request to screen (smoothed over the last pictures). So the connection carries pictures at
+  most about half the time, whatever the Wi-Fi, and a slow PC, network or phone lowers the rate on its own: with
+  400 ms pictures, 4/s becomes about 1.25/s. The footer says "Updating 3.9/s" or "Slowed to 1.3/s"; when the pictures
+  are quick again the rate climbs back within a few pictures.
+- **Stops at once** as before: closing the preview, the app going to the background, a disconnection or the owner's
+  switch; no timer is left behind.
+- **The PC's budget** for Screen Preview's requests went from 4 a second (burst 10) to 8 a second (burst 20), twice the
+  fastest rate, so Auto Refresh with taps on Refresh, Share or a display can never close the session (4008). One
+  capture at a time still bounds the PC's work (about 12 a second at most, from the copy's wait).
+- **Not built:** video, WebRTC, differences between pictures, a second connection or channel.
+
+### On the iPhone (the owner's comparison)
+
+1. Open Screen Preview, Auto on at **1/s**, move the pointer with the preview's touchpad for 20 seconds: note how
+   smooth the picture feels, and the footer ("Updating 1.0/s · … KB in … s").
+2. Tap **4/s** and do the same: the footer should reach "Updating 3.x/s"; note the smoothness, and whether the pointer
+   still feels exactly as at 1/s (no lag, no jumps), and typing on the keyboard too.
+3. Optional: Settings › Developer › diagnostics on, then the footer also shows "shown in … ms" (the iPhone's decoding);
+   the status bar's latency shows the round trip with and without 4/s.
+4. Optional: walk to a weaker Wi-Fi spot: the footer may say "Slowed to …/s", and the pointer should still feel the same.
+5. Tell me which feels better, and whether anything got worse: then the default stays 1/s, or becomes 2/s or 4/s.

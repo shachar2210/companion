@@ -27,8 +27,10 @@ export const SCREEN_MAX_PARTS = 128
 export const SCREEN_MAX_DISPLAYS = 16
 /** The phone gives up on a picture after this long (and may ask again). */
 export const SCREEN_CAPTURE_TIMEOUT_MS = 15000
-/** Auto Refresh asks for a picture at most this often, and only once the previous one arrived. */
+/** Auto Refresh's default: a picture at most this often, and only once the previous one arrived and showed. */
 export const SCREEN_AUTO_REFRESH_MS = 1000
+/** The Auto Refresh rates the owner can choose, in pictures a second (the PC's `screen` budget allows the fastest). */
+export const SCREEN_AUTO_REFRESH_RATES = [1, 2, 4] as const
 export const SCREEN_ERRORS = ['disabled', 'not_open', 'busy', 'locked', 'no_display', 'too_large', 'failed', 'stopped'] as const
 export type ScreenError = (typeof SCREEN_ERRORS)[number]
 /** 'preview': Auto Refresh, light; 'full': a picture the owner asked for (first picture, Refresh, Save/Share). */

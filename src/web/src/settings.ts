@@ -1,3 +1,5 @@
+import { SCREEN_AUTO_REFRESH_RATES } from './protocol'
+
 /**
  * How a tap followed by a touch-and-move behaves (see docs/gestures.md):
  * - instant: taps click immediately; a tap-drag clicks first, then drags (the PC keeps that press
@@ -38,6 +40,8 @@ export interface Settings {
   diagnostics: boolean
   /** M2.1: Screen Preview shows a touchpad beside or under the picture (the preview's own toggle). */
   screenTouchpad: boolean
+  /** M2.1: Auto Refresh's pictures a second (the preview's own choice): 1 (the default), 2 or 4. */
+  screenAutoRate: (typeof SCREEN_AUTO_REFRESH_RATES)[number]
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -53,6 +57,7 @@ export const DEFAULT_SETTINGS: Settings = {
   latencyInStatusBar: false,
   diagnostics: false,
   screenTouchpad: true,
+  screenAutoRate: 1,
 }
 
 export const SETTING_RANGES = {
@@ -102,6 +107,7 @@ export function sanitize(value: unknown): Settings {
     latencyInStatusBar: typeof v.latencyInStatusBar === 'boolean' ? v.latencyInStatusBar : DEFAULT_SETTINGS.latencyInStatusBar,
     diagnostics: typeof v.diagnostics === 'boolean' ? v.diagnostics : DEFAULT_SETTINGS.diagnostics,
     screenTouchpad: typeof v.screenTouchpad === 'boolean' ? v.screenTouchpad : DEFAULT_SETTINGS.screenTouchpad,
+    screenAutoRate: oneOf(v.screenAutoRate, SCREEN_AUTO_REFRESH_RATES) ?? DEFAULT_SETTINGS.screenAutoRate,
   }
 }
 
@@ -110,7 +116,7 @@ function migrateTapToDrag(value: unknown): TapDragMode {
   return value === false ? 'off' : DEFAULT_SETTINGS.tapDrag
 }
 
-function oneOf<T extends string>(value: unknown, allowed: readonly T[]): T | undefined {
+function oneOf<T extends string | number>(value: unknown, allowed: readonly T[]): T | undefined {
   return allowed.find((a) => a === value)
 }
 
