@@ -109,7 +109,7 @@ export function shareWords(outcome: ShareOutcome): string | null {
     case 'needs_tap':
       return 'Tap Share again to open the share sheet.'
     case 'downloaded':
-      return 'Sent to your iPhone as a download: it opens to save, or is in Files › Downloads.'
+      return 'Sent as a download: find it in Files › Downloads.'
     default:
       return "The picture couldn't be shared."
   }

@@ -1039,10 +1039,100 @@ try {
         await until('window.__downloads.length === 1', 'the download fallback')
         const download = await evaluate('window.__downloads[0]')
         if (download.name !== file.name.replace(/at \d\d\.\d\d\.\d\d/, download.name.match(/at \d\d\.\d\d\.\d\d/)[0]) || !download.blob) throw new Error(`unexpected download: ${JSON.stringify(download)}`)
-        await until(`${footerText}.startsWith('Sent to your iPhone as a download')`, 'the preview to say where the download goes')
+        await until(`${footerText} === 'Sent as a download: find it in Files › Downloads.'`, 'the preview to say where the download goes')
         if (!(await evaluate(zoomed))) throw new Error('sharing must leave the zoom as it was')
         await evaluate("window.__shareMode = 'share'")
         pass(`Save/Share while zoomed hands over the whole display (${file.width} × ${file.height} JPEG, ${Math.round(file.size / 1024)} KB, "${file.name.replace(/\d{4}-\d\d-\d\d at \d\d\.\d\d\.\d\d/, 'date at time')}"), files only; a cancel is quiet; without file sharing it falls back to a download`)
+      }
+
+      // Zoomed far in, the picture and the touchpad stay two separate, fixed regions: the zoom only moves the picture
+      // inside its own clipped box, never the touchpad's place or size, and each keeps its own gestures (owner's request,
+      // 2026-11-22: the touchpad must not live on the black bands around the picture, which zooming removes).
+      {
+        const regions = () => evaluate(`(() => {
+          const r = (s) => { const b = document.querySelector(s).getBoundingClientRect(); return { left: b.left, top: b.top, width: b.width, height: b.height } }
+          const scale = Number(/scale\\(([0-9.]+)\\)/.exec(${image}.style.transform)[1])
+          return { box: r('.screen-viewport'), pad: r('.screen-pad'), image: r('.screen-preview .screen-image'), scale, transform: ${image}.style.transform }
+        })()`)
+        const same = (a, b) => ['left', 'top', 'width', 'height'].every((k) => Math.abs(a[k] - b[k]) < 0.5)
+        const pinchOut = async (at, from, to) => {
+          await touch('touchStart', [[at.x - from, at.y], [at.x + from, at.y]])
+          for (let i = 1; i <= 6; i++) await touch('touchMove', [[at.x - from - ((to - from) * i) / 6, at.y], [at.x + from + ((to - from) * i) / 6, at.y]])
+          await touch('touchEnd', [])
+          await sleep(200)
+        }
+        const padHits = () => evaluate(`(() => {
+          const p = document.querySelector('.screen-pad').getBoundingClientRect()
+          const points = [[p.left + 8, p.top + 8], [p.right - 8, p.top + 8], [p.left + 8, p.bottom - 8], [p.right - 8, p.bottom - 8], [p.left + p.width / 2, p.top + p.height / 2]]
+          return points.map(([x, y]) => { const hits = document.elementsFromPoint(x, y); return { pad: hits[0]?.closest('.touchpad') !== null, image: hits.some((e) => e.classList.contains('screen-image')) } })
+        })()`)
+        const padMoves = async (dx, dy, start) => {
+          const moveMark = host.output().length
+          const p = start ?? (await centerOf(pad))
+          await touch('touchStart', [[p.x, p.y]])
+          for (let i = 1; i <= 8; i++) await touch('touchMove', [[p.x + (dx * i) / 8, p.y + (dy * i) / 8]])
+          await touch('touchEnd', [])
+          await host.waitFor((o) => /\[dry-run\] [1-9]\d* move\(s\)/.test(o.slice(moveMark)), 'pointer motion from the preview\'s touchpad', 5000)
+        }
+
+        const at3 = await regions()
+        const middle = await centerOf("document.querySelector('.screen-viewport')")
+        for (let i = 0; i < 3; i++) await pinchOut(middle, 20, 150)
+        const most = await regions()
+        if (most.scale < 8) throw new Error(`three wide pinches should zoom the picture close to its limit (about 10.8× here), got ${most.scale}`)
+        if (!same(at3.box, most.box) || !same(at3.pad, most.pad)) throw new Error(`zooming must not move or resize the picture's box or the touchpad: ${JSON.stringify({ at3, most })}`)
+        if (most.image.width < most.box.width * 5 || most.image.height < most.box.height * 5) throw new Error(`the zoomed picture should be far larger than its box: ${JSON.stringify(most)}`)
+        if ((await evaluate("getComputedStyle(document.querySelector('.screen-viewport')).overflow")) !== 'hidden') throw new Error('the picture box must clip the zoomed picture')
+        const hits = await padHits()
+        if (!hits.every((h) => h.pad && !h.image)) throw new Error(`every point of the touchpad must reach the touchpad, never the zoomed picture: ${JSON.stringify(hits)}`)
+        await screenshot('14k-screen-preview-zoomed-with-touchpad.png')
+
+        // The touchpad at the deepest zoom: moves the PC's pointer, and the picture stays exactly as it was.
+        await padMoves(60, 30)
+        if ((await evaluate(`${image}.style.transform`)) !== most.transform) throw new Error('the touchpad must not move or zoom the picture')
+
+        // Across the boundary: a pinch that starts on the picture keeps belonging to it as the fingers slide over the
+        // touchpad (nothing reaches the PC); a drag that starts on the touchpad keeps moving the pointer over the picture.
+        const crossMark = host.output().length
+        const bottom = most.box.top + most.box.height - 12
+        const padTop = most.pad.top + 40
+        await touch('touchStart', [[middle.x - 30, bottom], [middle.x + 30, bottom]])
+        for (let i = 1; i <= 6; i++) await touch('touchMove', [[middle.x - 30, bottom + ((padTop - bottom) * i) / 6], [middle.x + 30, bottom + ((padTop - bottom) * i) / 6]])
+        await touch('touchEnd', [])
+        await sleep(500)
+        if (dryRunInput.test(host.output().slice(crossMark)) || /[1-9]\d* scroll\(s\)/.test(host.output().slice(crossMark))) throw new Error('a gesture that starts on the picture must not reach the PC, even over the touchpad')
+        const beforeUp = await evaluate(`${image}.style.transform`)
+        const p = await centerOf(pad)
+        await padMoves(0, -(p.y - (most.box.top + most.box.height / 2)), p)
+        if ((await evaluate(`${image}.style.transform`)) !== beforeUp) throw new Error('a drag that starts on the touchpad must not move the picture, even over it')
+
+        // Turned while zoomed far in: side by side, never overlapping; the zoom kept; the touchpad still the touchpad.
+        await cdp('Emulation.setDeviceMetricsOverride', { width: 844, height: 390, deviceScaleFactor: 2, mobile: true, screenOrientation: { type: 'landscapePrimary', angle: 90 } })
+        await sleep(400)
+        const turned = await regions()
+        if (turned.pad.left < turned.box.left + turned.box.width - 0.5) throw new Error(`turned, the touchpad must be beside the picture, not over it: ${JSON.stringify(turned)}`)
+        if (turned.scale < 8) throw new Error(`turning the phone should keep the zoom, got ${turned.scale}`)
+        if (!(await padHits()).every((h) => h.pad && !h.image)) throw new Error('turned and zoomed, every point of the touchpad must reach the touchpad')
+        await screenshot('14l-screen-preview-zoomed-turned.png')
+        await padMoves(50, 0)
+        await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true, screenOrientation: { type: 'portraitPrimary', angle: 0 } })
+        await sleep(400)
+
+        // Collapsing the touchpad while zoomed: the picture's box grows, the zoom stays; showing it again restores both regions.
+        const upright = await regions()
+        await press("document.querySelector('.screen-touchpad-toggle')")
+        await until(`${pad} === null`, 'the touchpad collapsed')
+        await sleep(300)
+        const alone = await evaluate("document.querySelector('.screen-viewport').getBoundingClientRect().height")
+        const aloneScale = await evaluate(`Number(/scale\\(([0-9.]+)\\)/.exec(${image}.style.transform)[1])`)
+        if (alone < upright.box.height * 2 || aloneScale < 8) throw new Error(`without the touchpad the picture's box should grow and keep the zoom: ${alone} px tall (was ${upright.box.height}), ${aloneScale}×`)
+        await press("document.querySelector('.screen-touchpad-toggle')")
+        await until(`${pad} !== null`, 'the touchpad back')
+        await sleep(300)
+        const back = await regions()
+        if (!same(back.box, upright.box) || !same(back.pad, upright.pad)) throw new Error(`showing the touchpad again should restore both regions: ${JSON.stringify({ upright, back })}`)
+        await padMoves(-40, 20)
+        pass(`zoomed to ${most.scale.toFixed(1)}× (the picture ${Math.round(most.image.width)} × ${Math.round(most.image.height)} px inside its ${Math.round(most.box.width)} × ${Math.round(most.box.height)} box): the box and the touchpad keep their place and size, every point of the touchpad reaches the touchpad, it moves the pointer without touching the picture, gestures keep to the area they started in across the boundary, turned they sit side by side with the zoom kept, and collapsing the touchpad grows the picture's box (${Math.round(alone)} px) without losing the zoom`)
       }
 
       // Refresh: a new picture, the zoom kept (same display).

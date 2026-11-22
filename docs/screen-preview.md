@@ -143,9 +143,12 @@ session (`busy` otherwise) and one at a time on the PC.
   to click, two fingers to scroll, tap-and-drag, Ctrl+pinch zoom. They are separate elements, so a pinch on the picture
   can never move the PC's pointer and a drag on the touchpad never moves the picture. There is no clicking *on* the
   picture: pointing stays relative, as everywhere in Companion.
-- **Layout.** Upright, the picture's box takes the picture's own shape across the width (no empty bands) and the
-  touchpad the rest underneath (at least 140 px); turned, the picture takes the height and the touchpad sits beside it (at
-  least 160 px), since that is where the spare space is. The **Touchpad** button hides it (remembered on the phone, in
+- **Layout: two fixed, separate regions.** The picture's box and the touchpad are siblings in the layout, never one over
+  the other, and never the touchpad on the black bands around a picture (zooming removes those). Upright, the picture's
+  box takes the picture's own shape across the width (no empty bands) and the touchpad the rest underneath (at least
+  140 px); turned, the picture takes the height and the touchpad sits beside it (at least 160 px), since that is where
+  the spare space is. Zooming and panning only move the picture inside its clipped box: neither region moves or resizes,
+  at any zoom, and a gesture belongs to the region it started in, also when the fingers slide over the other. The **Touchpad** button hides it (remembered on the phone, in
   Settings' storage), and the picture then takes the whole area. The picture always keeps its aspect ratio; safe areas
   and a changing viewport are followed.
 - **Zoom across pictures:** a new picture of the same display keeps the zoom, also when a light Auto Refresh picture
@@ -246,7 +249,12 @@ At 3840 × 2160 (synthetic): JPEG 90 903 KB in 22 ms; PNG 1367 KB in 125 ms. Man
   renders the one-display layout), with and without the touchpad, upright (390 × 844), turned (844 × 390), shorter
   (390 × 560) and narrow (375 × 667): the picture's box at least 150 px, the touchpad under it upright (at least 140 px,
   the box in the picture's shape) and beside it turned (at least 160 px), the footer one line under both and on screen,
-  the picture keeping its aspect ratio, fitting and centered, nothing wider than the screen. Over HTTP the button stays
+  the picture keeping its aspect ratio, fitting and centered, nothing wider than the screen. Zoomed far in (about 11×,
+  the picture 10 times its box): both regions keep their place and size, every point of the touchpad reaches the
+  touchpad, it moves the pointer without touching the picture, a pinch started on the picture and slid over the touchpad
+  sends nothing to the PC, a drag started on the touchpad and slid over the picture moves only the pointer, turned the
+  two sit side by side with the zoom kept, and collapsing the touchpad grows the picture's box without losing the zoom
+  (screenshots `14k`, `14l`). Over HTTP the button stays
   hidden. Screenshots `14b` to `14j`. The share sheet is a stand-in in this check (it records the file); the real one
   is checked on the iPhone.
 - **The real capture, opt-in** (`RealScreenCaptureTests`, `COMPANION_SCREEN_CAPTURE_TESTS=1`, only when the owner asks):
