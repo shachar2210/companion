@@ -174,7 +174,11 @@ session (`busy` otherwise) and one at a time on the PC.
 - **Browser check** (`npm run check:browser -- --local-https`, dry run, loopback): open, the picture fitted 16:9 and
   centered, the PC's "viewing" notice, pinch and pan without input reaching the PC, Refresh keeps the zoom, Auto Refresh
   about once a second, stopping in the background and staying off on return, display 2, Close lets go of the picture.
-  Over HTTP the button stays hidden. Screenshots `14b` to `14e`.
+  The layout with two displays and with one (the check trims the PC's display list on the page's socket, so the real
+  code renders the one-display layout), each upright (390 × 844), turned (844 × 390) and shorter (390 × 560): the
+  picture's box is at least 150 px and most of the space between the header and the footer, the footer is one line
+  under it and on screen, and the picture keeps its aspect ratio, fits and is centered. Over HTTP the button stays
+  hidden. Screenshots `14b` to `14g`.
 - **The real capture, opt-in** (`RealScreenCaptureTests`, `COMPANION_SCREEN_CAPTURE_TESTS=1`, only when the owner asks):
   copies the real screen into memory and checks only the JPEG header, the size (physical pixels, within the limits, the
   display's own size when it fits), the aspect ratio, scaling to 640 px and the fallback display; nothing is saved,
@@ -206,3 +210,21 @@ The owner's checks, in order:
 - **One viewer:** Companion has one session in control at a time, so one phone views at a time.
 - **JPEG:** small text can blur at quality 70; zooming helps, and the quality is one constant to raise if the iPhone
   test shows it is needed.
+
+## 11. Found on the real iPhone
+
+**2026-11-22, the first snapshot: the preview area stayed empty (black) on a PC with one display.** The overlay showed
+"Display 1 · 1920 × 1080" with a time, so the picture had arrived whole (that line appears only once every part is in
+and the joined size equals the header's), but nothing was visible.
+
+- **Cause:** layout. The overlay was a CSS grid with four fixed rows (header, display selector, picture, footer). With
+  one display there is no selector, so auto-placement moved the picture's box into the selector's `auto` row; its only
+  child is positioned (for zoom), so the row was 0 px tall, the picture was fitted to 1 × 1 px, and the footer took
+  the picture's row. Reproduced in headless Chrome with the test build's own stylesheet: 2 px box (its border) with one
+  display, 606 px with two.
+- **Not the cause:** the capture (an all-black 1920 × 1080 JPEG at quality 70 is 32 KB; this PC's real capture was
+  178 KB), the transfer (see above), a locked PC (that answers `locked`, with no picture).
+- **Why the checks missed it:** the dry run always has two displays, so they only ever saw the two-display layout.
+- **Fix:** the overlay is a flex column and the picture's box takes the remaining height (`flex: 1 1 0; min-height: 0`),
+  whether the selector is there or not. The browser check now measures both layouts upright, turned and shorter; with
+  the old stylesheet it fails exactly as the iPhone did (box 0 px, picture 1 × 1 px).

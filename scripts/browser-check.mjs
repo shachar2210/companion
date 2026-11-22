@@ -886,6 +886,24 @@ try {
 
   step('M2.1: Screen Preview (dry run: a test pattern of two pretend displays, never this PC\'s screen)')
   {
+    // A PC with one display (the owner's): while window.__oneDisplay is set, the display lists the PC sends reach the
+    // page trimmed to the first display, so the real code renders the one-display layout (no selector). Pictures and
+    // everything else pass through untouched.
+    const { identifier: oneDisplayScript } = await cdp('Page.addScriptToEvaluateOnNewDocument', {
+      source: `(() => {
+        const Native = window.WebSocket
+        window.WebSocket = class extends Native {
+          set onmessage(handler) {
+            super.onmessage = (event) => {
+              if (!window.__oneDisplay || typeof event.data !== 'string') return handler(event)
+              const message = JSON.parse(event.data)
+              if (Array.isArray(message.displays)) message.displays = message.displays.slice(0, 1)
+              return handler(new MessageEvent('message', { data: JSON.stringify(message) }))
+            }
+          }
+        }
+      })()`,
+    })
     await cdp('Page.navigate', { url: `${host.baseUrl}/` })
     await until(`${statusText}.startsWith('Connected')`, 'the page connected')
     const button = "document.querySelector('.status-bar .screen-button')"
@@ -975,6 +993,65 @@ try {
       await screenshot('14e-screen-preview-display-2.png')
       pass('the display selector shows display 2 (1280 × 1024), whole')
 
+      // The layout, with and without the display selector, upright, turned and with less height: the picture's box
+      // takes the space between the header (and selector) and the footer, and the picture fits it whole, centered.
+      const phone = { width: 390, height: 844 }
+      const sizes = [
+        { name: 'upright', width: 390, height: 844, orientation: { type: 'portraitPrimary', angle: 0 } },
+        { name: 'turned', width: 844, height: 390, orientation: { type: 'landscapePrimary', angle: 90 } },
+        { name: 'shorter', width: 390, height: 560, orientation: { type: 'portraitPrimary', angle: 0 } },
+      ]
+      const resize = ({ width, height, orientation }) =>
+        cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true, screenOrientation: orientation })
+      const checkLayout = async (displays, size) => {
+        await resize(size)
+        await sleep(300) // The box's ResizeObserver refits the picture.
+        const l = await evaluate(`(() => {
+          const rect = (s) => { const r = document.querySelector(s)?.getBoundingClientRect(); return r ? { top: r.top, bottom: r.bottom, height: r.height } : null }
+          const box = document.querySelector('.screen-viewport')
+          const v = box.getBoundingClientRect()
+          const img = document.querySelector('.screen-preview .screen-image')
+          const i = img.getBoundingClientRect()
+          return {
+            innerHeight, header: rect('.screen-header').bottom, selector: rect('.screen-displays'), footer: rect('.screen-footer'),
+            box: { top: v.top, bottom: v.bottom, width: box.clientWidth, height: box.clientHeight },
+            image: { width: i.width, height: i.height, left: i.left - v.left - box.clientLeft, top: i.top - v.top - box.clientTop, ratio: img.naturalWidth / img.naturalHeight },
+          }
+        })()`)
+        const fail = (why) => { throw new Error(`Screen Preview, ${displays}, ${size.name} (${size.width} × ${size.height}): ${why}: ${JSON.stringify(l)}`) }
+        if ((l.selector !== null) !== (displays === 'two displays')) fail('the display selector should show only with two displays')
+        const above = l.selector ? l.selector.bottom : l.header
+        if (l.box.top < above - 0.5) fail('the picture box overlaps what is above it')
+        if (l.box.height < 0.6 * (l.footer.top - above)) fail('the picture box should take the space between the header and the footer')
+        if (l.box.height < 150) fail('the picture box is too small to show anything')
+        if (l.footer.height > 40) fail('the footer is one line, not a stretched area')
+        if (l.footer.top < l.box.bottom - 0.5 || l.footer.bottom > l.innerHeight + 0.5) fail('the footer belongs under the picture box, on screen')
+        if (Math.abs(l.image.width / l.image.height - l.ratio) > 0.01) fail('the picture lost its aspect ratio')
+        if (l.image.width > l.box.width + 1 || l.image.height > l.box.height + 1) fail('the picture should fit the box')
+        if (Math.min(l.box.width - l.image.width, l.box.height - l.image.height) > 1.5) fail('the picture should fill the box in one direction')
+        if (Math.abs(2 * l.image.left + l.image.width - l.box.width) > 2 || Math.abs(2 * l.image.top + l.image.height - l.box.height) > 2) fail('the picture should be centered')
+        return l
+      }
+      const layouts = []
+      for (const size of sizes) layouts.push(await checkLayout('two displays', size))
+      await resize({ ...phone, orientation: sizes[0].orientation })
+      pass(`two displays: the picture box is ${layouts.map((l) => `${l.box.width} × ${l.box.height}`).join(', ')} px (upright, turned, shorter), the footer under it, the picture fitted and centered`)
+
+      // One display (no selector), as on the owner's PC: the real one-display layout, from the PC's own answer.
+      await press("document.querySelector('.screen-close')")
+      await until("document.querySelector('.screen-preview') === null", 'the preview closed')
+      await evaluate('window.__oneDisplay = true')
+      await press("document.querySelector('.status-bar .screen-button')")
+      await until(`${image}?.complete && ${image}.naturalWidth === 1920 && document.querySelector('.screen-displays') === null`, 'the one-display preview with its picture')
+      const single = []
+      for (const size of sizes) {
+        single.push(await checkLayout('one display', size))
+        if (size.name !== 'shorter') await screenshot(`14${size.name === 'upright' ? 'f' : 'g'}-screen-preview-one-display-${size.name}.png`)
+      }
+      await resize({ ...phone, orientation: sizes[0].orientation })
+      await evaluate('window.__oneDisplay = false')
+      pass(`one display (no selector): the picture box is ${single.map((l) => `${l.box.width} × ${l.box.height}`).join(', ')} px (upright, turned, shorter), the footer under it, the picture fitted and centered`)
+
       // Close: the touchpad is back, and the PC no longer shows the phone as viewing.
       const closeMark = host.output().length
       await tap("document.querySelector('.screen-close')") // A real tap again: a new touch sequence after a click works.
@@ -983,6 +1060,7 @@ try {
       if (await evaluate("[...document.querySelectorAll('img')].some((i) => i.src.startsWith('blob:'))")) throw new Error('closing must let go of the picture')
       pass('Close returns to the touchpad, lets go of the picture, and the PC stops showing the phone as viewing')
     }
+    await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier: oneDisplayScript })
   }
 
   step('Keyboard mode')
