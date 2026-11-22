@@ -24,6 +24,13 @@ public interface IInputController
     /// <summary>Relative pointer motion in pointer units; the OS may apply its own pointer acceleration.</summary>
     bool MoveBy(int dx, int dy);
 
+    /// <summary>
+    /// Puts the pointer exactly at (<paramref name="x"/>, <paramref name="y"/>) on the virtual desktop, in physical pixels
+    /// (M2.1, pointing from Screen Preview's picture): one absolute move, no click, no acceleration. True when the pointer
+    /// is there afterwards.
+    /// </summary>
+    bool MoveTo(int x, int y);
+
     bool SetButton(MouseButton button, ButtonState state);
 
     /// <summary>
@@ -84,6 +91,18 @@ public interface IInputController
     /// edit; a different target closes it. Platforms that can't tell return <c>default</c>.
     /// </summary>
     FocusTarget CurrentFocus() => default;
+}
+
+/// <summary>What pointing from Screen Preview's picture did (M2.1, <see cref="InputLease.MoveTo"/>).</summary>
+public enum PointOutcome
+{
+    Moved,
+
+    /// <summary>A mouse button is held through this session (drag lock): the pointer stayed, so nothing was dragged.</summary>
+    ButtonHeld,
+
+    /// <summary>Windows didn't put the pointer there, or this session no longer owns input.</summary>
+    Failed,
 }
 
 public enum TextInputOutcome

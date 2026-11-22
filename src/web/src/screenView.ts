@@ -68,6 +68,25 @@ export function toggleZoom(view: View, at: Point, box: Size, picture: Size): Vie
   return view.scale > 1.05 ? fitView(box, picture) : zoomAt(view, 2.5, at, box, picture)
 }
 
+/**
+ * Where `at` (box pixels, inside the box's border) falls on the picture, as fractions of its width and height in [0, 1):
+ * the inverse of the layout above. Null when `at` is outside the picture itself (the empty bands beside a whole picture
+ * that doesn't fill the box, or past its edges). The fractions don't depend on the picture's resolution, so they mean
+ * the same spot of the display in a light Auto Refresh picture and in a full one.
+ */
+export function pictureAt(at: Point, box: Size, picture: Size, view: View): Point | null {
+  const fit = fitSize(box, picture)
+  const x = (at.x - view.x) / (fit.width * view.scale)
+  const y = (at.y - view.y) / (fit.height * view.scale)
+  return Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x < 1 && y >= 0 && y < 1 ? { x, y } : null
+}
+
+/** The box pixel showing the picture's point (fractions): where a mark for it goes. */
+export function boxAt(point: Point, box: Size, picture: Size, view: View): Point {
+  const fit = fitSize(box, picture)
+  return { x: view.x + point.x * fit.width * view.scale, y: view.y + point.y * fit.height * view.scale }
+}
+
 /** The same spot of the picture after the box changed size (rotation): zoom kept, the center kept in view. */
 export function resizeView(view: View, from: Size, to: Size, picture: Size): View {
   if (view.scale <= 1.001) return fitView(to, picture)

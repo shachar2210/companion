@@ -895,18 +895,20 @@ try {
       source: `(() => {
         const Native = window.WebSocket
         // Screen Preview's requests and answers, counted (times only), to prove captures never overlap.
-        window.__screen = { asked: 0, answered: 0, overlaps: 0 }
+        window.__screen = { asked: 0, answered: 0, overlaps: 0, points: [], pointAnswers: [] }
         window.WebSocket = class extends Native {
           send(data) {
             if (typeof data === 'string' && data.includes('"screen.capture"')) {
               if (window.__screen.asked > window.__screen.answered) window.__screen.overlaps += 1
               window.__screen.asked += 1
             }
+            if (typeof data === 'string' && data.includes('"screen.point"')) window.__screen.points.push(JSON.parse(data))
             return super.send(data)
           }
           set onmessage(handler) {
             super.onmessage = (event) => {
               if (typeof event.data === 'string' && /"type":"screen\.(frame|refused)"/.test(event.data)) window.__screen.answered += 1
+              if (typeof event.data === 'string' && /"type":"screen\.point(ed|_refused)"/.test(event.data)) window.__screen.pointAnswers.push(JSON.parse(event.data))
               if (!window.__oneDisplay || typeof event.data !== 'string') return handler(event)
               const message = JSON.parse(event.data)
               if (Array.isArray(message.displays)) message.displays = message.displays.slice(0, 1)
@@ -1221,6 +1223,164 @@ try {
         if ((await evaluate('window.__screen.overlaps')) !== 0) throw new Error('captures overlapped')
         pass(`4 a second: ${asked} pictures asked for in 3 s, ${sources.size} shown, never two at once, the pointer kept moving (${moves} moves for ${step} finger moves), the footer says "${fast}"; back at 1 a second: ${slow} in 3 s`)
       }
+      // Interact mode (pointing from the picture): a deliberate single tap puts the PC's pointer on the spot tapped, as
+      // fractions of the picture, never a click; double tap, pinch and pan stay the picture's own; Click clicks wherever
+      // the pointer is; a picture too old is never used. Auto Refresh is on (once a second) throughout, then off.
+      {
+        const viewport = "document.querySelector('.screen-viewport')"
+        const pointsSent = () => evaluate('window.__screen.points.length')
+        const tapAt = async (p) => {
+          await touch('touchStart', [[p.x, p.y]])
+          await touch('touchEnd', [])
+        }
+        // Where (x, y) falls on the picture as drawn: the image's own on-screen rectangle, independent of the app's math.
+        const expectedAt = (p) => evaluate(`(() => { const r = ${image}.getBoundingClientRect(); return { x: (${p.x} - r.left) / r.width, y: (${p.y} - r.top) / r.height } })()`)
+        const transform = () => evaluate(`${image}.style.transform`)
+
+        // Back to the whole picture (double tap in View mode toggles the zoom), and View mode taps send nothing.
+        if (await evaluate(zoomed)) {
+          const c = await centerOf(viewport)
+          await tapAt(c)
+          await sleep(80)
+          await tapAt(c)
+          await until(`!(${zoomed})`, 'the whole picture again')
+        }
+        await tapAt(await centerOf(viewport))
+        await sleep(600)
+        if ((await pointsSent()) !== 0) throw new Error('a tap in View mode must never point')
+
+        await press("document.querySelector('.screen-interact')")
+        await until(`${viewport}.dataset.interact === 'true' && document.querySelector('.screen-mode-badge') !== null && document.querySelector('.screen-click') !== null`, 'Interact mode on and marked')
+
+        // A single tap: one screen.point, the spot exactly where the finger was on the picture as drawn, after the
+        // double-tap window; the PC places the pointer and clicks nothing.
+        const box = await evaluate(`(() => { const r = ${viewport}.getBoundingClientRect(); return { left: r.left, top: r.top, width: r.width, height: r.height } })()`)
+        const p1 = { x: box.left + box.width * 0.3, y: box.top + box.height * 0.6 }
+        const want1 = await expectedAt(p1)
+        let mark = host.output().length
+        await tapAt(p1)
+        await sleep(200)
+        if ((await pointsSent()) !== 0) throw new Error('a single tap must wait out the double-tap window before pointing')
+        await until('window.__screen.pointAnswers.length === 1', 'the PC to answer the pointing')
+        const [sent1] = await evaluate('window.__screen.points')
+        const [answer1] = await evaluate('window.__screen.pointAnswers')
+        if (Math.abs(sent1.x - want1.x) > 0.002 || Math.abs(sent1.y - want1.y) > 0.002) throw new Error(`the point sent should be the spot tapped: sent ${JSON.stringify(sent1)}, tapped ${JSON.stringify(want1)}`)
+        if (answer1.type !== 'screen.pointed') throw new Error(`the PC should have moved the pointer: ${JSON.stringify(answer1)}`)
+        await host.waitFor((o) => o.slice(mark).includes('[dry-run] pointer placed from the screen preview'), 'the PC to place the pointer', 5000)
+        if (/\[dry-run\] (left|right|middle) /.test(host.output().slice(mark))) throw new Error('pointing must never click')
+        await until(`${footerText}.startsWith('Pointer moved')`, 'the footer to say the pointer moved')
+        if (!(await evaluate("document.querySelector('.screen-point-mark') !== null"))) throw new Error('the spot pointed at should be marked')
+        await screenshot('14n-screen-preview-interact.png')
+
+        // Double tap zooms (no pointing); a pinch and a pan move the picture (no pointing, no input).
+        mark = host.output().length
+        const before = await transform()
+        const p2 = { x: box.left + box.width * 0.6, y: box.top + box.height * 0.4 }
+        await tapAt(p2)
+        await sleep(90)
+        await tapAt(p2)
+        await sleep(600)
+        if ((await transform()) === before) throw new Error('a double tap in Interact mode should still zoom')
+        const m = await centerOf(viewport)
+        await touch('touchStart', [[m.x - 20, m.y], [m.x + 20, m.y]])
+        for (let i = 1; i <= 5; i++) await touch('touchMove', [[m.x - 20 - i * 12, m.y], [m.x + 20 + i * 12, m.y]])
+        await touch('touchEnd', [])
+        await touch('touchStart', [[m.x, m.y]])
+        for (let i = 1; i <= 6; i++) await touch('touchMove', [[m.x - i * 10, m.y - i * 4]])
+        await touch('touchEnd', [])
+        await sleep(600)
+        if ((await pointsSent()) !== 1) throw new Error('a double tap, a pinch or a pan in Interact mode must never point')
+        if (dryRunInput.test(host.output().slice(mark)) || /pointer placed/.test(host.output().slice(mark))) throw new Error('picture gestures in Interact mode must not reach the PC')
+
+        // Zoomed in, a tap points at exactly the spot under the finger.
+        const zoomedScale = Number(/scale\(([0-9.]+)\)/.exec(await transform())[1])
+        if (zoomedScale < 2) throw new Error(`the picture should be zoomed in by now, got ${zoomedScale}`)
+        const p3 = { x: box.left + box.width * 0.7, y: box.top + box.height * 0.3 }
+        const want3 = await expectedAt(p3)
+        await tapAt(p3)
+        await until('window.__screen.pointAnswers.length === 2', 'the second pointing answered')
+        const sent3 = (await evaluate('window.__screen.points'))[1]
+        if (Math.abs(sent3.x - want3.x) > 0.001 || Math.abs(sent3.y - want3.y) > 0.001) throw new Error(`zoomed ${zoomedScale.toFixed(1)}×, the point sent should be the spot tapped: sent ${JSON.stringify(sent3)}, tapped ${JSON.stringify(want3)}`)
+
+        // Click: a left click wherever the pointer is (no coordinates).
+        mark = host.output().length
+        const pointsBeforeClick = await pointsSent()
+        await press("document.querySelector('.screen-click')")
+        await host.waitFor((o) => /\[dry-run\] left down[\s\S]*\[dry-run\] left up/.test(o.slice(mark)), 'Click to click on the PC', 5000)
+        if ((await pointsSent()) !== pointsBeforeClick) throw new Error('Click must not point anywhere')
+
+        // The empty band beside a whole picture: no pointing, and the footer says why.
+        await press("document.querySelector('.screen-touchpad-toggle')")
+        await sleep(300)
+        const c2 = await centerOf(viewport)
+        await tapAt(c2)
+        await sleep(80)
+        await tapAt(c2)
+        await until(`!(${zoomed})`, 'the whole picture, with bands above and below it')
+        const band = await evaluate(`(() => { const v = ${viewport}.getBoundingClientRect(); const i = ${image}.getBoundingClientRect(); return { x: v.left + v.width / 2, y: (v.top + i.top) / 2, gap: i.top - v.top } })()`)
+        if (band.gap < 20) throw new Error(`without the touchpad the whole picture should leave a band above it (${band.gap} px)`)
+        await sleep(400)
+        await tapAt(band)
+        await until(`${footerText}.startsWith('Tap on the picture itself')`, 'the footer to say the tap missed the picture')
+        if ((await pointsSent()) !== pointsBeforeClick) throw new Error('a tap beside the picture must not point')
+        await press("document.querySelector('.screen-touchpad-toggle')")
+        await sleep(300)
+
+        // A picture older than the limit (5 s): the tap fetches a fresh picture instead of pointing; then it points.
+        await press("document.querySelector('.screen-auto')")
+        await until("document.querySelector('.screen-auto').getAttribute('aria-pressed') === 'false'", 'Auto Refresh off')
+        await sleep(5600)
+        const askedBefore = (await evaluate('window.__screen')).asked
+        await tapAt(await centerOf(viewport))
+        await until(`${footerText}.startsWith('That picture is too old')`, 'the footer to say the picture is too old')
+        if ((await pointsSent()) !== pointsBeforeClick) throw new Error('a picture older than 5 s must never be pointed at')
+        await until(`window.__screen.asked > ${askedBefore} && window.__screen.answered === window.__screen.asked`, 'a fresh picture after the stale tap')
+        await sleep(400)
+        await tapAt(await centerOf(viewport))
+        await until(`window.__screen.pointAnswers.length === ${pointsBeforeClick + 1}`, 'pointing at the fresh picture')
+        const last = (await evaluate('window.__screen.pointAnswers')).at(-1)
+        if (last.type !== 'screen.pointed') throw new Error(`the fresh picture should be pointed at: ${JSON.stringify(last)}`)
+
+        // Display 2 (left of and above the primary in the dry run: negative desktop coordinates): pointed at too.
+        await press("document.querySelector('.screen-displays [role=radio]:nth-child(2)')")
+        await until(`${image}?.complete && ${image}.naturalWidth === 2560`, 'display 2')
+        await sleep(400)
+        await tapAt(await centerOf(viewport))
+        await until(`window.__screen.pointAnswers.length === ${pointsBeforeClick + 2}`, 'pointing at display 2')
+        const onTwo = (await evaluate('window.__screen.pointAnswers')).at(-1)
+        if (onTwo.type !== 'screen.pointed') throw new Error(`display 2 should be pointed at: ${JSON.stringify(onTwo)}`)
+        await press("document.querySelector('.screen-displays [role=radio]:nth-child(1)')")
+        await until(`${image}?.complete && ${image}.naturalWidth === 1920`, 'display 1 again')
+
+        // Turned (and narrow) with Interact on: the header, Click and the rate choice all fit, nothing scrolls sideways.
+        for (const [width, height, angle] of [[844, 390, 90], [375, 667, 0]]) {
+          await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true, screenOrientation: { type: angle ? 'landscapePrimary' : 'portraitPrimary', angle } })
+          await sleep(400)
+          const fits = await evaluate(`(() => {
+            const inside = (s) => { const r = document.querySelector(s).getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth + 0.5 && r.top >= 0 && r.bottom <= innerHeight + 0.5 && r.width > 0 }
+            return { click: inside('.screen-click'), rate: inside('.screen-rate'), interact: inside('.screen-interact'), refresh: inside('.screen-refresh'), scrolls: document.documentElement.scrollWidth > innerWidth, box: document.querySelector('.screen-viewport').getBoundingClientRect().height }
+          })()`)
+          if (!fits.click || !fits.rate || !fits.interact || !fits.refresh || fits.scrolls || fits.box < 120) throw new Error(`Interact mode at ${width} × ${height} should fit: ${JSON.stringify(fits)}`)
+          await screenshot(`14o-screen-preview-interact-${width}x${height}.png`)
+        }
+        await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true, screenOrientation: { type: 'portraitPrimary', angle: 0 } })
+        await sleep(400)
+
+        // Back to View mode: taps point nowhere again; the zoom is the same as before switching.
+        const kept = await transform()
+        await press("document.querySelector('.screen-interact')")
+        await until(`${viewport}.dataset.interact === undefined && document.querySelector('.screen-click') === null`, 'View mode again')
+        if ((await transform()) !== kept) throw new Error('switching modes must keep the zoom and pan')
+        const total = await pointsSent()
+        await tapAt(await centerOf(viewport))
+        await sleep(600)
+        if ((await pointsSent()) !== total) throw new Error('a tap in View mode must never point')
+        if ((await evaluate('window.__screen.overlaps')) !== 0) throw new Error('captures overlapped')
+        await press("document.querySelector('.screen-auto')")
+        await until("document.querySelector('.screen-auto').getAttribute('aria-pressed') === 'true'", 'Auto Refresh on again')
+        pass(`Interact mode: a single tap pointed at the exact spot (within 0.1 % of the picture, also zoomed ${zoomedScale.toFixed(1)}×) after the double-tap window and clicked nothing; double tap, pinch and pan stayed the picture's; Click clicked where the pointer was; a tap beside the picture and on a picture older than 5 s pointed nowhere (a fresh one came instead); display 2 (negative coordinates) pointed; View mode taps never point`)
+      }
+
       // The app going to the background stops it at once.
       await evaluate("Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); document.dispatchEvent(new Event('visibilitychange'))")
       await until("document.querySelector('.screen-auto').getAttribute('aria-pressed') === 'false'", 'Auto Refresh to stop in the background')

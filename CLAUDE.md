@@ -310,9 +310,15 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
     the owner's choice on the phone. The next request waits for the previous picture to show, then at least as long as
     pictures recently took (the connection idle at least half the time), so it slows down by itself; never queue,
     overlap or prefetch pictures. The `screen` budget stays at least twice the fastest rate.
-  - **Two surfaces in the preview:** the picture's box only zooms and pans; the touchpad beside it is the app's own
-    `Touchpad` (same settings and actions), its own element. Never let a gesture on the picture send input, and don't add
-    clicking on the picture (pointing stays relative).
+  - **Two surfaces in the preview:** the picture's box zooms and pans; the touchpad beside it is the app's own
+    `Touchpad` (same settings and actions), its own element. No picture gesture sends input, with one exception below.
+  - **Interact mode (pointing from the picture, docs §13):** off (View) whenever the preview opens; then a deliberate
+    single tap (after the double-tap window, cancelled by any other touch, a resize or another picture shape) sends
+    `screen.point` with the picture's frame id and the spot as fractions. It only places the pointer (`SetCursorPos`,
+    per-monitor DPI aware, exact); it never clicks. Click (and the touchpad's tap) click wherever the pointer is now:
+    never replay an old picture's coordinates, never click when a picture arrives, never add tap-to-click. The PC
+    decides: only the last few pictures this session sent whole, at most `MaxPointAge` (5 s) old from just before the
+    capture, the display's area unchanged, not locked, no button held (drag lock). Pointer positions are never logged.
   - **Save/Share** exports the picture as it arrived (a named JPEG `File`, Web Share files only, a download otherwise),
     only from a tap with the file already on the phone; it never claims a save the page can't know about, and never
     exports an older full picture once newer light ones show (unless made for sharing). Turning the switch off lets go

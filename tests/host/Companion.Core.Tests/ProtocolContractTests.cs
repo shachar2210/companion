@@ -88,6 +88,8 @@ public sealed class ProtocolContractTests
                 "screen.state" => HostMessageJsonContext.Default.ScreenStateMessage,
                 "screen.frame" => HostMessageJsonContext.Default.ScreenFrameMessage,
                 "screen.refused" => HostMessageJsonContext.Default.ScreenRefusedMessage,
+                "screen.pointed" => HostMessageJsonContext.Default.ScreenPointedMessage,
+                "screen.point_refused" => HostMessageJsonContext.Default.ScreenPointRefusedMessage,
                 var other => throw new InvalidOperationException($"No C# type for '{other}'"),
             };
 
@@ -175,7 +177,7 @@ public sealed class ProtocolContractTests
             Assert.Equal(Feature.Clipboard, MessagePolicy.For(parsed).Feature);
             Assert.Equal(MessageBudget.Transfer, MessagePolicy.For(parsed).Budget);
         }
-        else if (parsed is ScreenOpenMessage or ScreenCaptureMessage or ScreenCloseMessage)
+        else if (parsed is ScreenOpenMessage or ScreenCaptureMessage or ScreenCloseMessage or ScreenPointMessage)
         {
             // M2.1: every Screen Preview request needs the screen feature and draws from its own budget.
             Assert.Equal(Feature.Screen, MessagePolicy.For(parsed).Feature);
@@ -216,6 +218,8 @@ public sealed class ProtocolContractTests
         Assert.Equal(ScreenProtocol.MaxDisplays, screen.GetProperty("maxDisplays").GetInt32());
         Assert.Equal("jpeg", screen.GetProperty("format").GetString());
         Assert.Equal(ScreenProtocol.Errors.All, screen.GetProperty("errors").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(ScreenProtocol.PointErrors.All, screen.GetProperty("pointErrors").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(ScreenProtocol.MaxPointAge.TotalMilliseconds, screen.GetProperty("pointMaxAgeMs").GetDouble());
 
         // A picture's part is a WebSocket message of its own, never larger than the largest frame the phone sends.
         Assert.True(ScreenProtocol.PartBytes <= ProtocolConstants.MaxFrameBytes);
@@ -451,6 +455,12 @@ public sealed class ProtocolContractTests
                 Assert.Equal(expected.GetProperty("id").GetInt32(), capture.Id);
                 Assert.Equal(expected.TryGetProperty("display", out var display) ? display.GetInt32() : 0, capture.Display);
                 Assert.Equal(expected.TryGetProperty("quality", out var quality) && quality.GetString() == "full" ? ScreenQuality.Full : ScreenQuality.Preview, capture.Quality);
+                break;
+            case ScreenPointMessage point:
+                Assert.Equal(expected.GetProperty("id").GetInt32(), point.Id);
+                Assert.Equal(expected.GetProperty("frame").GetInt32(), point.Frame);
+                Assert.Equal(expected.GetProperty("x").GetDouble(), point.X);
+                Assert.Equal(expected.GetProperty("y").GetDouble(), point.Y);
                 break;
             case TextInputMessage text:
                 Assert.Equal(expected.GetProperty("seq").GetInt64(), text.Seq);

@@ -17,6 +17,8 @@ import {
   SCREEN_AUTO_REFRESH_RATES,
   SCREEN_CAPTURE_TIMEOUT_MS,
   SCREEN_ERRORS,
+  SCREEN_POINT_ERRORS,
+  SCREEN_POINT_MAX_AGE_MS,
   SCREEN_MAX_DISPLAYS,
   SCREEN_MAX_IMAGE_BYTES,
   SCREEN_MAX_PARTS,
@@ -98,6 +100,8 @@ describe('protocol v1 contract (src/shared/protocol/fixtures/protocol-v1.json)',
     // The fastest Auto Refresh stays well inside the PC's budget (it closes the session past it), leaving room for taps.
     expect(Math.max(...SCREEN_AUTO_REFRESH_RATES) * 2).toBeLessThanOrEqual(fixtures.budgets.screen.perSecond)
     expect([...SCREEN_ERRORS]).toEqual(fixtures.screen.errors)
+    expect([...SCREEN_POINT_ERRORS]).toEqual(fixtures.screen.pointErrors)
+    expect(SCREEN_POINT_MAX_AGE_MS).toBe(fixtures.screen.pointMaxAgeMs)
     expect(SCREEN_MAX_PARTS * SCREEN_PART_BYTES).toBe(SCREEN_MAX_IMAGE_BYTES)
   })
 

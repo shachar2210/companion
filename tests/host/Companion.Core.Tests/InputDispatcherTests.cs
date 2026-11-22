@@ -25,6 +25,45 @@ public sealed class InputDispatcherTests
     }
 
     [Fact]
+    public void Pointing_from_the_picture_places_the_pointer_once_and_never_clicks()
+    {
+        using var lease = _dispatcher.Acquire();
+        lease.Move(0.6, 0.6); // A remainder that must not leak into the next relative move.
+
+        Assert.Equal(PointOutcome.Moved, lease.MoveTo(-2560, -360));
+        Assert.Equal([(-2560, -360)], _controller.Placements);
+        Assert.Empty(_controller.Buttons);
+
+        lease.Move(0.6, 0.6);
+        Assert.Empty(_controller.Moves); // 0.6 + 0.6 would have been 1 without starting over.
+    }
+
+    [Fact]
+    public void Pointing_is_refused_while_a_button_is_held_so_nothing_is_dragged()
+    {
+        using var lease = _dispatcher.Acquire();
+        lease.SetButton(MouseButton.Left, ButtonState.Down); // Drag lock.
+
+        Assert.Equal(PointOutcome.ButtonHeld, lease.MoveTo(100, 100));
+        Assert.Empty(_controller.Placements);
+
+        lease.SetButton(MouseButton.Left, ButtonState.Up);
+        Assert.Equal(PointOutcome.Moved, lease.MoveTo(100, 100));
+    }
+
+    [Fact]
+    public void Pointing_reports_a_refusal_by_Windows_and_does_nothing_for_a_superseded_session()
+    {
+        var old = _dispatcher.Acquire();
+        using var current = _dispatcher.Acquire();
+        Assert.Equal(PointOutcome.Failed, old.MoveTo(1, 1));
+        Assert.Empty(_controller.Placements);
+
+        _controller.MoveToSucceeds = false;
+        Assert.Equal(PointOutcome.Failed, current.MoveTo(1, 1));
+    }
+
+    [Fact]
     public void Scroll_accumulates_wheel_units()
     {
         using var lease = _dispatcher.Acquire();
@@ -199,6 +238,17 @@ public sealed class InputDispatcherTests
             OnCall?.Invoke();
             Moves.Add((dx, dy));
             return true;
+        }
+
+        public List<(int X, int Y)> Placements { get; } = [];
+
+        public bool MoveToSucceeds { get; set; } = true;
+
+        public bool MoveTo(int x, int y)
+        {
+            OnCall?.Invoke();
+            Placements.Add((x, y));
+            return MoveToSucceeds;
         }
 
         public bool Scroll(int horizontal, int vertical)

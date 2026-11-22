@@ -57,6 +57,13 @@ internal sealed class DryRunInputController : IInputController, IDisposable
         return TextInputOutcome.Sent;
     }
 
+    /// <summary>M2.1, pointing from Screen Preview's picture: says that it happened, never where (no pointer positions in logs).</summary>
+    public bool MoveTo(int x, int y)
+    {
+        _info("[dry-run] pointer placed from the screen preview");
+        return true;
+    }
+
     /// <summary>Counts only: typed text is never printed.</summary>
     public TextInputOutcome TypeText(string chunk)
     {

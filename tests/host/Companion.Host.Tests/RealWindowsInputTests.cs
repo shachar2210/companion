@@ -37,6 +37,38 @@ public sealed class RealWindowsInputTests
     // menu loop, which takes all mouse input.
     private const int GuiThreadHoldsMouse = 0x02 | 0x04 | 0x08 | 0x10;
 
+    /// <summary>
+    /// M2.1, pointing from Screen Preview's picture: the pointer lands exactly on the pixel the capture's own display
+    /// areas name, at each display's corners and middle (scaled displays and negative coordinates included). Only moves
+    /// the pointer (never presses), then puts it back where it was.
+    /// </summary>
+    [Fact]
+    public void Pointing_places_the_pointer_exactly_on_every_display()
+    {
+        Assert.SkipUnless(
+            Environment.GetEnvironmentVariable("COMPANION_WIN32_INPUT_TESTS") == "1",
+            "Set COMPANION_WIN32_INPUT_TESTS=1 to run real-Windows input tests (moves the pointer, then puts it back).");
+        var areas = new Companion.Windows.Screen.Win32ScreenCapture().CurrentAreas();
+        Assert.SkipWhen(areas is null, "the PC is locked");
+        var controller = new Win32InputController();
+        var home = Cursor.Position;
+        try
+        {
+            foreach (var area in areas!)
+            {
+                foreach (var (x, y) in new[] { (0.0, 0.0), (0.5, 0.5), (0.99999, 0.99999), (0.25, 0.75) })
+                {
+                    var (px, py) = area.PixelAt(x, y);
+                    Assert.True(controller.MoveTo(px, py), $"the pointer should land on ({px}, {py}) of display {area}");
+                }
+            }
+        }
+        finally
+        {
+            Cursor.Position = home;
+        }
+    }
+
     [Fact]
     public void A_drag_press_right_after_a_click_is_not_a_double_click()
     {

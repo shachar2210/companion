@@ -40,7 +40,8 @@
     "action.run": { "budget": "keyboard", "maxBytes": 1024, "feature": "keyboard" },
     "screen.open": { "budget": "screen", "maxBytes": 1024, "feature": "screen" },
     "screen.capture": { "budget": "screen", "maxBytes": 1024, "feature": "screen" },
-    "screen.close": { "budget": "screen", "maxBytes": 1024, "feature": "screen" }
+    "screen.close": { "budget": "screen", "maxBytes": 1024, "feature": "screen" },
+    "screen.point": { "budget": "screen", "maxBytes": 1024, "feature": "screen" }
   },
   "screen": {
     "$comment": "Screen Preview (M2.1). The 'screen' feature is granted like 'keyboard' (TLS, a device paired over TLS, an approved network), and only by hosts that can capture the screen. On top of it, the owner's Screen Preview switch on the PC decides every capture; no message can change it. The phone sends screen.open when the preview opens: the host answers screen.state {enabled, displays} (displays only while enabled) and shows on the PC that this phone is viewing its screen; it sends screen.state again whenever the owner turns the switch on or off while the preview is open, and never to a phone that didn't open it. screen.capture {id, display?, quality?} asks for one picture (display: an index into displays, default 0, the primary; a display that is gone falls back to 0; quality: 'preview' (the default, Auto Refresh: at most 1920 px on the long side, JPEG 80) or 'full' (a picture the owner asked for: native resolution up to 3840 px, JPEG 90; a full picture over maxImageBytes falls back to the preview settings). The answer carries the id: screen.refused {id, error}, or screen.frame {id, display, width, height, format, bytes, parts, displays} followed by exactly 'parts' binary WebSocket messages of at most partBytes bytes each, in order, together 'bytes' bytes of a JPEG. Text messages may arrive between the parts; a screen.refused with the frame's id ('stopped' or 'disabled') ends it early, and its parts are discarded. One capture at a time per session ('busy' otherwise); the phone asks for the next one only after the previous answer, and gives up after captureTimeoutMs. Auto Refresh asks for 'preview' pictures at one of autoRefreshRates a second (the owner's choice on the phone; autoRefreshMs, once a second, by default), only after the previous picture arrived and showed, and slows down by itself when pictures take long (the connection stays idle at least as long as a picture takes); the 'screen' budget allows twice the fastest rate. screen.close, the end of the session or the owner's switch stops a picture on its way. Pictures are never written to disk, logged or cached; binary messages are host-to-phone only (a phone's binary message still closes the session).",
@@ -52,6 +53,9 @@
     "captureTimeoutMs": 15000,
     "autoRefreshMs": 1000,
     "autoRefreshRates": [1, 2, 4],
+    "pointMaxAgeMs": 5000,
+    "pointErrors": ["disabled", "not_open", "stale", "display_changed", "locked", "button_held", "failed"],
+    "$pointComment": "Pointing from the picture (M2.1): screen.point {id, frame, x, y} puts the PC's pointer where the owner tapped picture 'frame' (a screen.frame id this session received whole), at x, y: fractions of the picture's width and height, each from 0 up to (not including) 1. It never clicks. The host checks: the preview open, the owner's switch on, the picture one of the last few this session sent whole and at most pointMaxAgeMs old (from just before its capture, on the PC's clock), the PC not locked, the display still exactly where it was captured, no mouse button held (drag lock). Then it maps the fraction onto that display in physical desktop pixels and places the pointer there exactly. Answer: screen.pointed {id}, or screen.point_refused {id, error} with an error from pointErrors. Applied in order with the touchpad and keyboard.",
     "errors": ["disabled", "not_open", "busy", "locked", "no_display", "too_large", "failed", "stopped"]
   },
   "transfers": {
@@ -170,7 +174,9 @@
       { "name": "a picture of the second display", "message": { "v": 1, "type": "screen.capture", "id": 2, "display": 1 } },
       { "name": "a full-quality picture (asked for by the owner)", "message": { "v": 1, "type": "screen.capture", "id": 3, "display": 0, "quality": "full" } },
       { "name": "a light picture for Auto Refresh", "message": { "v": 1, "type": "screen.capture", "id": 4, "display": 0, "quality": "preview" } },
-      { "name": "close screen preview", "message": { "v": 1, "type": "screen.close" } }
+      { "name": "close screen preview", "message": { "v": 1, "type": "screen.close" } },
+      { "name": "point at the middle of picture 7", "message": { "v": 1, "type": "screen.point", "id": 1, "frame": 7, "x": 0.5, "y": 0.5 } },
+      { "name": "point at the top-left corner of picture 8", "message": { "v": 1, "type": "screen.point", "id": 2, "frame": 8, "x": 0, "y": 0 } }
     ],
     "invalid": [
       { "name": "malformed JSON", "raw": "{\"v\":1,\"type\":", "error": "malformed" },
@@ -287,7 +293,13 @@
       { "name": "a screen capture of display 16", "raw": "{\"v\":1,\"type\":\"screen.capture\",\"id\":1,\"display\":16}", "error": "invalid_field" },
       { "name": "a screen capture of a negative display", "raw": "{\"v\":1,\"type\":\"screen.capture\",\"id\":1,\"display\":-1}", "error": "invalid_field" },
       { "name": "a screen capture of an unknown quality", "raw": "{\"v\":1,\"type\":\"screen.capture\",\"id\":1,\"quality\":\"max\"}", "error": "invalid_field" },
-      { "name": "a screen capture with a numeric quality", "raw": "{\"v\":1,\"type\":\"screen.capture\",\"id\":1,\"quality\":90}", "error": "invalid_field" }
+      { "name": "a screen capture with a numeric quality", "raw": "{\"v\":1,\"type\":\"screen.capture\",\"id\":1,\"quality\":90}", "error": "invalid_field" },
+      { "name": "a point at the picture's right edge (x = 1)", "raw": "{\"v\":1,\"type\":\"screen.point\",\"id\":1,\"frame\":1,\"x\":1,\"y\":0.5}", "error": "invalid_field" },
+      { "name": "a point left of the picture", "raw": "{\"v\":1,\"type\":\"screen.point\",\"id\":1,\"frame\":1,\"x\":-0.01,\"y\":0.5}", "error": "invalid_field" },
+      { "name": "a point in pixels rather than fractions", "raw": "{\"v\":1,\"type\":\"screen.point\",\"id\":1,\"frame\":1,\"x\":960,\"y\":540}", "error": "invalid_field" },
+      { "name": "a point without a picture", "raw": "{\"v\":1,\"type\":\"screen.point\",\"id\":1,\"x\":0.5,\"y\":0.5}", "error": "invalid_field" },
+      { "name": "a point with picture 0", "raw": "{\"v\":1,\"type\":\"screen.point\",\"id\":1,\"frame\":0,\"x\":0.5,\"y\":0.5}", "error": "invalid_field" },
+      { "name": "a point with a text coordinate", "raw": "{\"v\":1,\"type\":\"screen.point\",\"id\":1,\"frame\":1,\"x\":\"0.5\",\"y\":0.5}", "error": "invalid_field" }
     ]
   },
   "hostToClient": {
@@ -315,7 +327,9 @@
       { "name": "screen preview allowed, two displays", "message": { "v": 1, "type": "screen.state", "enabled": true, "displays": [{ "width": 2560, "height": 1440, "primary": true }, { "width": 1920, "height": 1080, "primary": false }] } },
       { "name": "screen preview off on the PC", "message": { "v": 1, "type": "screen.state", "enabled": false, "displays": [] } },
       { "name": "a picture in eight parts", "message": { "v": 1, "type": "screen.frame", "id": 7, "display": 0, "width": 1920, "height": 1080, "format": "jpeg", "bytes": 250000, "parts": 8, "displays": [{ "width": 2560, "height": 1440, "primary": true }] } },
-      { "name": "no picture: the PC is locked", "message": { "v": 1, "type": "screen.refused", "id": 8, "error": "locked" } }
+      { "name": "no picture: the PC is locked", "message": { "v": 1, "type": "screen.refused", "id": 8, "error": "locked" } },
+      { "name": "the pointer is where the owner tapped", "message": { "v": 1, "type": "screen.pointed", "id": 3 } },
+      { "name": "not moved: the picture is too old", "message": { "v": 1, "type": "screen.point_refused", "id": 4, "error": "stale" } }
     ],
     "invalid": [
       { "name": "malformed JSON", "raw": "{", "error": "malformed" },
@@ -350,7 +364,9 @@
       { "name": "a picture larger than the limit", "raw": "{\"v\":1,\"type\":\"screen.frame\",\"id\":1,\"display\":0,\"width\":1920,\"height\":1080,\"format\":\"jpeg\",\"bytes\":4194305,\"parts\":129,\"displays\":[]}", "error": "invalid_field" },
       { "name": "a picture whose parts can't hold its bytes", "raw": "{\"v\":1,\"type\":\"screen.frame\",\"id\":1,\"display\":0,\"width\":1920,\"height\":1080,\"format\":\"jpeg\",\"bytes\":100000,\"parts\":2,\"displays\":[]}", "error": "invalid_field" },
       { "name": "a picture in another format", "raw": "{\"v\":1,\"type\":\"screen.frame\",\"id\":1,\"display\":0,\"width\":1920,\"height\":1080,\"format\":\"png\",\"bytes\":1000,\"parts\":1,\"displays\":[]}", "error": "invalid_field" },
-      { "name": "a screen refusal without an id", "raw": "{\"v\":1,\"type\":\"screen.refused\",\"error\":\"busy\"}", "error": "invalid_field" }
+      { "name": "a screen refusal without an id", "raw": "{\"v\":1,\"type\":\"screen.refused\",\"error\":\"busy\"}", "error": "invalid_field" },
+      { "name": "a pointing answer without an id", "raw": "{\"v\":1,\"type\":\"screen.pointed\"}", "error": "invalid_field" },
+      { "name": "a pointing refusal without an error", "raw": "{\"v\":1,\"type\":\"screen.point_refused\",\"id\":1}", "error": "invalid_field" }
     ]
   }
 }

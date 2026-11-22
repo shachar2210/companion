@@ -25,6 +25,19 @@ public sealed class Win32InputController : IInputController
 
     public bool MoveBy(int dx, int dy) => Send(Mouse(MouseEventFMove, dx, dy));
 
+    /// <summary>
+    /// M2.1, pointing from Screen Preview's picture: <c>SetCursorPos</c> on a per-monitor DPI aware thread, so (x, y) are
+    /// the same physical virtual-desktop pixels the capture copied, on any display and at any scaling, negative
+    /// coordinates included. One exact move (no pointer acceleration, no rounding through SendInput's 0-65535 scale), no
+    /// click; Windows sends the windows under it the usual mouse-move. True only when the pointer is there afterwards
+    /// (a <c>ClipCursor</c> confinement, for example, would keep it elsewhere).
+    /// </summary>
+    public bool MoveTo(int x, int y)
+    {
+        using var _ = PerMonitorDpi.Enter();
+        return SetCursorPos(x, y) && GetCursorPos(out var at) && at.X == x && at.Y == y;
+    }
+
     public bool SetButton(MouseButton button, ButtonState state)
     {
         var down = state == ButtonState.Down;

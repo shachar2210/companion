@@ -28,6 +28,15 @@ internal sealed class RecordingInputController : IInputController
         return true;
     }
 
+    /// <summary>What the next absolute move reports (M2.1), e.g. to simulate a confined cursor.</summary>
+    public bool NextMoveToSucceeds { get; set; } = true;
+
+    public bool MoveTo(int x, int y)
+    {
+        _events.Enqueue($"moveto {x},{y}");
+        return NextMoveToSucceeds;
+    }
+
     public bool Scroll(int horizontal, int vertical)
     {
         _events.Enqueue($"scroll {horizontal},{vertical}");
@@ -199,7 +208,7 @@ internal sealed class HostHarness : IAsyncDisposable
         });
 
     public static async Task<HostHarness> StartAsync(
-        Func<CompanionServerOptions, CompanionServerOptions>? configure = null, ILoggerProvider? logger = null)
+        Func<CompanionServerOptions, CompanionServerOptions>? configure = null, ILoggerProvider? logger = null, TimeProvider? time = null)
     {
         var options = new CompanionServerOptions
         {
@@ -217,6 +226,7 @@ internal sealed class HostHarness : IAsyncDisposable
         var server = CompanionServer.Create(
             options,
             input,
+            time,
             configureLogging: logger is null ? null : logging => logging.AddProvider(logger).SetMinimumLevel(LogLevel.Trace));
         await server.StartAsync(TestContext.Current.CancellationToken);
         return new HostHarness(server, input, options.Tls?.Certificate);

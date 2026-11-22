@@ -2,9 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import type { ConnectionSnapshot, HostConnection } from '../connection'
 import type { Diagnostics } from '../diagnostics'
 import { SCREEN_AUTO_REFRESH_RATES } from '../protocol'
-import type { ScreenProblem, ScreenSnapshot } from '../screenPreview'
+import type { PointCheck, Pointing, ScreenImage, ScreenProblem, ScreenSnapshot } from '../screenPreview'
 import { browserShareEnvironment, shareScreenshot, shareWords } from '../screenShare'
-import { fitSize, fitView, panBy, resizeView, toggleZoom, zoomAt, type Point, type Size, type View } from '../screenView'
+import { boxAt, fitSize, fitView, panBy, pictureAt, resizeView, toggleZoom, zoomAt, type Point, type Size, type View } from '../screenView'
 import type { Settings } from '../settings'
 import { statusLabel, tone } from '../statusTone'
 import { Touchpad, type TouchpadActions } from './Touchpad'
@@ -27,11 +27,17 @@ interface ScreenPreviewProps {
  * same touchpad as the main screen moves the PC's pointer, so the owner can watch and point at once; Auto Refresh shows
  * the result 1, 2 or 4 times a second (the owner's choice, slower by itself when the PC, the connection or this phone
  * can't keep up). Save/Share exports the PC's picture itself, whatever the zoom.
+ *
+ * Two modes for the picture: View (the default) only zooms and pans. Interact adds one thing: a deliberate single tap puts
+ * the PC's pointer on that spot (never a click); the owner checks it in the next picture and clicks with Click (or a tap
+ * on the touchpad), which acts wherever the pointer is then. Pinch, pan and double tap work the same in both modes.
  */
 export function ScreenPreview({ connection, snapshot, onClose, settings, onSettingsChange, diagnostics, touchpadActions }: ScreenPreviewProps) {
   const screen = connection.screen
   const state = useSyncExternalStore(screen.subscribe, screen.getSnapshot)
   const ready = state.enabled === true && screen.isAvailable
+  // View or Interact: starts in View every time the preview opens, so a tap never moves the pointer by surprise.
+  const [interact, setInteract] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => () => {
@@ -46,6 +52,32 @@ export function ScreenPreview({ connection, snapshot, onClose, settings, onSetti
     if (noticeTimer.current) clearTimeout(noticeTimer.current)
     setNotice(text)
     noticeTimer.current = text ? setTimeout(() => setNotice(null), 5000) : null
+  }
+
+  // What the PC did with the last pointing, said once per answer.
+  const pointing = state.pointing
+  const pointingKey = pointing ? `${pointing.id}:${pointing.state}` : ''
+  useEffect(() => {
+    if (!pointing || pointing.state === 'pending') return
+    say(pointing.state === 'moved' ? 'Pointer moved: check it in the next picture, then tap Click.' : pointWords(pointing.error))
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per answer
+  }, [pointingKey])
+
+  // A deliberate single tap on the picture in Interact mode (gestures decided it wasn't a double tap, pinch or pan).
+  const tapPicture = (image: ScreenImage, at: { x: number; y: number } | null) => {
+    if (!at) {
+      say('Tap on the picture itself to move the pointer there.')
+      return
+    }
+    const outcome = screen.pointAt(image, at.x, at.y)
+    const words = tapWords(outcome)
+    if (words) say(words)
+  }
+
+  const toggleInteract = () => {
+    const next = !interact
+    setInteract(next)
+    say(next ? 'Interact: tap the picture to move the pointer there, then tap Click.' : null)
   }
 
   // Share straight from the tap (iOS needs the tap's activation), the picture already here; or get one ready first.
@@ -90,6 +122,17 @@ export function ScreenPreview({ connection, snapshot, onClose, settings, onSetti
           title={`Ask for new pictures, up to ${rate === 1 ? 'one' : rate} a second`}
         >
           Auto
+        </button>
+        <button
+          type="button"
+          className="icon-button screen-interact"
+          aria-label="Interact: tap the picture to move the pointer"
+          aria-pressed={interact}
+          onClick={toggleInteract}
+        >
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <path fill="currentColor" d="M6 3.5 18.5 12l-5.6 1.3 3.3 6.3-2.3 1.2-3.3-6.3L6 18.3zm2 3.9v7.3l2.4-2.3 3.2-.7z" />
+          </svg>
         </button>
         <button
           type="button"
@@ -146,7 +189,7 @@ export function ScreenPreview({ connection, snapshot, onClose, settings, onSetti
         </div>
       )}
       <div className="screen-stage" data-touchpad={padShown ? 'on' : undefined} style={{ '--screen-ratio': String(ratio) } as CSSProperties}>
-        <Viewport state={state} onShown={(url) => screen.pictureShown(url)} />
+        <Viewport state={state} onShown={(url) => screen.pictureShown(url)} interact={interact} onTap={tapPicture} />
         {padShown && (
           // The same touchpad as the main screen: its own element, so its touches never reach the picture's gestures.
           <div className="screen-pad">
@@ -158,6 +201,20 @@ export function ScreenPreview({ connection, snapshot, onClose, settings, onSetti
         <p className="screen-footer" role="status">
           {notice ?? footer(state, settings.diagnostics)}
         </p>
+        {interact && (
+          // A left click wherever the PC's pointer is now (like a tap on the touchpad): never at an old picture's spot.
+          <button
+            type="button"
+            className="screen-click"
+            disabled={!screen.isAvailable}
+            onClick={() => {
+              touchpadActions.tap(1, 1)
+              say('Click sent.')
+            }}
+          >
+            Click
+          </button>
+        )}
         <div className="segmented screen-rate" role="radiogroup" aria-label="Auto Refresh pictures a second">
           {SCREEN_AUTO_REFRESH_RATES.map((choice) => (
             <button
@@ -178,7 +235,15 @@ export function ScreenPreview({ connection, snapshot, onClose, settings, onSetti
 }
 
 /** The picture, zoomed and panned by touch, with what is happening over it. */
-function Viewport({ state, onShown }: { state: ScreenSnapshot; onShown: (url: string) => void }) {
+interface ViewportProps {
+  state: ScreenSnapshot
+  onShown: (url: string) => void
+  /** Interact mode: a deliberate single tap points (onTap, with the tapped picture and the spot as fractions, or null off it). */
+  interact: boolean
+  onTap: (image: ScreenImage, at: Point | null) => void
+}
+
+function Viewport({ state, onShown, interact, onTap }: ViewportProps) {
   const box = useRef<HTMLDivElement | null>(null)
   const [boxSize, setBoxSize] = useState<Size>({ width: 0, height: 0 })
   const [view, setViewState] = useState<View>({ scale: 1, x: 0, y: 0 })
@@ -187,6 +252,7 @@ function Viewport({ state, onShown }: { state: ScreenSnapshot; onShown: (url: st
   const image = state.image
   const picture: Size | null = image ? { width: image.width, height: image.height } : null
   const pictureRef = useRef(picture)
+  const imageRef = useRef(image)
   // Another display or shape starts whole; the same display at another resolution (a light Auto Refresh picture after a
   // full one) keeps the zoom, since the view is relative to the picture's fitted size, which only its shape decides.
   const pictureKey = image ? `${image.display}:${(image.width / image.height).toFixed(3)}` : ''
@@ -196,9 +262,23 @@ function Viewport({ state, onShown }: { state: ScreenSnapshot; onShown: (url: st
     setViewState(next)
   }, [])
 
+  // Interact mode's single tap: the spot as fractions of the picture the owner saw when tapping.
+  const tapRef = useRef<((at: Point) => void) | null>(null)
+  useLayoutEffect(() => {
+    tapRef.current = interact
+      ? (at) => {
+          const tapped = imageRef.current
+          const shape = pictureRef.current
+          if (tapped && shape) onTap(tapped, pictureAt(at, boxRef.current, shape, viewRef.current))
+        }
+      : null
+  })
+  const { cancelTap, ...gestures } = useGestures(box, viewRef, boxRef, pictureRef, setView, tapRef)
+
   // Before the layout effects below, which read it.
   useLayoutEffect(() => {
     pictureRef.current = picture
+    imageRef.current = image
   })
 
   // The box's size, and keeping the same spot in view when it changes (rotation).
@@ -211,19 +291,21 @@ function Viewport({ state, onShown }: { state: ScreenSnapshot; onShown: (url: st
       if (next.width === previous.width && next.height === previous.height) return
       boxRef.current = next
       setBoxSize(next)
+      cancelTap() // Rotated or resized: a pending tap no longer means the same spot.
       if (pictureRef.current) setView(previous.width > 0 ? resizeView(viewRef.current, previous, next, pictureRef.current) : fitView(next, pictureRef.current))
     }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(element)
     return () => observer.disconnect()
-  }, [setView])
+  }, [setView, cancelTap])
 
   // A picture of another size (another display): show it whole. A new picture of the same display keeps the zoom,
   // so Auto Refresh never pulls the view away from what the owner is reading.
   useLayoutEffect(() => {
+    cancelTap()
     if (pictureRef.current && boxRef.current.width > 0) setView(fitView(boxRef.current, pictureRef.current))
-  }, [pictureKey, setView])
+  }, [pictureKey, setView, cancelTap])
 
   // Safari's own page zoom must not take the pinch (touch-action covers the rest).
   useEffect(() => {
@@ -234,12 +316,15 @@ function Viewport({ state, onShown }: { state: ScreenSnapshot; onShown: (url: st
     return () => element.removeEventListener('gesturestart', prevent)
   }, [])
 
-  const gestures = useGestures(box, viewRef, boxRef, pictureRef, setView)
+  useEffect(() => {
+    if (!interact) cancelTap()
+  }, [interact, cancelTap])
+  const mark = image && picture && boxSize.width > 0 ? pointingMark(state.pointing, image, boxSize, picture, view) : null
   const message = image ? null : emptyMessage(state)
   const notice = image ? overlayNotice(state.problem) : null
 
   return (
-    <div className="screen-viewport" ref={box} data-zoomed={view.scale > 1.01 ? 'true' : undefined} {...gestures}>
+    <div className="screen-viewport" ref={box} data-zoomed={view.scale > 1.01 ? 'true' : undefined} data-interact={interact ? 'true' : undefined} {...gestures}>
       {image && boxSize.width > 0 && picture && (
         <img
           className="screen-image"
@@ -263,9 +348,17 @@ function Viewport({ state, onShown }: { state: ScreenSnapshot; onShown: (url: st
           {message.text && <span>{message.text}</span>}
         </div>
       )}
+      {mark && <div key={mark.key} className="screen-point-mark" data-state={mark.state} style={{ left: `${mark.at.x}px`, top: `${mark.at.y}px` }} aria-hidden="true" />}
+      {interact && <div className="screen-mode-badge" aria-hidden="true">Interact</div>}
       {notice && <div className="screen-notice">{notice}</div>}
     </div>
   )
+}
+
+/** Where the last pointing's mark goes on this picture (box pixels), when it was on this display. */
+function pointingMark(pointing: Pointing | null, image: ScreenImage, box: Size, picture: Size, view: View) {
+  if (!pointing || pointing.display !== image.display) return null
+  return { key: pointing.id, state: pointing.state, at: boxAt(pointing, box, picture, view) }
 }
 
 /** One finger pans (when zoomed), two pinch, a double tap zooms in or back out. Touches stay here: none reach the PC. */
@@ -275,15 +368,25 @@ function useGestures(
   boxRef: RefObject<Size>,
   pictureRef: RefObject<Size | null>,
   setView: (view: View) => void,
+  singleTap: RefObject<((at: Point) => void) | null>,
 ) {
   const pointers = useRef(new Map<number, Point>())
+  // Interact mode's single tap waits out the double-tap window: a second tap makes it a zoom, never two pointings.
+  const pendingTap = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const cancelTap = useCallback(() => {
+    if (pendingTap.current !== null) clearTimeout(pendingTap.current)
+    pendingTap.current = null
+  }, [])
+  useEffect(() => cancelTap, [cancelTap])
   const pinch = useRef<{ distance: number; middle: Point; view: View } | null>(null)
   const tap = useRef<{ at: Point; time: number; moved: boolean } | null>(null)
   const lastTap = useRef<{ at: Point; time: number } | null>(null)
 
+  // Inside the box's border, where the picture is laid out (pointing maps from here).
   const local = (event: ReactPointerEvent): Point => {
-    const rect = box.current!.getBoundingClientRect()
-    return { x: event.clientX - rect.left, y: event.clientY - rect.top }
+    const element = box.current!
+    const rect = element.getBoundingClientRect()
+    return { x: event.clientX - rect.left - element.clientLeft, y: event.clientY - rect.top - element.clientTop }
   }
 
   const startPinch = () => {
@@ -293,6 +396,8 @@ function useGestures(
   }
 
   const onPointerDown = (event: ReactPointerEvent) => {
+    // Any new touch ends a single tap still waiting: it may be a double tap's second, a pan or a pinch.
+    cancelTap()
     if (!pictureRef.current) return
     event.currentTarget.setPointerCapture(event.pointerId)
     const at = local(event)
@@ -338,16 +443,25 @@ function useGestures(
     const picture = pictureRef.current
     if (event.type !== 'pointerup' || !ended || ended.moved || event.timeStamp - ended.time > 300 || !picture) return
     const previous = lastTap.current
-    if (previous && ended.time - previous.time < 350 && distance(previous.at, ended.at) < 40) {
+    if (previous && ended.time - previous.time < DOUBLE_TAP_MS && distance(previous.at, ended.at) < 40) {
       lastTap.current = null
       setView(toggleZoom(viewRef.current, ended.at, boxRef.current, picture))
     } else {
       lastTap.current = { at: ended.at, time: ended.time }
+      if (singleTap.current) {
+        pendingTap.current = setTimeout(() => {
+          pendingTap.current = null
+          singleTap.current?.(ended.at)
+        }, DOUBLE_TAP_MS)
+      }
     }
   }
 
-  return { onPointerDown, onPointerMove, onPointerUp: onPointerEnd, onPointerCancel: onPointerEnd, onLostPointerCapture: onPointerEnd }
+  return { onPointerDown, onPointerMove, onPointerUp: onPointerEnd, onPointerCancel: onPointerEnd, onLostPointerCapture: onPointerEnd, cancelTap }
 }
+
+/** Two taps closer than this (and 40 px) are a double tap: zoom. A single tap acts only after it, in Interact mode. */
+const DOUBLE_TAP_MS = 350
 
 function distance(a: Point, b: Point): number {
   return Math.hypot(a.x - b.x, a.y - b.y)
@@ -387,6 +501,41 @@ function problemWords(problem: ScreenProblem): { title: string; text: string } {
       return { title: 'Not connected to your PC', text: 'Screen Preview goes on once Companion is connected again.' }
     default:
       return { title: "Your PC couldn't show its screen", text: 'Tap Refresh to try again.' }
+  }
+}
+
+/** What a tap in Interact mode did, when it didn't point. */
+function tapWords(outcome: PointCheck): string | null {
+  switch (outcome) {
+    case 'ok':
+    case 'busy':
+      return null
+    case 'stale':
+      return 'That picture is too old to point at. Getting a fresh one: tap again once it shows.'
+    case 'no_picture':
+      return 'Wait for the picture, then tap.'
+    default:
+      return 'Pointing needs a current picture of your PC.'
+  }
+}
+
+/** Why the PC didn't move the pointer, in the owner's words. */
+function pointWords(error: string | null): string {
+  switch (error) {
+    case 'stale':
+      return 'That picture was too old to point at. Tap again on the fresh one.'
+    case 'display_changed':
+      return 'The display changed since that picture. Tap again on the fresh one.'
+    case 'locked':
+      return 'Your PC is locked: the pointer stayed where it was.'
+    case 'button_held':
+      return 'A mouse button is held (drag lock). Release it, then tap again.'
+    case 'disabled':
+      return 'Screen Preview is off on your PC.'
+    case 'timeout':
+      return "Your PC didn't answer. The pointer may not have moved."
+    default:
+      return "Windows didn't move the pointer there."
   }
 }
 

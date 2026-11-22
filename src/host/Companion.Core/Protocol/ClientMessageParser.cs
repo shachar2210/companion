@@ -132,6 +132,11 @@ public static class ClientMessageParser
                     fields.OptionalInteger("display", 0, 0, ScreenProtocol.MaxDisplays - 1),
                     fields.Has("quality") ? fields.Choice("quality", Qualities) : ScreenQuality.Preview),
                 "screen.close" => new ScreenCloseMessage(),
+                "screen.point" => new ScreenPointMessage(
+                    fields.Integer("id", 1, ScreenProtocol.MaxCaptureId),
+                    fields.Integer("frame", 1, ScreenProtocol.MaxCaptureId),
+                    fields.Fraction("x"),
+                    fields.Fraction("y")),
                 _ => null,
             };
 
@@ -256,6 +261,22 @@ public static class ClientMessageParser
             }
 
             return Fail<double>($"'{name}' must be a finite number within the allowed range");
+        }
+
+        /// <summary>A finite number in [0, 1): a point inside a picture, as a fraction of its width or height.</summary>
+        public double Fraction(string name)
+        {
+            if (root.TryGetProperty(name, out var element)
+                && element.ValueKind == JsonValueKind.Number
+                && element.TryGetDouble(out var value)
+                && double.IsFinite(value)
+                && value >= 0
+                && value < 1)
+            {
+                return value;
+            }
+
+            return Fail<double>($"'{name}' must be a number from 0 up to (not including) 1");
         }
 
         public int NonZeroInteger(string name, int maxMagnitude)

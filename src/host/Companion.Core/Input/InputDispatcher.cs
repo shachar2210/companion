@@ -121,6 +121,37 @@ public sealed class InputDispatcher(IInputController controller, TimeProvider? t
         Report(slow);
     }
 
+    /// <summary>
+    /// Puts the pointer at a desktop pixel (M2.1, pointing from the picture). Refused (<see cref="PointOutcome.ButtonHeld"/>)
+    /// while this dispatcher holds a mouse button, since moving then would drag something across the screen. Relative
+    /// motion's remainders start over. Doesn't close the phone's edit context: moving the pointer doesn't move the caret.
+    /// </summary>
+    internal PointOutcome MoveTo(InputLease lease, int x, int y)
+    {
+        TimeSpan? slow = null;
+        var outcome = PointOutcome.Failed;
+        lock (_gate)
+        {
+            if (ReferenceEquals(_owner, lease))
+            {
+                if (_held.Contains(true))
+                {
+                    outcome = PointOutcome.ButtonHeld;
+                }
+                else
+                {
+                    _pointerX = _pointerY = 0;
+                    var start = _time.GetTimestamp();
+                    outcome = controller.MoveTo(x, y) ? PointOutcome.Moved : PointOutcome.Failed;
+                    slow = Measure(start);
+                }
+            }
+        }
+
+        Report(slow);
+        return outcome;
+    }
+
     internal void Scroll(InputLease lease, double dx, double dy)
     {
         TimeSpan? slow = null;
@@ -525,6 +556,9 @@ public sealed class InputLease : IDisposable
     public bool IsActive => _dispatcher.IsOwner(this);
 
     public void Move(double dx, double dy) => _dispatcher.Move(this, dx, dy);
+
+    /// <summary>M2.1: the pointer to a desktop pixel (pointing from Screen Preview's picture); never clicks.</summary>
+    public PointOutcome MoveTo(int x, int y) => _dispatcher.MoveTo(this, x, y);
 
     public void Scroll(double dx, double dy) => _dispatcher.Scroll(this, dx, dy);
 

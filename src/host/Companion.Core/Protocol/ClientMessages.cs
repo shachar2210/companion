@@ -189,3 +189,12 @@ public sealed record ScreenCaptureMessage(int Id, int Display, ScreenQuality Qua
 
 /// <summary>M2.1: the phone closed Screen Preview (<c>screen.close</c>); a picture still on its way is stopped.</summary>
 public sealed record ScreenCloseMessage : ClientMessage;
+
+/// <summary>
+/// M2.1: put the PC's pointer where the owner tapped picture <paramref name="Frame"/> (<c>screen.point</c>): at
+/// (<paramref name="X"/>, <paramref name="Y"/>), fractions of the picture's width and height in [0, 1). Never clicks.
+/// The host checks the picture itself (sent whole by this session, fresh, the display unchanged, not locked) and maps the
+/// point to the display as it was captured. <paramref name="Id"/> is the phone's own counter, echoed in the answer
+/// (<c>screen.pointed</c> or <c>screen.point_refused</c>).
+/// </summary>
+public sealed record ScreenPointMessage(int Id, int Frame, double X, double Y) : ClientMessage;

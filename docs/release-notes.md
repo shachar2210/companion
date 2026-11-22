@@ -46,6 +46,11 @@ the ZIP unblocked, SmartScreen didn't ask.
   development PC first: 4 a second costs about a percent or two of the PC and doesn't change input timings
   ([screen-preview.md §12](screen-preview.md#12-faster-auto-refresh-measurements-and-design)). The PC's budget for
   Screen Preview's requests is now 8 a second (burst 20).
+- **Interact mode, to try on the iPhone:** in Screen Preview, a single tap on the picture puts the PC's pointer on that
+  spot (never a click); the next picture shows it, and **Click** (or a tap on the touchpad) clicks wherever the pointer
+  is. The PC checks the picture itself (at most 5 s old, its display unchanged, not locked) and places the pointer
+  exactly, on any display and at any scaling. View mode, the default, is unchanged
+  ([screen-preview.md §13](screen-preview.md#13-interact-mode-pointing-from-the-picture)).
 
 ### Changed
 

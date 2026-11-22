@@ -69,6 +69,7 @@ Input is accepted only after `session.ready`. Pings are allowed in any state aft
 | `screen.open` | M2.1: Screen Preview opened; the PC shows this phone as viewing (while the owner allows it) | screen; needs `screen` |
 | `screen.capture` | M2.1: `id` (1 to 2³¹−1, the phone's counter), `display` (0-15, optional, default 0), `quality` (optional): `preview` (default; Auto Refresh: ≤ 1920 px, JPEG 80) or `full` (asked for by the owner: native up to 3840 px, JPEG 90): one picture, only while open | screen; needs `screen` |
 | `screen.close` | M2.1: Screen Preview closed; a picture on its way is stopped | screen; needs `screen` |
+| `screen.point` | M2.1, Interact mode: `id` (the phone's counter), `frame` (a `screen.frame` id this session received whole), `x`, `y` (fractions of the picture, each 0 up to, not including, 1): put the pointer on that spot; never clicks | screen; needs `screen` |
 
 `deviceName` rejects control, format (bidi override, zero-width), separator, private-use and
 unassigned characters, because it is shown in the PC's approval prompt.
@@ -90,6 +91,8 @@ unassigned characters, because it is shown in the PC's approval prompt.
 | `screen.state` | M2.1, after `screen.open` and when the owner's switch changes: `enabled`; `displays`: `{width, height, primary}` in physical pixels, primary first (empty while off) |
 | `screen.frame` | M2.1: `id`, `display` (the one captured), `width`, `height`, `format`: `jpeg`, `bytes` (≤ 4 MiB), `parts` (= ⌈bytes / 32768⌉), `displays`; exactly `parts` **binary** messages follow, in order |
 | `screen.refused` | M2.1: `id`; `error`: `disabled`, `not_open`, `busy`, `locked`, `no_display`, `too_large`, `failed` or `stopped` |
+| `screen.pointed` | M2.1: `id` of the `screen.point`: the pointer is there (nothing clicked) |
+| `screen.point_refused` | M2.1: `id`; `error`: `disabled`, `not_open`, `stale` (unknown picture, or older than 5 s), `display_changed`, `locked`, `button_held` or `failed` |
 
 ## Semantics
 
@@ -344,6 +347,12 @@ A picture of the PC's screen on the phone, one at a time: [screen-preview.md](sc
 - **Stops.** `screen.close`, every end of the session, and the switch turning off stop a picture between two parts.
   When the switch changes while the preview is open, the phone hears `screen.state` at once.
 - **Never kept.** Pictures exist only in memory on both sides: never written to disk, logged or cached.
+- **Pointing from the picture** (`screen.point`, Interact mode). The phone names the picture (`frame`) and the spot as
+  fractions of it; the PC checks the picture itself (one of the last 3 this session sent whole, at most `pointMaxAgeMs`
+  old from just before its capture on the PC's clock), that the PC isn't locked, that the display is exactly where it
+  was captured and that no mouse button is held, then maps the fraction onto that display in physical desktop pixels and
+  places the pointer there. It never clicks; clicking stays `input.button`, at wherever the pointer is. Applied in order
+  with the touchpad and keyboard; answered with `screen.pointed` or `screen.point_refused`.
 
 ## Keyboard lab (S2, development only)
 

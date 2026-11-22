@@ -103,6 +103,15 @@ public sealed record ScreenFrameMessage(int Id, int Display, int Width, int Heig
 /// <summary>M2.1: no picture for capture <paramref name="Id"/> (<c>screen.refused</c>); <paramref name="Error"/> is a code from <see cref="ScreenProtocol.Errors"/>.</summary>
 public sealed record ScreenRefusedMessage(int Id, string Error) : HostMessage("screen.refused");
 
+/// <summary>M2.1: the pointer is where <c>screen.point</c> <paramref name="Id"/> asked (<c>screen.pointed</c>). Nothing was clicked.</summary>
+public sealed record ScreenPointedMessage(int Id) : HostMessage("screen.pointed");
+
+/// <summary>
+/// M2.1: the pointer wasn't moved for <c>screen.point</c> <paramref name="Id"/> (<c>screen.point_refused</c>);
+/// <paramref name="Error"/> is a code from <see cref="ScreenProtocol.PointErrors"/>.
+/// </summary>
+public sealed record ScreenPointRefusedMessage(int Id, string Error) : HostMessage("screen.point_refused");
+
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(PairPendingMessage))]
 [JsonSerializable(typeof(PairApprovedMessage))]
@@ -116,4 +125,6 @@ public sealed record ScreenRefusedMessage(int Id, string Error) : HostMessage("s
 [JsonSerializable(typeof(ScreenStateMessage))]
 [JsonSerializable(typeof(ScreenFrameMessage))]
 [JsonSerializable(typeof(ScreenRefusedMessage))]
+[JsonSerializable(typeof(ScreenPointedMessage))]
+[JsonSerializable(typeof(ScreenPointRefusedMessage))]
 public sealed partial class HostMessageJsonContext : JsonSerializerContext;

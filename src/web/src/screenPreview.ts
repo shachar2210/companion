@@ -6,6 +6,7 @@ import {
   SCREEN_AUTO_REFRESH_RATES,
   SCREEN_CAPTURE_TIMEOUT_MS,
   SCREEN_PART_BYTES,
+  SCREEN_POINT_MAX_AGE_MS,
   type ClientMessage,
   type HostMessage,
   type ScreenDisplay,
@@ -17,6 +18,8 @@ import {
  * this page's memory: never stored, cached or sent anywhere.
  */
 export interface ScreenImage {
+  /** The PC's frame id (the capture request's id): what pointing from this picture names. */
+  id: number
   url: string
   blob: Blob
   width: number
@@ -33,6 +36,29 @@ export interface ScreenImage {
  * Why there is no new picture. The PC's codes (locked, failed…), plus this page's own: the PC didn't answer in time,
  * or the connection is gone.
  */
+/**
+ * Pointing from the picture (Interact mode): the last tap's place on the picture (fractions) and what the PC did with it.
+ * Never a click: Click acts wherever the pointer is when it is tapped.
+ */
+export interface Pointing {
+  id: number
+  /** The picture tapped (its frame id) and its display. */
+  frame: number
+  display: number
+  x: number
+  y: number
+  state: 'pending' | 'moved' | 'refused'
+  /** The PC's code when refused (a newer PC may send another), or 'timeout'. */
+  error: string | null
+}
+
+/**
+ * Whether a tap may point now. 'stale': the picture is older than the PC would accept (a fresh one is fetched instead);
+ * 'no_picture': none yet, or not of the chosen display; 'unavailable': disconnected, off, locked or another problem;
+ * 'busy': the previous pointing hasn't been answered.
+ */
+export type PointCheck = 'ok' | 'stale' | 'no_picture' | 'unavailable' | 'busy'
+
 export type ScreenProblem = 'disabled' | 'locked' | 'no_display' | 'too_large' | 'failed' | 'timeout' | 'disconnected'
 
 /** Auto Refresh's pictures a second, as the owner chose it (1, the default; 2; 4). */
@@ -73,6 +99,8 @@ export interface ScreenSnapshot {
   achievedRate: number | null
   /** The last picture: from its last part to on screen (decoded and shown), in ms; null until it showed. */
   shownMs: number | null
+  /** The last pointing from the picture, or null. */
+  pointing: Pointing | null
 }
 
 export interface ScreenEnvironment {
@@ -106,12 +134,16 @@ const CLOSED: ScreenSnapshot = {
   rate: 1,
   achievedRate: null,
   shownMs: null,
+  pointing: null,
 }
 
 const PC_PROBLEMS = ['disabled', 'locked', 'no_display', 'too_large', 'failed'] as const satisfies readonly ScreenProblem[]
 
 /** A busy answer (rare: the previous picture's last part had just left) is retried once, after this. */
 const BUSY_RETRY_MS = 500
+
+/** Pointing is answered at once on the PC's receive loop; no answer after this means trouble, and nothing more is assumed. */
+const POINT_TIMEOUT_MS = 5000
 
 /** A picture that hasn't shown after this counts as shown (a hidden page, a picture that won't decode), and as slow. */
 const SHOWN_WAIT_MS = 1000
@@ -161,6 +193,8 @@ export class ScreenPreviewClient {
   /** The picture that arrived and hasn't shown yet: Auto Refresh waits for it (or SHOWN_WAIT_MS). */
   private showing: { url: string; startedAt: number; arrivedAt: number } | null = null
   private shownTimer: unknown = null
+  private nextPointId = 0
+  private pointTimer: unknown = null
   /** Recent pictures' time from request to screen, smoothed; null before the first. */
   private busyMs: number | null = null
   /** When recent Auto Refresh pictures showed, to tell the achieved rate. */
@@ -208,6 +242,7 @@ export class ScreenPreviewClient {
     this.clearNext()
     this.clearShowing()
     this.autoShown = []
+    this.dropPointing()
     if (this.snapshot.open && wasConnected) this.update({ loading: false, auto: false, problem: 'disconnected' })
     else if (this.snapshot.loading || this.snapshot.auto) this.update({ loading: false, auto: false })
   }
@@ -232,6 +267,7 @@ export class ScreenPreviewClient {
     this.clearNext()
     this.clearShowing()
     this.autoShown = []
+    this.dropPointing()
     this.again = false
     this.wantFull = false
     this.prepared = false
@@ -303,6 +339,47 @@ export class ScreenPreviewClient {
     if (this.snapshot.shareable && this.snapshot.shareable !== this.snapshot.image) this.update({ shareable: null })
   }
 
+  /**
+   * How old `image` is at most, in ms: since it arrived, plus the whole time from asking for it to its arrival (its
+   * capture happened somewhere in between). Generous on purpose: the phone never points at a picture the PC would
+   * still call fresh by a smaller margin than the network's delay.
+   */
+  pictureAge(image: ScreenImage): number {
+    return Math.max(0, this.env.now() - image.receivedAt) + image.elapsedMs
+  }
+
+  /** Whether a tap on `image` may point now (see {@link PointCheck}). */
+  pointCheck(image: ScreenImage | null = this.snapshot.image): PointCheck {
+    const s = this.snapshot
+    if (!this.canAsk() || s.problem !== null) return 'unavailable'
+    if (!image || image.display !== s.display || s.image?.display !== s.display) return 'no_picture'
+    if (s.pointing?.state === 'pending') return 'busy'
+    if (this.pictureAge(image) > SCREEN_POINT_MAX_AGE_MS) return 'stale'
+    return 'ok'
+  }
+
+  /**
+   * Interact mode: the owner tapped `image` at (x, y), fractions of the picture. Puts the PC's pointer there (the PC
+   * checks the picture again and maps it to its display); never clicks. A picture too old to point at isn't used: a
+   * fresh one is fetched instead, for the owner to tap again. Returns what happened to the tap.
+   */
+  pointAt(image: ScreenImage, x: number, y: number): PointCheck {
+    if (!(x >= 0 && x < 1 && y >= 0 && y < 1)) return 'no_picture'
+    const check = this.pointCheck(image)
+    if (check === 'stale' && !this.pending) this.request('full')
+    if (check !== 'ok') return check
+    this.clearPointTimer()
+    const id = ++this.nextPointId
+    this.update({ pointing: { id, frame: image.id, display: image.display, x, y, state: 'pending', error: null } })
+    this.pointTimer = this.env.setTimeout(() => {
+      this.pointTimer = null
+      const pointing = this.snapshot.pointing
+      if (pointing?.id === id && pointing.state === 'pending') this.update({ pointing: { ...pointing, state: 'refused', error: 'timeout' } })
+    }, POINT_TIMEOUT_MS)
+    this.send({ type: 'screen.point', id, frame: image.id, x, y })
+    return 'ok'
+  }
+
   /** The app went to the background (or the screen locked): stop asking at once. */
   pageHidden(): void {
     if (!this.snapshot.auto) return
@@ -313,7 +390,7 @@ export class ScreenPreviewClient {
 
   // ---- The PC's answers
 
-  handle(message: Extract<HostMessage, { type: 'screen.state' | 'screen.frame' | 'screen.refused' }>): void {
+  handle(message: Extract<HostMessage, { type: 'screen.state' | 'screen.frame' | 'screen.refused' | 'screen.pointed' | 'screen.point_refused' }>): void {
     switch (message.type) {
       case 'screen.state':
         this.onState(message.enabled, message.displays)
@@ -323,6 +400,10 @@ export class ScreenPreviewClient {
         break
       case 'screen.refused':
         this.onRefused(message.id, message.error)
+        break
+      case 'screen.pointed':
+      case 'screen.point_refused':
+        this.onPointAnswer(message.id, message.type === 'screen.pointed' ? null : message.error)
         break
     }
   }
@@ -348,7 +429,7 @@ export class ScreenPreviewClient {
     const previous = this.snapshot.image
     const quality = this.pending.quality
     const now = this.env.now()
-    const image: ScreenImage = { url: this.env.createUrl(blob), blob, ...assembly.frame, quality, receivedAt: now, elapsedMs: Math.max(0, now - this.pending.startedAt) }
+    const image: ScreenImage = { id: assembly.id, url: this.env.createUrl(blob), blob, ...assembly.frame, quality, receivedAt: now, elapsedMs: Math.max(0, now - this.pending.startedAt) }
     const startedAt = this.pending.startedAt
     this.finishPending()
     // Auto Refresh's next request waits until this one shows (pictureShown), or SHOWN_WAIT_MS.
@@ -383,6 +464,7 @@ export class ScreenPreviewClient {
       // phone has are let go: the owner withdrew the permission.
       this.clearNext()
       this.clearShowing()
+      this.dropPointing()
       this.dropPending()
       this.wantFull = false
       this.prepared = false
@@ -393,6 +475,30 @@ export class ScreenPreviewClient {
     const first = this.snapshot.enabled !== true
     this.update({ enabled: true, displays, display, problem: this.snapshot.problem === 'disabled' || this.snapshot.problem === 'disconnected' ? null : this.snapshot.problem })
     if (first && !this.pending) this.request('full')
+  }
+
+  /**
+   * The PC's answer to pointing. Moved: without Auto Refresh, one fresh picture follows, so the owner sees where the
+   * pointer went before clicking. A picture the PC found too old or whose display changed: a fresh one too.
+   */
+  private onPointAnswer(id: number, error: string | null): void {
+    const pointing = this.snapshot.pointing
+    if (pointing?.id !== id || pointing.state !== 'pending') return
+    this.clearPointTimer()
+    this.update({ pointing: { ...pointing, state: error === null ? 'moved' : 'refused', error } })
+    const fresh = error === null || error === 'stale' || error === 'display_changed'
+    if (fresh && !this.snapshot.auto && !this.pending && this.canAsk()) this.request('full')
+  }
+
+  private clearPointTimer(): void {
+    if (this.pointTimer !== null) this.env.clearTimeout(this.pointTimer)
+    this.pointTimer = null
+  }
+
+  /** Forgets the last pointing: closing, a disconnection, the PC turning Screen Preview off. */
+  private dropPointing(): void {
+    this.clearPointTimer()
+    if (this.snapshot.pointing) this.update({ pointing: null })
   }
 
   private onFrame(frame: Extract<HostMessage, { type: 'screen.frame' }>): void {

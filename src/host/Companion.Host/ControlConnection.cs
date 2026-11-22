@@ -302,7 +302,7 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel
             case (Phase.Active, ClipboardGetMessage get):
                 await _transfers.OnClipboardGetAsync(get);
                 break;
-            case (Phase.Active, ScreenOpenMessage or ScreenCaptureMessage or ScreenCloseMessage) when _screen is null:
+            case (Phase.Active, ScreenOpenMessage or ScreenCaptureMessage or ScreenCloseMessage or ScreenPointMessage) when _screen is null:
                 // Never granted without a screen source; a backstop only.
                 RequestClose(CloseCodes.FeatureUnavailable, "this feature is not available on this connection");
                 return;
@@ -314,6 +314,9 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel
                 break;
             case (Phase.Active, ScreenCloseMessage):
                 await _screen!.OnCloseAsync();
+                break;
+            case (Phase.Active, ScreenPointMessage point):
+                await PointAsync(point);
                 break;
             default:
                 RequestClose(CloseCodes.ProtocolError, "unexpected message in this state");
@@ -434,6 +437,29 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel
         {
             // The phone's row was behind: after the answer, it hears the app really in front, without the debounce.
             _apps?.Refresh();
+        }
+    }
+
+    /// <summary>
+    /// M2.1: pointing from Screen Preview's picture, applied here on the receive loop like the touchpad (in order with it
+    /// and the keyboard), through this session's input lease; the session checks the picture first. Always answered.
+    /// </summary>
+    private async Task PointAsync(ScreenPointMessage point)
+    {
+        InputLease lease;
+        lock (_gate)
+        {
+            lease = _lease!;
+        }
+
+        var error = _screen!.Point(point, lease.MoveTo);
+        if (error is null)
+        {
+            await SendAsync(new ScreenPointedMessage(point.Id), Json.ScreenPointedMessage);
+        }
+        else
+        {
+            await SendAsync(new ScreenPointRefusedMessage(point.Id, error), Json.ScreenPointRefusedMessage);
         }
     }
 

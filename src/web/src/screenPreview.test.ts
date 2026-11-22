@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SCREEN_AUTO_REFRESH_MS, SCREEN_CAPTURE_TIMEOUT_MS, type ClientMessage } from './protocol'
+import { SCREEN_AUTO_REFRESH_MS, SCREEN_CAPTURE_TIMEOUT_MS, SCREEN_POINT_MAX_AGE_MS, type ClientMessage } from './protocol'
 import { ScreenPreviewClient, type ScreenEnvironment } from './screenPreview'
 
 const DISPLAYS = [
@@ -517,5 +517,145 @@ describe('Screen Preview Auto Refresh rates (M2.1)', () => {
     expect(t.captures()).toHaveLength(count)
     t.advance(1)
     expect(t.captures()).toHaveLength(count + 1)
+  })
+})
+
+describe('Screen Preview Interact mode: pointing from the picture (M2.1)', () => {
+  /** Open, the first picture arrived; returns the helpers and that picture. */
+  const ready = () => {
+    const t = setup()
+    t.openEnabled()
+    t.advance(100)
+    t.answer()
+    return { ...t, image: t.snapshot().image! }
+  }
+  const points = (t: ReturnType<typeof setup>) => t.sent.filter((m): m is Extract<ClientMessage, { type: 'screen.point' }> => m.type === 'screen.point')
+
+  it('sends the tapped picture and the spot as fractions; never a click; the PC answer moves it', () => {
+    const t = ready()
+    expect(t.client.pointAt(t.image, 0.25, 0.5)).toBe('ok')
+    expect(points(t)).toEqual([{ type: 'screen.point', id: 1, frame: t.image.id, x: 0.25, y: 0.5 }])
+    expect(t.sent.some((m) => m.type.startsWith('input.'))).toBe(false)
+    expect(t.snapshot().pointing).toMatchObject({ id: 1, frame: t.image.id, state: 'pending', x: 0.25, y: 0.5 })
+
+    t.client.handle({ type: 'screen.pointed', id: 1 })
+    expect(t.snapshot().pointing).toMatchObject({ state: 'moved', error: null })
+  })
+
+  it('after the pointer moved, one fresh picture follows (without Auto Refresh), so the owner can check it', () => {
+    const t = ready()
+    const before = t.captures().length
+    t.client.pointAt(t.image, 0.5, 0.5)
+    t.client.handle({ type: 'screen.pointed', id: 1 })
+    expect(t.captures()).toHaveLength(before + 1)
+    expect(t.lastCapture().quality).toBe('full')
+    // A new picture never triggers anything else: no pointing, no click.
+    t.answer()
+    expect(points(t)).toHaveLength(1)
+    expect(t.sent.some((m) => m.type.startsWith('input.'))).toBe(false)
+  })
+
+  it('one pointing at a time: a tap while one is unanswered is ignored', () => {
+    const t = ready()
+    t.client.pointAt(t.image, 0.5, 0.5)
+    expect(t.client.pointAt(t.image, 0.6, 0.6)).toBe('busy')
+    expect(points(t)).toHaveLength(1)
+    t.client.handle({ type: 'screen.point_refused', id: 1, error: 'locked' })
+    expect(t.client.pointAt(t.image, 0.6, 0.6)).toBe('ok')
+  })
+
+  it('a picture older than the limit is never pointed at: a fresh one is fetched instead', () => {
+    const t = ready() // Arrived 100 ms after it was asked for: at most 100 ms old on arrival.
+    t.advance(SCREEN_POINT_MAX_AGE_MS - 100)
+    expect(t.client.pointCheck()).toBe('ok')
+    t.advance(1)
+    const before = t.captures().length
+    expect(t.client.pointAt(t.image, 0.5, 0.5)).toBe('stale')
+    expect(points(t)).toHaveLength(0)
+    expect(t.captures()).toHaveLength(before + 1) // The fresh picture, for the owner to tap again.
+    t.answer()
+    expect(t.client.pointAt(t.snapshot().image!, 0.5, 0.5)).toBe('ok')
+  })
+
+  it('a picture whose request took long counts as older (its capture could have happened early)', () => {
+    const t = setup()
+    t.openEnabled()
+    t.advance(4000) // A slow answer: captured anywhere in these 4 s.
+    t.answer()
+    t.advance(1001)
+    expect(t.client.pointCheck()).toBe('stale')
+  })
+
+  it('no pointing before a picture, from another display\'s picture, or while something is wrong', () => {
+    const t = setup()
+    t.client.open()
+    expect(t.client.pointCheck()).toBe('unavailable') // The PC hasn't said it is allowed.
+    t.client.handle({ type: 'screen.state', enabled: true, displays: DISPLAYS })
+    expect(t.client.pointCheck()).toBe('no_picture')
+    t.answer()
+    const first = t.snapshot().image!
+    t.client.selectDisplay(1) // Display 2 asked for: display 1's picture no longer counts.
+    expect(t.client.pointAt(first, 0.5, 0.5)).toBe('no_picture')
+    t.answer()
+    expect(t.client.pointCheck()).toBe('ok')
+    t.client.refresh()
+    t.client.handle({ type: 'screen.refused', id: t.lastCapture().id, error: 'locked' })
+    expect(t.client.pointCheck()).toBe('unavailable') // Locked: the picture shown is an older one.
+    expect(points(t)).toHaveLength(0)
+  })
+
+  it('a point outside the picture is never sent', () => {
+    const t = ready()
+    for (const [x, y] of [[1, 0.5], [-0.01, 0.5], [0.5, 1], [Number.NaN, 0.5]] as const) expect(t.client.pointAt(t.image, x, y)).toBe('no_picture')
+    expect(points(t)).toHaveLength(0)
+  })
+
+  it('the PC refusing a stale picture or a changed display brings a fresh one; other refusals do not', () => {
+    for (const [error, fresh] of [['stale', true], ['display_changed', true], ['locked', false], ['button_held', false], ['failed', false]] as const) {
+      const t = ready()
+      const before = t.captures().length
+      t.client.pointAt(t.image, 0.5, 0.5)
+      t.client.handle({ type: 'screen.point_refused', id: 1, error })
+      expect(t.snapshot().pointing).toMatchObject({ state: 'refused', error })
+      expect(t.captures()).toHaveLength(before + (fresh ? 1 : 0))
+    }
+  })
+
+  it('an answer that never comes ends as a timeout; a late one changes nothing', () => {
+    const t = ready()
+    t.client.pointAt(t.image, 0.5, 0.5)
+    t.advance(5000)
+    expect(t.snapshot().pointing).toMatchObject({ state: 'refused', error: 'timeout' })
+    t.client.handle({ type: 'screen.pointed', id: 1 })
+    expect(t.snapshot().pointing).toMatchObject({ state: 'refused', error: 'timeout' })
+  })
+
+  it('closing, a disconnection or the PC turning Screen Preview off forgets the pointing; answers after that are ignored', () => {
+    for (const stop of ['close', 'disconnect', 'off'] as const) {
+      const t = ready()
+      t.client.pointAt(t.image, 0.5, 0.5)
+      if (stop === 'close') t.client.close()
+      if (stop === 'disconnect') t.client.sessionEnded()
+      if (stop === 'off') t.client.handle({ type: 'screen.state', enabled: false, displays: [] })
+      expect(t.snapshot().pointing).toBeNull()
+      t.client.handle({ type: 'screen.pointed', id: 1 })
+      expect(t.snapshot().pointing).toBeNull()
+      expect(t.client.pointCheck(t.image)).not.toBe('ok')
+      if (stop !== 'disconnect') expect(t.timers.size).toBe(0)
+    }
+  })
+
+  it('works alongside Auto Refresh at 4 a second: pointing never waits for pictures and adds no requests of its own', () => {
+    const t = ready()
+    t.client.setAutoRate(4)
+    t.client.setAuto(true)
+    t.advance(250)
+    const inFlight = t.lastCapture().id
+    // A picture is on its way; the owner taps the one on screen.
+    expect(t.client.pointAt(t.snapshot().image!, 0.3, 0.3)).toBe('ok')
+    t.client.handle({ type: 'screen.pointed', id: 1 })
+    expect(t.lastCapture().id).toBe(inFlight) // Auto Refresh brings the next picture; nothing extra is asked for.
+    t.answer()
+    expect(t.snapshot().image!.id).toBe(inFlight)
   })
 })

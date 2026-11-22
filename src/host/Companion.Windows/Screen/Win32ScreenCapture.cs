@@ -24,13 +24,13 @@ public sealed class Win32ScreenCapture : IScreenCapture
 {
     public IReadOnlyList<DisplayInfo> ListDisplays()
     {
-        using var _ = DpiAware.Enter();
+        using var _ = PerMonitorDpi.Enter();
         return [.. Monitors().Select(m => new DisplayInfo(m.Bounds.Width, m.Bounds.Height, m.Primary))];
     }
 
     public ScreenCaptureResult Capture(int display, ScreenCaptureLimits limits)
     {
-        using var _ = DpiAware.Enter();
+        using var _ = PerMonitorDpi.Enter();
         if (!InputDesktopIsDefault())
         {
             return ScreenCaptureResult.Of(ScreenCaptureStatus.Locked);
@@ -50,6 +50,7 @@ public sealed class Win32ScreenCapture : IScreenCapture
         var width = Math.Max(1, (int)Math.Round(source.Width * scale));
         var height = Math.Max(1, (int)Math.Round(source.Height * scale));
 
+        var area = new DisplayArea(source.Left, source.Top, source.Width, source.Height);
         var encoded = Copy(source, width, height, scale, picture => ScreenEncoder.Jpeg(picture, limits.Quality));
         if (encoded is null)
         {
@@ -59,7 +60,13 @@ public sealed class Win32ScreenCapture : IScreenCapture
 
         return encoded.Length > limits.MaxBytes
             ? ScreenCaptureResult.Of(ScreenCaptureStatus.TooLarge, displays)
-            : new ScreenCaptureResult(ScreenCaptureStatus.Captured, encoded, width, height, index, displays);
+            : new ScreenCaptureResult(ScreenCaptureStatus.Captured, encoded, width, height, index, displays) { Area = area };
+    }
+
+    public IReadOnlyList<DisplayArea>? CurrentAreas()
+    {
+        using var _ = PerMonitorDpi.Enter();
+        return InputDesktopIsDefault() ? [.. Monitors().Select(m => new DisplayArea(m.Bounds.Left, m.Bounds.Top, m.Bounds.Width, m.Bounds.Height))] : null;
     }
 
     /// <summary>
@@ -68,7 +75,7 @@ public sealed class Win32ScreenCapture : IScreenCapture
     /// </summary>
     internal static Bitmap? CopyPrimaryForMeasurement(int maxWidth, int maxHeight)
     {
-        using var _ = DpiAware.Enter();
+        using var _ = PerMonitorDpi.Enter();
         if (!InputDesktopIsDefault() || Monitors() is not [var primary, ..])
         {
             return null;
@@ -243,34 +250,6 @@ public sealed class Win32ScreenCapture : IScreenCapture
 
     private sealed record Monitor(Rect Bounds, bool Primary);
 
-    /// <summary>Makes this thread per-monitor DPI aware for one capture, whatever the process is, and restores it after.</summary>
-    private readonly struct DpiAware : IDisposable
-    {
-        private readonly nint _previous;
-
-        private DpiAware(nint previous) => _previous = previous;
-
-        public static DpiAware Enter()
-        {
-            try
-            {
-                return new DpiAware(SetThreadDpiAwarenessContext(PerMonitorAwareV2));
-            }
-            catch (EntryPointNotFoundException)
-            {
-                return default; // Before Windows 10 1607: the process's own awareness applies.
-            }
-        }
-
-        public void Dispose()
-        {
-            if (_previous != 0)
-            {
-                SetThreadDpiAwarenessContext(_previous);
-            }
-        }
-    }
-
     // ---- Win32 (winuser.h, wingdi.h)
 
     private const int SrcCopy = 0x00CC0020;
@@ -280,7 +259,6 @@ public sealed class Win32ScreenCapture : IScreenCapture
     private const int MonitorInfoPrimary = 0x1;
     private const uint DesktopReadObjects = 0x0001;
     private const int UoiName = 2;
-    private static readonly nint PerMonitorAwareV2 = -4;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct Rect
@@ -350,9 +328,6 @@ public sealed class Win32ScreenCapture : IScreenCapture
     [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetMonitorInfo(nint monitor, ref MonitorInfo info);
-
-    [DllImport("user32.dll")]
-    private static extern nint SetThreadDpiAwarenessContext(nint context);
 
     [DllImport("user32.dll")]
     private static extern nint GetDC(nint window);

@@ -32,6 +32,13 @@ export const SCREEN_AUTO_REFRESH_MS = 1000
 /** The Auto Refresh rates the owner can choose, in pictures a second (the PC's `screen` budget allows the fastest). */
 export const SCREEN_AUTO_REFRESH_RATES = [1, 2, 4] as const
 export const SCREEN_ERRORS = ['disabled', 'not_open', 'busy', 'locked', 'no_display', 'too_large', 'failed', 'stopped'] as const
+/**
+ * Pointing from the picture (M2.1, `screen.point`): the PC uses a picture at most this old, from just before its capture.
+ * The phone stops earlier, by its own generous estimate of the age.
+ */
+export const SCREEN_POINT_MAX_AGE_MS = 5000
+/** Why the PC didn't move the pointer (`screen.point_refused`); a newer PC may send another. */
+export const SCREEN_POINT_ERRORS = ['disabled', 'not_open', 'stale', 'display_changed', 'locked', 'button_held', 'failed'] as const
 export type ScreenError = (typeof SCREEN_ERRORS)[number]
 /** 'preview': Auto Refresh, light; 'full': a picture the owner asked for (first picture, Refresh, Save/Share). */
 export type ScreenQuality = 'preview' | 'full'
@@ -113,6 +120,8 @@ export type ClientMessage =
   | { type: 'screen.open' }
   | { type: 'screen.capture'; id: number; display: number; quality: ScreenQuality }
   | { type: 'screen.close' }
+  /** M2.1: put the PC's pointer where the owner tapped picture `frame`: x, y are fractions of it, in [0, 1). Never clicks. */
+  | { type: 'screen.point'; id: number; frame: number; x: number; y: number }
 
 /** What the PC does with text from the phone: put it on its clipboard, also press Ctrl+V, or type it. */
 export type TransferDelivery = 'clipboard' | 'paste' | 'type' | 'lab'
@@ -168,6 +177,10 @@ export type HostMessage =
   | { type: 'screen.frame'; id: number; display: number; width: number; height: number; format: 'jpeg'; bytes: number; parts: number; displays: ScreenDisplay[] }
   /** M2.1: no picture for capture `id`; `error` is a code (a newer PC may send one this page doesn't know). */
   | { type: 'screen.refused'; id: number; error: string }
+  /** M2.1: the pointer is where `screen.point` `id` asked; nothing was clicked. */
+  | { type: 'screen.pointed'; id: number }
+  /** M2.1: the pointer wasn't moved for `screen.point` `id` (a code; a newer PC may send one this page doesn't know). */
+  | { type: 'screen.point_refused'; id: number; error: string }
 
 export type ParseError = 'malformed' | 'unsupported_version' | 'unknown_type' | 'invalid_field'
 
@@ -293,6 +306,14 @@ export function parseHostMessage(raw: string): ParseResult {
     case 'screen.refused': {
       const { id, error } = value
       return isPositiveInteger(id) && typeof error === 'string' && error.length <= 64 ? ok({ type: 'screen.refused', id, error }) : fail('invalid_field')
+    }
+    case 'screen.pointed': {
+      const { id } = value
+      return isPositiveInteger(id) ? ok({ type: 'screen.pointed', id }) : fail('invalid_field')
+    }
+    case 'screen.point_refused': {
+      const { id, error } = value
+      return isPositiveInteger(id) && typeof error === 'string' && error.length <= 64 ? ok({ type: 'screen.point_refused', id, error }) : fail('invalid_field')
     }
     default:
       return typeof value.type === 'string' ? fail('unknown_type') : fail('invalid_field')

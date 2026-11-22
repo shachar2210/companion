@@ -16,9 +16,15 @@ internal sealed class DryRunScreenCapture(TimeProvider time) : IScreenCapture
 {
     // Display 2 is larger than Auto Refresh's limit, so a full picture (2560 × 1440) and a preview (1920 × 1080) differ.
     private static readonly DisplayInfo[] Displays = [new(1920, 1080, true), new(2560, 1440, false)];
+
+    // Where they pretend to be: display 2 left of and a little above the primary, so pointing from its picture uses
+    // negative desktop coordinates, as a real second monitor there would.
+    private static readonly DisplayArea[] Areas = [new(0, 0, 1920, 1080), new(-2560, -360, 2560, 1440)];
     private int _count;
 
     public IReadOnlyList<DisplayInfo> ListDisplays() => Displays;
+
+    public IReadOnlyList<DisplayArea>? CurrentAreas() => Areas;
 
     public ScreenCaptureResult Capture(int display, ScreenCaptureLimits limits)
     {
@@ -38,7 +44,7 @@ internal sealed class DryRunScreenCapture(TimeProvider time) : IScreenCapture
         var image = ScreenEncoder.Jpeg(bitmap, limits.Quality);
         return image.Length > limits.MaxBytes
             ? ScreenCaptureResult.Of(ScreenCaptureStatus.TooLarge, Displays)
-            : new ScreenCaptureResult(ScreenCaptureStatus.Captured, image, width, height, index, Displays);
+            : new ScreenCaptureResult(ScreenCaptureStatus.Captured, image, width, height, index, Displays) { Area = Areas[index] };
     }
 
     private static void Draw(Graphics g, int width, int height, int display, int number, DateTimeOffset now)

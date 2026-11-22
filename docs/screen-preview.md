@@ -299,8 +299,9 @@ once a second, the PC's viewing indicator. Still to check, after the polish:
   purpose. Each picture is a whole JPEG: no video codec, no WebRTC, no differences between pictures.
 - **GDI's view of the screen:** what Windows composes for screen copies. Hardware-overlay video and DRM-protected
   content may show black; some games in exclusive fullscreen may not be captured.
-- **No input through the picture:** tapping the picture never clicks the PC. Controlling the PC stays the touchpad's job,
-  with the touchpad beside the picture; feedback is the next picture, about a second later, by design.
+- **No clicking through the picture:** in View mode the picture sends nothing; in Interact mode a tap only places the
+  pointer ([§13](#13-interact-mode-pointing-from-the-picture)), and clicking is a separate, deliberate Click (or a tap on
+  the touchpad) at wherever the pointer is. Feedback is the next picture, by design.
 - **One viewer:** Companion has one session in control at a time, so one phone views at a time.
 - **JPEG:** GDI+ always halves colour resolution, so coloured text edges stay a little soft even at quality 90; the
   brightness detail, which makes text readable, is close to the original. PNG would be exact at about four times the size.
@@ -433,3 +434,101 @@ the phone itself as "shown in … ms" (Settings › Developer › diagnostics).
    the status bar's latency shows the round trip with and without 4/s.
 4. Optional: walk to a weaker Wi-Fi spot: the footer may say "Slowed to …/s", and the pointer should still feel the same.
 5. Tell me which feels better, and whether anything got worse: then the default stays 1/s, or becomes 2/s or 4/s.
+
+## 13. Interact mode: pointing from the picture
+
+The owner asked (2026-11-22) to act on what the picture shows, safely: the picture may be older than the desktop, so a
+tap must never click by itself. **Interact mode** puts the PC's pointer on the spot tapped; the owner sees it in the
+next picture and clicks deliberately.
+
+### What the owner sees
+
+- **View / Interact:** the pointer-arrow button in the header. View (the default every time the preview opens) is as
+  before. Interact marks the picture's box with the accent colour and an "Interact" badge, and adds **Click** beside the
+  footer.
+- **A single tap** on the picture places the pointer there (a ring marks the spot while the PC answers, then fades);
+  the footer says "Pointer moved: check it in the next picture, then tap Click". Without Auto Refresh, one fresh picture
+  follows by itself, so the pointer shows where it went.
+- **Click** is a left click wherever the PC's pointer is *now*, exactly like a tap on the touchpad. It never uses the
+  picture's coordinates. The touchpad's tap therefore works as the same confirmation; Click is there for when the
+  touchpad is hidden, and to make the step obvious.
+- **Unchanged in both modes:** pinch, pan and double tap (zoom); the touchpad, keyboard, Auto Refresh, displays,
+  Save/Share. Switching modes keeps the zoom and pan.
+
+### The mapping
+
+On the phone, the picture is laid out whole ("fit" size *f*, centered) and transformed by the view (scale *s*, offset
+*o*), inside the box's border. A tap at box position *p* is on the picture at
+
+  `u = (p.x − o.x) / (f.width · s)`, `v = (p.y − o.y) / (f.height · s)`
+
+(`screenView.ts` `pictureAt`, the exact inverse of how the picture is drawn), and counts only for 0 ≤ *u*, *v* < 1:
+taps on the bands beside a whole picture are refused on the phone. Fractions don't depend on the picture's resolution,
+so a light 1920-pixel picture and a full native one of the same display give the same spot; zoom, pan, letterboxing and
+rotation are all inside the formula.
+
+On the PC, the picture's own record says which display was captured and where it sat on the virtual desktop when it
+was (`DisplayArea`: left, top, width, height in physical pixels, as the per-monitor DPI aware capture saw them). The
+pixel is *left* + ⌊*u*·*width*⌋, *top* + ⌊*v*·*height*⌋ (clamped to the last pixel). Physical pixels make display
+scaling irrelevant (a 3840 × 2160 display at 150 % is 3840 × 2160 here); displays left of or above the primary have
+negative coordinates, and portrait displays map their own way round.
+
+The pointer is placed with `SetCursorPos` on a per-monitor DPI aware thread: the same coordinate space as the capture,
+exact to the pixel, one move, no acceleration, no click (the codebase already places the pointer this way for drag
+presses). `SendInput`'s absolute mode was not used: it scales to 0–65535, which can be a pixel off. The PC checks the
+pointer arrived (a `ClipCursor` confinement would keep it elsewhere: `failed`).
+
+### Freshness and safeguards
+
+There is no way around one limit: the desktop can change between the picture and the tap (or between the pointing and
+the click). The design keeps that window short and visible, and never lets it turn into a click:
+
+| Safeguard | Where |
+|---|---|
+| Every picture carries its frame id; the PC remembers, per session, the last 3 it sent *whole*: display, area, and the time just before its capture (PC's clock) | PC |
+| A picture older than **5 s** (`pointMaxAgeMs`) or unknown is `stale`; a new session (reconnection), closing the preview or the switch turning off forgets them all | PC |
+| The display's area must be exactly as captured (resolution, place, arrangement), else `display_changed`; a locked PC or secure desktop is `locked` | PC |
+| A held mouse button (drag lock) is `button_held`: moving would drag | PC |
+| The phone estimates a picture's age generously (since it arrived + the whole request time) and doesn't send past 5 s: the tap fetches a fresh picture instead and says to tap again | phone |
+| No pointing before a picture, while it shows an older one (locked, failed, disconnected), off, or while the chosen display's picture hasn't arrived; one pointing at a time | phone |
+| A tap waits out the double-tap window (350 ms); any other touch, a pan, a pinch, a resize or rotation, or another picture shape cancels it | phone |
+| Pictures arriving never click or point; Click acts at the pointer's current position, not a picture's | both |
+
+**Why 5 s:** measured, a picture takes about 80 ms to capture and roughly 40–120 ms to reach the phone, and Auto
+Refresh replaces it every 0.25 to 1 s (§12). That leaves about 4 s to look, zoom and aim after a picture arrives. With
+Auto Refresh on, the limit is reached only if pictures stop coming; a manual snapshot can be used right after it
+arrives, and a picture left on screen longer gets refreshed rather than trusted.
+
+Nothing about pointing is logged beyond the dry run's "pointer placed" line (no positions, ever); pictures stay in memory.
+
+### Tests
+
+- **.NET:** `ScreenPointMappingTests` (1080p, the last pixel, any picture size, 150 % scaling, negative and portrait
+  displays, every pixel of a 1366-wide display, out of range); `InputDispatcherTests` (one placement, never a click,
+  remainders reset, refused while a button is held or for a superseded session); `ScreenPreviewTests` over WSS (the
+  pixel on both displays including negative coordinates; stale by age exactly at and past 5 s and unknown frames; only
+  the last 3; a moved, resized or unplugged display; locked; switch off and on, close, reopen; a reconnection; drag
+  lock; in order with the touchpad while a picture is on its way; Windows refusing; out-of-range fractions; no feature
+  over the development transport); the contract (fixtures' messages, errors and age).
+- **Web:** `screenView.test.ts` (`pictureAt`: bands, edges, zoom keeps the spot, pan offsets, the inverse of the mark,
+  resolution independence, rotation while zoomed, portrait displays); `screenPreview.test.ts` (fractions and frame sent,
+  never input; the fresh picture after moving; one at a time; stale by age, also from a slow request; other displays,
+  problems; outside points; refusals and timeouts; close, disconnection and switch off forget it; alongside Auto Refresh
+  at 4/s); `connection.test.ts` (the message's contract shape).
+- **Browser check** (dry run; display 2 sits at negative coordinates): View-mode taps never point; in Interact a single
+  tap points, after the double-tap window, at the spot measured from the image's own on-screen rectangle (within 0.2 %
+  fitted, 0.1 % zoomed about 10×) and clicks nothing; double tap, pinch and pan don't point or reach the PC; Click clicks;
+  a tap on the band beside the picture and on a picture older than 5 s don't point (a fresh picture comes); display 2
+  points; turned (844 × 390) and narrow (375 × 667) with Interact on, the header, Click and the rate choice fit; back to
+  View keeps the zoom. Opt-in, on the owner's request only: `RealWindowsInputTests` places the real pointer on every
+  display's corners and middle and checks it landed exactly (then puts it back; never presses).
+
+### On the iPhone
+
+1. Open Screen Preview, Auto at 1/s or 4/s. Zoom in on a small target (an icon, a tab, a button).
+2. Tap the pointer-arrow button: the picture gets a blue outline and "Interact"; **Click** appears.
+3. Tap the target once: a ring shows; within a second the next picture shows the PC's pointer on the target.
+4. Tap **Click** (or tap the touchpad): the target is clicked. Nothing should ever click without that.
+5. Also try: a double tap and a pinch in Interact (zoom only); turning the phone; display 2 if present (also left of the
+   main one, and at 125–150 % scaling); Auto off, wait 10 s, tap (the footer says the picture is too old, a fresh one
+   comes, tap again); drag lock on the touchpad, then a tap (refused, nothing dragged); Win+L, then a tap (locked).

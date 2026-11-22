@@ -668,6 +668,8 @@ export class HostConnection {
       case 'screen.state':
       case 'screen.frame':
       case 'screen.refused':
+      case 'screen.pointed':
+      case 'screen.point_refused':
         if (this.ready && this.features.includes('screen')) this.screen.handle(message)
         break
       case 'context.app':

@@ -236,6 +236,8 @@ public sealed class AppBoundActionTests
 
         public bool MoveBy(int dx, int dy) => true;
 
+        public bool MoveTo(int x, int y) => true;
+
         public bool SetButton(MouseButton button, ButtonState state) => true;
 
         public bool StartDrag(MouseButton button, double directionX, double directionY) => true;

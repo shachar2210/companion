@@ -693,6 +693,11 @@ describe('input path', () => {
     t.socket().receive({ type: 'transfer.text', id: request.id, source: 'clipboard', part: 0, parts: 1, text: 'from the PC' })
     t.connection.screen.open()
     t.socket().receive({ type: 'screen.state', enabled: true, displays: [{ width: 1920, height: 1080, primary: true }] })
+    // A picture, then Interact mode's pointing at it (M2.1).
+    const capture = t.socket().sent.find((m) => m.type === 'screen.capture')!
+    t.socket().receive({ type: 'screen.frame', id: capture.id, display: 0, width: 1920, height: 1080, format: 'jpeg', bytes: 100, parts: 1, displays: [{ width: 1920, height: 1080, primary: true }] })
+    t.socket().receiveBinary(100)
+    t.connection.screen.pointAt(t.connection.screen.getSnapshot().image!, 0.5, 0.5)
     t.connection.screen.close()
     vi.advanceTimersByTime(2000)
     t.socket().serverClose(1006)

@@ -1,4 +1,5 @@
 using System.Net.WebSockets;
+using Companion.Core.Input;
 using Companion.Core.Protocol;
 using Companion.Core.Screen;
 
@@ -18,11 +19,12 @@ public sealed class ScreenPreviewService : IDisposable
     private readonly Lock _gate = new();
     private readonly List<ScreenPreviewSession> _sessions = [];
 
-    public ScreenPreviewService(IScreenCapture capture, ScreenAccess access, Func<ScreenQuality, ScreenCaptureLimits>? limits = null)
+    public ScreenPreviewService(IScreenCapture capture, ScreenAccess access, Func<ScreenQuality, ScreenCaptureLimits>? limits = null, TimeProvider? time = null)
     {
         Capture = capture;
         Access = access;
         Limits = limits ?? ScreenCaptureLimits.For;
+        Time = time ?? TimeProvider.System;
         Access.Changed += OnAccessChanged;
     }
 
@@ -36,6 +38,9 @@ public sealed class ScreenPreviewService : IDisposable
 
     /// <summary>How large and how compressed a picture of each quality is.</summary>
     public Func<ScreenQuality, ScreenCaptureLimits> Limits { get; }
+
+    /// <summary>This PC's clock for the pictures' ages (pointing from the picture: <see cref="ScreenProtocol.MaxPointAge"/>).</summary>
+    public TimeProvider Time { get; }
 
     /// <summary>One capture at a time on this PC, whoever asks.</summary>
     internal SemaphoreSlim CaptureLock { get; } = new(1, 1);
@@ -129,6 +134,11 @@ internal sealed class ScreenPreviewSession(ScreenPreviewService service, IScreen
     private bool _viewing;
     private CancellationTokenSource? _inFlight;
 
+    /// <summary>The last pictures sent whole (newest last), for pointing from them: which display, where it was, when.</summary>
+    private readonly List<SentPicture> _pictures = [];
+
+    private sealed record SentPicture(int Id, int Display, DisplayArea Area, long CapturedAt);
+
     /// <summary>This phone has the preview open and the owner allows it: the PC shows that it is viewing the screen.</summary>
     public bool IsViewing
     {
@@ -178,6 +188,7 @@ internal sealed class ScreenPreviewSession(ScreenPreviewService service, IScreen
         {
             _open = false;
             _inFlight?.Cancel();
+            _pictures.Clear();
         }
 
         UpdateViewing();
@@ -234,6 +245,7 @@ internal sealed class ScreenPreviewSession(ScreenPreviewService service, IScreen
             _ended = true;
             _open = false;
             _inFlight?.Cancel();
+            _pictures.Clear();
         }
 
         UpdateViewing();
@@ -253,6 +265,7 @@ internal sealed class ScreenPreviewSession(ScreenPreviewService service, IScreen
             if (!service.Access.Enabled)
             {
                 _inFlight?.Cancel();
+                _pictures.Clear(); // Withdrawn: nothing seen before may be pointed at, even once it is on again.
             }
         }
 
@@ -274,6 +287,7 @@ internal sealed class ScreenPreviewSession(ScreenPreviewService service, IScreen
         try
         {
             ScreenCaptureResult result;
+            long capturedAt = 0;
             await service.CaptureLock.WaitAsync(token);
             try
             {
@@ -282,6 +296,8 @@ internal sealed class ScreenPreviewSession(ScreenPreviewService service, IScreen
                 result = await Task.Run(
                     () =>
                     {
+                        // Just before the copy: a picture is never younger than this (pointing checks its age).
+                        capturedAt = service.Time.GetTimestamp();
                         var picture = service.Capture.Capture(request.Display, limits);
 
                         // A full picture of a very busy 4K screen can outgrow the limit: the light one instead, once.
@@ -315,6 +331,10 @@ internal sealed class ScreenPreviewSession(ScreenPreviewService service, IScreen
             else
             {
                 error = await SendPictureAsync(request.Id, result, image, token);
+                if (error is null)
+                {
+                    Remember(new SentPicture(request.Id, result.Display, result.Area, capturedAt));
+                }
             }
         }
         catch (OperationCanceledException)
@@ -346,6 +366,82 @@ internal sealed class ScreenPreviewSession(ScreenPreviewService service, IScreen
             }
             catch (Exception ex) when (IsConnectionGone(ex))
             {
+            }
+        }
+    }
+
+    /// <summary>
+    /// <c>screen.point</c>, on the receive loop in order with the touchpad and keyboard: puts the pointer where the phone
+    /// tapped picture <c>Frame</c>, through <paramref name="moveTo"/> (the session's input lease). Checked here, whatever the
+    /// phone believes: the preview open and the owner's switch on; a picture this session sent whole and at most
+    /// <see cref="ScreenProtocol.MaxPointAge"/> old; the PC not locked; its display exactly where it was when captured.
+    /// Then the fraction of the picture maps to that display's pixel. Never clicks. Null when moved, else the code to send.
+    /// </summary>
+    public string? Point(ScreenPointMessage point, Func<int, int, PointOutcome> moveTo)
+    {
+        SentPicture? picture;
+        lock (_gate)
+        {
+            if (_ended || !_open)
+            {
+                return ScreenProtocol.PointErrors.NotOpen;
+            }
+
+            picture = _pictures.LastOrDefault(p => p.Id == point.Frame);
+        }
+
+        if (!service.Access.Enabled)
+        {
+            return ScreenProtocol.PointErrors.Disabled;
+        }
+
+        if (picture is null || !picture.Area.IsKnown || service.Time.GetElapsedTime(picture.CapturedAt) > ScreenProtocol.MaxPointAge)
+        {
+            return ScreenProtocol.PointErrors.Stale;
+        }
+
+        IReadOnlyList<DisplayArea>? areas;
+        try
+        {
+            areas = service.Capture.CurrentAreas();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return ScreenProtocol.PointErrors.Failed;
+        }
+
+        if (areas is null)
+        {
+            return ScreenProtocol.PointErrors.Locked;
+        }
+
+        if (picture.Display >= areas.Count || areas[picture.Display] != picture.Area)
+        {
+            return ScreenProtocol.PointErrors.DisplayChanged;
+        }
+
+        var (x, y) = picture.Area.PixelAt(point.X, point.Y);
+        return moveTo(x, y) switch
+        {
+            PointOutcome.Moved => null,
+            PointOutcome.ButtonHeld => ScreenProtocol.PointErrors.ButtonHeld,
+            _ => ScreenProtocol.PointErrors.Failed,
+        };
+    }
+
+    private void Remember(SentPicture picture)
+    {
+        lock (_gate)
+        {
+            if (!_open || _ended || !service.Access.Enabled)
+            {
+                return;
+            }
+
+            _pictures.Add(picture);
+            if (_pictures.Count > ScreenProtocol.RememberedPictures)
+            {
+                _pictures.RemoveAt(0);
             }
         }
     }

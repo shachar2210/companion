@@ -105,6 +105,7 @@ public static class MessagePolicy
         ["screen.open"] = ScreenRequest,
         ["screen.capture"] = ScreenRequest,
         ["screen.close"] = ScreenRequest,
+        ["screen.point"] = ScreenRequest,
     };
 
     public static string TypeOf(ClientMessage message) => message switch
@@ -129,6 +130,7 @@ public static class MessagePolicy
         ScreenOpenMessage => "screen.open",
         ScreenCaptureMessage => "screen.capture",
         ScreenCloseMessage => "screen.close",
+        ScreenPointMessage => "screen.point",
         _ => throw new ArgumentOutOfRangeException(nameof(message), message.GetType().Name, "No rule for this message type."),
     };
 

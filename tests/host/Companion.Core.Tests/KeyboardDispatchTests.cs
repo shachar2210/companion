@@ -359,6 +359,8 @@ public sealed class KeyboardDispatchTests
 
         public bool MoveBy(int dx, int dy) => true;
 
+        public bool MoveTo(int x, int y) => true;
+
         public bool Scroll(int horizontal, int vertical) => true;
 
         public bool Zoom(int steps) => true;

@@ -433,6 +433,260 @@ public sealed class ScreenPreviewTests : IDisposable
         await Eventually.TrueAsync(() => host.Server.ScreenPreview!.Viewer is null, "the session's end stops viewing");
     }
 
+    // ---- Pointing from the picture (M2.1): screen.point
+
+    [Fact]
+    public async Task A_tap_on_a_fresh_picture_puts_the_pointer_there_on_that_display_and_never_clicks()
+    {
+        await using var host = await StartAsync();
+        var (phone, _, _) = await host.PairAsync();
+        await using var _ = phone;
+        await OpenAsync(phone);
+
+        await phone.SendAsync(new { v = 1, type = "screen.capture", id = 1, display = 0 });
+        await ReceivePictureAsync(phone);
+        await phone.SendAsync(new { v = 1, type = "screen.point", id = 1, frame = 1, x = 0.5, y = 0.25 });
+        AssertPointed(await phone.ReceiveAsync(), 1);
+
+        // The second display sits left of and above the primary: negative desktop coordinates.
+        await phone.SendAsync(new { v = 1, type = "screen.capture", id = 2, display = 1 });
+        await ReceivePictureAsync(phone);
+        await phone.SendAsync(new { v = 1, type = "screen.point", id = 2, frame = 2, x = 0, y = 0 });
+        AssertPointed(await phone.ReceiveAsync(), 2);
+        await phone.SendAsync(new { v = 1, type = "screen.point", id = 3, frame = 2, x = 0.9999, y = 0.9999 });
+        AssertPointed(await phone.ReceiveAsync(), 3);
+
+        Assert.Equal(["moveto 960,270", "moveto -1280,-200", "moveto -1,823"], host.Input.Events);
+    }
+
+    [Fact]
+    public async Task A_picture_older_than_the_limit_or_never_sent_is_refused_and_nothing_moves()
+    {
+        var clock = new ManualTimeProvider();
+        await using var host = await HostHarness.StartAsync(
+            o => o with { Tls = _tls, ScreenCapture = _screen, ScreenAccess = _access, IdleTimeout = TimeSpan.FromSeconds(60) }, time: clock);
+        var (phone, _, _) = await host.PairAsync();
+        await using var _ = phone;
+        await OpenAsync(phone);
+
+        await phone.SendAsync(new { v = 1, type = "screen.point", id = 1, frame = 1, x = 0.5, y = 0.5 }); // No picture yet.
+        AssertPointRefused(await phone.ReceiveAsync(), 1, "stale");
+
+        await phone.SendAsync(new { v = 1, type = "screen.capture", id = 1 });
+        await ReceivePictureAsync(phone);
+        await phone.SendAsync(new { v = 1, type = "screen.point", id = 2, frame = 7, x = 0.5, y = 0.5 }); // Not a picture it sent.
+        AssertPointRefused(await phone.ReceiveAsync(), 2, "stale");
+
+        clock.Advance(ScreenProtocol.MaxPointAge); // Exactly at the limit: still fresh.
+        await phone.SendAsync(new { v = 1, type = "screen.point", id = 3, frame = 1, x = 0.5, y = 0.5 });
+        AssertPointed(await phone.ReceiveAsync(), 3);
+
+        clock.Advance(TimeSpan.FromMilliseconds(1));
+        await phone.SendAsync(new { v = 1, type = "screen.point", id = 4, frame = 1, x = 0.1, y = 0.1 });
+        AssertPointRefused(await phone.ReceiveAsync(), 4, "stale");
+        Assert.Equal(["moveto 960,540"], host.Input.Events);
+    }
+
+    [Fact]
+    public async Task Only_the_last_few_pictures_can_be_pointed_at()
+    {
+        await using var host = await StartAsync();
+        var (phone, _, _) = await host.PairAsync();
+        await using var _ = phone;
+        await OpenAsync(phone);
+        for (var id = 1; id <= ScreenProtocol.RememberedPictures + 1; id++)
+        {
+            await phone.SendAsync(new { v = 1, type = "screen.capture", id });
+            await ReceivePictureAsync(phone);
+        }
+
+        await phone.SendAsync(new { v = 1, type = "screen.point", id = 1, frame = 1, x = 0.5, y = 0.5 });
+        AssertPointRefused(await phone.ReceiveAsync(), 1, "stale");
+        await phone.SendAsync(new { v = 1, type = "screen.point", id = 2, frame = 2, x = 0.5, y = 0.5 });
+        AssertPointed(await phone.ReceiveAsync(), 2);
+    }
+
+    [Fact]
+    public async Task A_display_that_moved_or_changed_size_and_a_locked_PC_are_refused()
+    {
+        await using var host = await StartAsync();
+        var (phone, _, _) = await host.PairAsync();
+        await using var _ = phone;
+        await OpenAsync(phone);
+        await phone.SendAsync(new { v = 1, type = "screen.capture", id = 1, display = 1 });
+        await ReceivePictureAsync(phone);
+
+        // The owner rearranged the displays (or changed a resolution) after the picture.
+        var original = _screen.Areas;
+        _screen.Areas = [original[0], original[1] with { Left = 1920, Top = 0 }];
+        await phone.SendAsync(new { v = 1, type = "screen.point", id = 1, frame = 1, x = 0.5, y = 0.5 });
+        AssertPointRefused(await phone.ReceiveAsync(), 1, "display_changed");
+        _screen.Areas = [original[0], original[1] with { Width = 1024, Height = 768 }];
+        await phone.SendAsync(new { v = 1, type = "screen.point", id = 2, frame = 1, x = 0.5, y = 0.5 });
+        AssertPointRefused(await phone.ReceiveAsync(), 2, "display_changed");
+        _screen.Areas = [original[0]]; // Unplugged.
+        await phone.SendAsync(new { v = 1, type = "screen.point", id = 3, frame = 1, x = 0.5, y = 0.5 });
+        AssertPointRefused(await phone.ReceiveAsync(), 3, "display_changed");
+
+        _screen.Areas = original;
+        _screen.Locked = true;
+        await phone.SendAsync(new { v = 1, type = "screen.point", id = 4, frame = 1, x = 0.5, y = 0.5 });
+        AssertPointRefused(await phone.ReceiveAsync(), 4, "locked");
+
+        _screen.Locked = false;
+        await phone.SendAsync(new { v = 1, type = "screen.point", id = 5, frame = 1, x = 0.5, y = 0.5 });
+        AssertPointed(await phone.ReceiveAsync(), 5);
+        Assert.Equal(["moveto -640,312"], host.Input.Events);
+    }
+
+    [Fact]
+    public async Task The_switch_turning_off_or_the_preview_closing_ends_pointing_and_forgets_the_pictures()
+    {
+        await using var host = await StartAsync();
+        var (phone, _, _) = await host.PairAsync();
+        await using var _ = phone;
+        await OpenAsync(phone);
+        await phone.SendAsync(new { v = 1, type = "screen.capture", id = 1 });
+        await ReceivePictureAsync(phone);
+
+        _access.Enabled = false;
+        Assert.Equal("screen.state", (await phone.ReceiveAsync()).GetProperty("type").GetString());
+        await phone.SendAsync(new { v = 1, type = "screen.point", id = 1, frame = 1, x = 0.5, y = 0.5 });
+        AssertPointRefused(await phone.ReceiveAsync(), 1, "disabled");
+
+        // On again: the picture seen before the owner withdrew it doesn't count any more.
+        _access.Enabled = true;
+        Assert.Equal("screen.state", (await phone.ReceiveAsync()).GetProperty("type").GetString());
+        await phone.SendAsync(new { v = 1, type = "screen.point", id = 2, frame = 1, x = 0.5, y = 0.5 });
+        AssertPointRefused(await phone.ReceiveAsync(), 2, "stale");
+
+        await phone.SendAsync(new { v = 1, type = "screen.capture", id = 2 });
+        await ReceivePictureAsync(phone);
+        await phone.SendAsync(new { v = 1, type = "screen.close" });
+        await phone.SendAsync(new { v = 1, type = "screen.point", id = 3, frame = 2, x = 0.5, y = 0.5 });
+        AssertPointRefused(await phone.ReceiveAsync(), 3, "not_open");
+
+        await OpenAsync(phone); // Reopened: still nothing to point at until a new picture arrives.
+        await phone.SendAsync(new { v = 1, type = "screen.point", id = 4, frame = 2, x = 0.5, y = 0.5 });
+        AssertPointRefused(await phone.ReceiveAsync(), 4, "stale");
+        Assert.Empty(host.Input.Events);
+    }
+
+    [Fact]
+    public async Task A_new_session_cannot_point_at_a_picture_from_before_the_disconnection()
+    {
+        await using var host = await StartAsync();
+        var (phone, deviceId, secret) = await host.PairAsync();
+        await OpenAsync(phone);
+        await phone.SendAsync(new { v = 1, type = "screen.capture", id = 1 });
+        await ReceivePictureAsync(phone);
+        await phone.DisposeAsync();
+
+        await using var again = await host.AuthenticateAsync(deviceId, secret);
+        await OpenAsync(again);
+        await again.SendAsync(new { v = 1, type = "screen.point", id = 1, frame = 1, x = 0.5, y = 0.5 });
+        AssertPointRefused(await again.ReceiveAsync(), 1, "stale");
+        Assert.Empty(host.Input.Events);
+    }
+
+    [Fact]
+    public async Task Pointing_while_a_button_is_held_is_refused_so_nothing_is_dragged()
+    {
+        await using var host = await StartAsync();
+        var (phone, _, _) = await host.PairAsync();
+        await using var _ = phone;
+        await OpenAsync(phone);
+        await phone.SendAsync(new { v = 1, type = "screen.capture", id = 1 });
+        await ReceivePictureAsync(phone);
+
+        await phone.ButtonAsync("left", "down"); // Drag lock on the touchpad.
+        await phone.SendAsync(new { v = 1, type = "screen.point", id = 1, frame = 1, x = 0.5, y = 0.5 });
+        AssertPointRefused(await phone.ReceiveAsync(), 1, "button_held");
+        await phone.ButtonAsync("left", "up");
+        await phone.SendAsync(new { v = 1, type = "screen.point", id = 2, frame = 1, x = 0.5, y = 0.5 });
+        AssertPointed(await phone.ReceiveAsync(), 2);
+        Assert.Equal(["left down", "left up", "moveto 960,540"], host.Input.Events);
+    }
+
+    [Fact]
+    public async Task Pointing_takes_its_place_in_order_with_the_touchpad_even_while_a_picture_is_on_its_way()
+    {
+        await using var host = await StartAsync();
+        var (phone, _, _) = await host.PairAsync();
+        await using var _ = phone;
+        await OpenAsync(phone);
+        await phone.SendAsync(new { v = 1, type = "screen.capture", id = 1 });
+        await ReceivePictureAsync(phone);
+
+        // Auto Refresh's next picture is being made (held); the owner points at the one on screen, then clicks.
+        _screen.Hold();
+        await phone.SendAsync(new { v = 1, type = "screen.capture", id = 2 });
+        await _screen.Started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await phone.MoveAsync(3, 0);
+        await phone.SendAsync(new { v = 1, type = "screen.point", id = 1, frame = 1, x = 0.75, y = 0.5 });
+        await phone.ButtonAsync("left", "down");
+        await phone.ButtonAsync("left", "up");
+        AssertPointed(await phone.ReceiveAsync(), 1); // Answered at once: pointing never waits for a picture.
+        await Eventually.TrueAsync(() => host.Input.Events.Count == 4, "the click after the pointing");
+        Assert.Equal(["move 3,0", "moveto 1440,540", "left down", "left up"], host.Input.Events);
+
+        _screen.Release();
+        Assert.Equal(2, (await ReceivePictureAsync(phone)).Frame.GetProperty("id").GetInt32());
+    }
+
+    [Fact]
+    public async Task Windows_refusing_the_move_is_reported_as_failed()
+    {
+        await using var host = await StartAsync();
+        var (phone, _, _) = await host.PairAsync();
+        await using var _ = phone;
+        await OpenAsync(phone);
+        await phone.SendAsync(new { v = 1, type = "screen.capture", id = 1 });
+        await ReceivePictureAsync(phone);
+        host.Input.NextMoveToSucceeds = false;
+        await phone.SendAsync(new { v = 1, type = "screen.point", id = 1, frame = 1, x = 0.5, y = 0.5 });
+        AssertPointRefused(await phone.ReceiveAsync(), 1, "failed");
+    }
+
+    [Theory]
+    [InlineData(1.0, 0.5)]
+    [InlineData(-0.1, 0.5)]
+    [InlineData(0.5, 2)]
+    public async Task A_point_outside_the_picture_is_a_protocol_error(double x, double y)
+    {
+        await using var host = await StartAsync();
+        var (phone, _, _) = await host.PairAsync();
+        await using var _ = phone;
+        await OpenAsync(phone);
+        await phone.SendAsync(new { v = 1, type = "screen.point", id = 1, frame = 1, x, y });
+        Assert.Equal(CloseCodes.ProtocolError, await phone.ReceiveCloseAsync());
+        Assert.Empty(host.Input.Events);
+    }
+
+    [Fact]
+    public async Task Pointing_needs_the_screen_feature()
+    {
+        await using var host = await HostHarness.StartAsync(o => o with { ScreenCapture = _screen, ScreenAccess = _access }); // Development transport.
+        var (phone, _, _) = await host.PairAsync();
+        await using var _ = phone;
+        await phone.SendAsync(new { v = 1, type = "screen.point", id = 1, frame = 1, x = 0.5, y = 0.5 });
+        Assert.Equal(CloseCodes.FeatureUnavailable, await phone.ReceiveCloseAsync());
+        Assert.Empty(host.Input.Events);
+    }
+
+    private static void AssertPointed(JsonElement message, int id)
+    {
+        Assert.Equal("screen.pointed", message.GetProperty("type").GetString());
+        Assert.Equal(id, message.GetProperty("id").GetInt32());
+    }
+
+    private static void AssertPointRefused(JsonElement message, int id, string error)
+    {
+        Assert.Equal("screen.point_refused", message.GetProperty("type").GetString());
+        Assert.Equal(id, message.GetProperty("id").GetInt32());
+        Assert.Equal(error, message.GetProperty("error").GetString());
+    }
+
     [Fact]
     public async Task A_binary_message_from_the_phone_still_closes_the_session()
     {
@@ -544,6 +798,14 @@ internal sealed class FakeScreenCapture : IScreenCapture
 {
     private static readonly DisplayInfo[] Displays = [new(1920, 1080, true), new(1280, 1024, false)];
     private readonly ManualResetEventSlim _go = new(true);
+
+    /// <summary>Where the displays are now (M2.1, pointing): the second one left of and above the primary.</summary>
+    public DisplayArea[] Areas { get; set; } = [new(0, 0, 1920, 1080), new(-1280, -200, 1280, 1024)];
+
+    /// <summary>The PC is locked: no areas, so nothing may point.</summary>
+    public bool Locked { get; set; }
+
+    public IReadOnlyList<DisplayArea>? CurrentAreas() => Locked ? null : Areas;
     private int _captures;
 
     public byte[] Jpeg { get; set; } = [0xFF, 0xD8, 1, 2, 3, 0xFF, 0xD9];
@@ -598,6 +860,6 @@ internal sealed class FakeScreenCapture : IScreenCapture
         }
 
         var index = display < Displays.Length ? display : 0;
-        return new ScreenCaptureResult(ScreenCaptureStatus.Captured, Jpeg, Displays[index].Width, Displays[index].Height, index, Displays);
+        return new ScreenCaptureResult(ScreenCaptureStatus.Captured, Jpeg, Displays[index].Width, Displays[index].Height, index, Displays) { Area = Areas[index] };
     }
 }
