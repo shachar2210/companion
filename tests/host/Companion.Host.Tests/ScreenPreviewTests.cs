@@ -806,6 +806,11 @@ internal sealed class FakeScreenCapture : IScreenCapture
     public bool Locked { get; set; }
 
     public IReadOnlyList<DisplayArea>? CurrentAreas() => Locked ? null : Areas;
+
+    /// <summary>The windows now (M2.2, clicks): one large window on the primary display by default.</summary>
+    public DesktopWindow[] Windows { get; set; } = [new(0x10, 0, 0, 1900, 1000)];
+
+    public IReadOnlyList<DesktopWindow> CurrentWindows() => Windows;
     private int _captures;
 
     public byte[] Jpeg { get; set; } = [0xFF, 0xD8, 1, 2, 3, 0xFF, 0xD9];
@@ -860,6 +865,6 @@ internal sealed class FakeScreenCapture : IScreenCapture
         }
 
         var index = display < Displays.Length ? display : 0;
-        return new ScreenCaptureResult(ScreenCaptureStatus.Captured, Jpeg, Displays[index].Width, Displays[index].Height, index, Displays) { Area = Areas[index] };
+        return new ScreenCaptureResult(ScreenCaptureStatus.Captured, Jpeg, Displays[index].Width, Displays[index].Height, index, Displays) { Area = Areas[index], Windows = Windows };
     }
 }

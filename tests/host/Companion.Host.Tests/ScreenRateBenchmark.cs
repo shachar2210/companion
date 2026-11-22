@@ -315,6 +315,8 @@ public sealed class ScreenRateBenchmark : IDisposable
 
         public IReadOnlyList<DisplayArea>? CurrentAreas() => inner.CurrentAreas();
 
+        public IReadOnlyList<DesktopWindow> CurrentWindows() => inner.CurrentWindows();
+
         public ScreenCaptureResult Capture(int display, ScreenCaptureLimits limits)
         {
             var cpu = ThreadCpuMs();

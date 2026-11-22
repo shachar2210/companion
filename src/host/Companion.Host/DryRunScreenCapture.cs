@@ -26,6 +26,11 @@ internal sealed class DryRunScreenCapture(TimeProvider time) : IScreenCapture
 
     public IReadOnlyList<DisplayArea>? CurrentAreas() => Areas;
 
+    // Pretend windows (M2.2, clicks check the window under them): one on each display, never changing.
+    private static readonly DesktopWindow[] Windows = [new(0x1001, 100, 100, 1500, 900), new(0x1002, -2400, -300, -200, 1000)];
+
+    public IReadOnlyList<DesktopWindow> CurrentWindows() => Windows;
+
     public ScreenCaptureResult Capture(int display, ScreenCaptureLimits limits)
     {
         var index = display >= 0 && display < Displays.Length ? display : 0;
@@ -44,7 +49,7 @@ internal sealed class DryRunScreenCapture(TimeProvider time) : IScreenCapture
         var image = ScreenEncoder.Jpeg(bitmap, limits.Quality);
         return image.Length > limits.MaxBytes
             ? ScreenCaptureResult.Of(ScreenCaptureStatus.TooLarge, Displays)
-            : new ScreenCaptureResult(ScreenCaptureStatus.Captured, image, width, height, index, Displays) { Area = Areas[index] };
+            : new ScreenCaptureResult(ScreenCaptureStatus.Captured, image, width, height, index, Displays) { Area = Areas[index], Windows = Windows };
     }
 
     private static void Draw(Graphics g, int width, int height, int display, int number, DateTimeOffset now)

@@ -16,6 +16,9 @@ public readonly record struct DisplayArea(int Left, int Top, int Width, int Heig
     /// <summary>True for a real area (a capture source that couldn't tell leaves it empty).</summary>
     public bool IsKnown => Width > 0 && Height > 0;
 
+    /// <summary>True when the desktop pixel (x, y) is on this display.</summary>
+    public bool ContainsPoint(int x, int y) => x >= Left && x < Left + Width && y >= Top && y < Top + Height;
+
     /// <summary>
     /// The desktop pixel at (<paramref name="x"/>, <paramref name="y"/>), fractions of the display's width and height in
     /// [0, 1) as the phone measures them on the picture: the pixel that point of the picture shows. A whole picture of the
@@ -94,6 +97,9 @@ public sealed record ScreenCaptureResult(ScreenCaptureStatus Status, byte[]? Ima
     /// <summary>Where the captured display sat on the virtual desktop when it was captured (M2.1, pointing).</summary>
     public DisplayArea Area { get; init; }
 
+    /// <summary>The top-level windows right after the capture (M2.2: a click checks the window under it is still the same).</summary>
+    public IReadOnlyList<DesktopWindow> Windows { get; init; } = [];
+
     public static ScreenCaptureResult Of(ScreenCaptureStatus status, IReadOnlyList<DisplayInfo>? displays = null) =>
         new(status, null, 0, 0, 0, displays ?? []);
 
@@ -118,6 +124,12 @@ public interface IScreenCapture
     /// loop (M2.1: checked before every pointing from the picture).
     /// </summary>
     IReadOnlyList<DisplayArea>? CurrentAreas();
+
+    /// <summary>
+    /// The visible top-level windows now, topmost first, in physical desktop pixels (M2.2: what a click from a picture
+    /// would land on, compared with the picture's own list). Handles and rectangles only. Cheap enough for each frame.
+    /// </summary>
+    IReadOnlyList<DesktopWindow> CurrentWindows();
 }
 
 /// <summary>

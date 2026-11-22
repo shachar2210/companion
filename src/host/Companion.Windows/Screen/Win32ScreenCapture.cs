@@ -60,7 +60,38 @@ public sealed class Win32ScreenCapture : IScreenCapture
 
         return encoded.Length > limits.MaxBytes
             ? ScreenCaptureResult.Of(ScreenCaptureStatus.TooLarge, displays)
-            : new ScreenCaptureResult(ScreenCaptureStatus.Captured, encoded, width, height, index, displays) { Area = area };
+            : new ScreenCaptureResult(ScreenCaptureStatus.Captured, encoded, width, height, index, displays) { Area = area, Windows = CurrentWindows() };
+    }
+
+    /// <summary>Whether the desktop receiving input is the user's own (not locked, no secure desktop).</summary>
+    internal bool DesktopIsDefault() => InputDesktopIsDefault();
+
+    public IReadOnlyList<DesktopWindow> CurrentWindows()
+    {
+        using var _ = PerMonitorDpi.Enter();
+        var windows = new List<DesktopWindow>();
+        EnumWindows((handle, _) =>
+        {
+            if (!IsWindowVisible(handle) || IsIconic(handle))
+            {
+                return true;
+            }
+
+            // Click-through windows (overlays) can't be clicked; cloaked ones (other virtual desktops, suspended apps) aren't shown.
+            if ((GetWindowLongPtr(handle, GwlExStyle) & WsExTransparent) != 0
+                || (DwmGetWindowAttribute(handle, DwmwaCloaked, out var cloaked, sizeof(int)) == 0 && cloaked != 0))
+            {
+                return true;
+            }
+
+            if (GetWindowRect(handle, out var rect) && rect.Right > rect.Left && rect.Bottom > rect.Top)
+            {
+                windows.Add(new DesktopWindow(handle, rect.Left, rect.Top, rect.Right, rect.Bottom));
+            }
+
+            return windows.Count < 1024;
+        }, 0);
+        return windows;
     }
 
     public IReadOnlyList<DisplayArea>? CurrentAreas()
@@ -251,6 +282,34 @@ public sealed class Win32ScreenCapture : IScreenCapture
     private sealed record Monitor(Rect Bounds, bool Primary);
 
     // ---- Win32 (winuser.h, wingdi.h)
+
+    private const int GwlExStyle = -20;
+    private const long WsExTransparent = 0x20;
+    private const int DwmwaCloaked = 14;
+
+    private delegate bool WindowEnumProc(nint window, nint data);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnumWindows(WindowEnumProc callback, nint data);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowVisible(nint window);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsIconic(nint window);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    private static extern long GetWindowLongPtr(nint window, int index);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(nint window, out Rect rect);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(nint window, int attribute, out int value, int size);
 
     private const int SrcCopy = 0x00CC0020;
     private const int Halftone = 4;
