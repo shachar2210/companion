@@ -311,14 +311,24 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
     pictures recently took (the connection idle at least half the time), so it slows down by itself; never queue,
     overlap or prefetch pictures. The `screen` budget stays at least twice the fastest rate.
   - **Two surfaces in the preview:** the picture's box zooms and pans; the touchpad beside it is the app's own
-    `Touchpad` (same settings and actions), its own element. No picture gesture sends input, with one exception below.
-  - **Interact mode (pointing from the picture, docs §13):** off (View) whenever the preview opens; then a deliberate
-    single tap (after the double-tap window, cancelled by any other touch, a resize or another picture shape) sends
-    `screen.point` with the picture's frame id and the spot as fractions. It only places the pointer (`SetCursorPos`,
-    per-monitor DPI aware, exact); it never clicks. Click (and the touchpad's tap) click wherever the pointer is now:
-    never replay an old picture's coordinates, never click when a picture arrives, never add tap-to-click. The PC
-    decides: only the last few pictures this session sent whole, at most `MaxPointAge` (5 s) old from just before the
-    capture, the display's area unchanged, not locked, no button held (drag lock). Pointer positions are never logged.
+    `Touchpad` (same settings and actions), its own element. Pan, pinch and double tap on the picture never send input.
+  - **Tapping the picture (M2.2, docs §15; replaced M2.1's Interact mode):** a deliberate single tap (short, still,
+    alone, after the 300 ms double-tap window; any other touch, a pan, a pinch, a cancel, a resize or another picture
+    shape cancels it) sends `screen.point` `action: click`; a long press (500 ms, still) `action: move`. View only (the
+    eye button, `screen.viewOnly` setting) turns taps off. The PC decides, never the phone: the picture (a still frame
+    sent whole, at most `MaxClickAge` 3 s old for a click / `MaxPointAge` 5 s for a move; or a live frame until the
+    desktop changed plus `SupersededGrace` 1.5 s), the display's area unchanged, not locked, no button held, and for a
+    click the top-level window under the point the same as in the picture (`changed` otherwise). The click is
+    `InputDispatcher.ClickAt`: `SetCursorPos` (per-monitor DPI aware, exact) and left down/up under one lock. Never
+    click when a picture or frame arrives; never replay coordinates later. Pointer positions are never logged.
+  - **Live video (M2.2, docs §14):** DXGI Desktop Duplication (GDI fallback when duplication is refused but the desktop
+    isn't locked), CPU scaling and NV12, Windows' software H.264 encoder (Constrained Baseline, low latency); frames as
+    binary parts on the session's own WebSocket, decoded by WebCodecs on the phone. Nothing exists until `live.start`
+    (preview open, switch on, `screen` feature); `live.stop`, closing, the switch, the session's end and a hidden page
+    stop it and dispose everything. Never more than `LiveProtocol.MaxInFlight` (3) frames unacknowledged: the loop
+    captures nothing meanwhile (no queue). A still picture's parts and a live frame's never interleave (the connection's
+    binary sequence lock). Locked: paused, nothing captured. No new port, endpoint, dependency or WebRTC; frames are
+    never stored or logged. Hardware encoders only behind `COMPANION_LIVE_HARDWARE_ENCODER=1` (failed on the dev PC).
   - **Save/Share** exports the picture as it arrived (a named JPEG `File`, Web Share files only, a download otherwise),
     only from a tap with the file already on the phone; it never claims a save the page can't know about, and never
     exports an older full picture once newer light ones show (unless made for sharing). Turning the switch off lets go

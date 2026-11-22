@@ -2,6 +2,7 @@ import type { Foreground } from './apps'
 import type { CredentialStore } from './credentials'
 import { DIAGNOSTIC_PING_MS, type Diagnostics } from './diagnostics'
 import { LatencyTracker, type LatencySummary } from './latency'
+import { LiveVideoClient, type LiveEnvironment } from './liveVideo'
 import { ScreenPreviewClient, type ScreenEnvironment } from './screenPreview'
 import { isAction, isKeyName, isModifier, orderModifiers, planEdit, MAX_CONTEXT, MAX_KEY_REPEAT, type ActionDefinition, type KeyName, type Modifier } from './keys'
 import { TransferClient } from './transfer'
@@ -126,6 +127,8 @@ export interface ConnectionOptions {
   homeScreenFirst?: boolean
   /** M2.1: timers and blob URLs for Screen Preview (tests substitute fakes). */
   screenEnvironment?: ScreenEnvironment
+  /** Live video's browser parts (tests: fakes). */
+  liveEnvironment?: LiveEnvironment
 }
 
 const OPEN = 1
@@ -194,6 +197,12 @@ export class HostConnection {
   /** Screen Preview (M2.1): pictures of the PC's screen, on this same authenticated socket. */
   readonly screen: ScreenPreviewClient
 
+  /** Live video (M2.2): the PC's screen as H.264, on this same authenticated socket. */
+  readonly live: LiveVideoClient
+
+  /** Which header the binary parts now arriving belong to: a still picture's or a live frame's (never mixed). */
+  private binaryTarget: 'screen' | 'live' = 'screen'
+
   /** Text transfer to and from the PC over this connection (only while the host grants the clipboard feature). */
   readonly transfers: TransferClient
 
@@ -234,6 +243,7 @@ export class HostConnection {
     const stored = options.credentials.load()
     this.snapshot = { status: { kind: 'connecting' }, paired: stored !== null, knownHost: stored?.hostName ?? null, latency: null, keyboardRefusal: null, pairing: null, stops: 0, foreground: null, heldPairing: false }
     this.screen = new ScreenPreviewClient((message) => this.send(message), options.screenEnvironment)
+    this.live = new LiveVideoClient((message) => this.send(message), options.liveEnvironment)
     this.transfers = new TransferClient(
       { send: (message) => this.send(message), bufferedAmount: () => this.socket?.bufferedAmount ?? 0 },
       {
@@ -358,8 +368,9 @@ export class HostConnection {
       this.pairingInterrupted = true
     }
     this.releaseAll()
-    // The app went to the background: Screen Preview's Auto Refresh stops, and says why (M2.1).
+    // The app went to the background: Screen Preview's Auto Refresh and Live stop, and say why (M2.1, M2.2).
     this.screen.pageHidden()
+    this.live.pageHidden()
     this.teardown()
     this.setStatus({ kind: 'suspended' })
   }
@@ -609,8 +620,11 @@ export class HostConnection {
   private onMessage(data: unknown): void {
     this.lastHeard = this.now()
     if (data instanceof ArrayBuffer) {
-      // Only Screen Preview sends binary (a picture's parts), and only to a session that asked for a picture.
-      if (this.ready && this.features.includes('screen')) this.screen.binary(data)
+      // Only Screen Preview sends binary: a still picture's parts or a live frame's, after their header, never mixed.
+      if (this.ready && this.features.includes('screen')) {
+        if (this.binaryTarget === 'live') this.live.binary(data)
+        else this.screen.binary(data)
+      }
       return
     }
     if (typeof data !== 'string') return
@@ -665,8 +679,19 @@ export class HostConnection {
       case 'input.ack':
         for (const listener of this.keyboardListeners) listener({ seq: message.seq, error: null })
         break
-      case 'screen.state':
+      case 'live.state':
+      case 'live.frame':
+      case 'live.stats':
+        if (this.ready && this.features.includes('screen')) {
+          if (message.type === 'live.frame') this.binaryTarget = 'live'
+          this.live.handle(message)
+        }
+        break
       case 'screen.frame':
+        this.binaryTarget = 'screen'
+        if (this.ready && this.features.includes('screen')) this.screen.handle(message)
+        break
+      case 'screen.state':
       case 'screen.refused':
       case 'screen.pointed':
       case 'screen.point_refused':
@@ -812,8 +837,10 @@ export class HostConnection {
     this.ready = false
     this.features = []
     this.transfers.sessionEnded()
-    // A picture on its way belonged to that session; Auto Refresh stops with it.
+    // A picture on its way belonged to that session; Auto Refresh and Live stop with it.
     this.screen.sessionEnded()
+    this.live.sessionEnded()
+    this.binaryTarget = 'screen'
     // What was in front belonged to that session: never act on it after a reconnection.
     if (this.snapshot.foreground !== null) this.update({ foreground: null })
     this.pending = { dx: 0, dy: 0, sx: 0, sy: 0 }

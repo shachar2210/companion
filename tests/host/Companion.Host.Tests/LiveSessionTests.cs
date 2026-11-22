@@ -171,6 +171,24 @@ public sealed class LiveSessionTests : IDisposable
     }
 
     [Fact]
+    public async Task The_host_stopping_while_Live_streams_ends_it_cleanly_without_bringing_the_app_down()
+    {
+        // Quit, or a restart after a network change, while a phone watches Live: the loop must end quietly. (It once
+        // released a lock the stopped host had already disposed, and that exception on its own thread ended the process.)
+        var host = await StartAsync();
+        var (phone, _, _) = await host.PairAsync();
+        await OpenAsync(phone);
+        await phone.SendAsync(new { v = 1, type = "live.start" });
+        await NextOfTypeAsync(phone, "live.state");
+        var frame = await ReceiveLiveFrameAsync(phone);
+        await phone.SendAsync(new { v = 1, type = "live.ack", seq = frame.Header.GetProperty("seq").GetInt32() });
+        await host.DisposeAsync();
+        await Eventually.TrueAsync(() => _live.Disposals == 1, "the stream let go when the host stopped");
+        await Task.Delay(500, TestContext.Current.CancellationToken); // Still here: nothing escaped the live thread.
+        await phone.DisposeAsync();
+    }
+
+    [Fact]
     public async Task A_locked_PC_pauses_Live_without_capturing_and_it_resumes_with_a_key_frame()
     {
         await using var host = await StartAsync();

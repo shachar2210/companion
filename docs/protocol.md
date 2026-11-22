@@ -69,7 +69,11 @@ Input is accepted only after `session.ready`. Pings are allowed in any state aft
 | `screen.open` | M2.1: Screen Preview opened; the PC shows this phone as viewing (while the owner allows it) | screen; needs `screen` |
 | `screen.capture` | M2.1: `id` (1 to 2³¹−1, the phone's counter), `display` (0-15, optional, default 0), `quality` (optional): `preview` (default; Auto Refresh: ≤ 1920 px, JPEG 80) or `full` (asked for by the owner: native up to 3840 px, JPEG 90): one picture, only while open | screen; needs `screen` |
 | `screen.close` | M2.1: Screen Preview closed; a picture on its way is stopped | screen; needs `screen` |
-| `screen.point` | M2.1, Interact mode: `id` (the phone's counter), `frame` (a `screen.frame` id this session received whole), `x`, `y` (fractions of the picture, each 0 up to, not including, 1): put the pointer on that spot; never clicks | screen; needs `screen` |
+| `screen.point` | M2.1/M2.2: `id` (the phone's counter); exactly one of `frame` (a `screen.frame` id this session received whole) and `live` (a `live.frame` seq); `x`, `y` (fractions of the picture, each 0 up to, not including, 1); `action`: `move` (default: the pointer there) or `click` (the pointer there and a left click, checked against the window under it) | screen; needs `screen` |
+| `live.start` | M2.2: `display` (optional, default 0), `quality` (`720p` default, `1080p`): start or change Live video | screen; needs `screen` |
+| `live.stop` | M2.2: stop Live video | screen; needs `screen` |
+| `live.ack` | M2.2: `seq`: every live frame up to it is decoded (flow control) | live (90 burst, 60/s); needs `screen` |
+| `live.key` | M2.2: a key frame, please | screen; needs `screen` |
 
 `deviceName` rejects control, format (bidi override, zero-width), separator, private-use and
 unassigned characters, because it is shown in the PC's approval prompt.
@@ -92,7 +96,10 @@ unassigned characters, because it is shown in the PC's approval prompt.
 | `screen.frame` | M2.1: `id`, `display` (the one captured), `width`, `height`, `format`: `jpeg`, `bytes` (≤ 4 MiB), `parts` (= ⌈bytes / 32768⌉), `displays`; exactly `parts` **binary** messages follow, in order |
 | `screen.refused` | M2.1: `id`; `error`: `disabled`, `not_open`, `busy`, `locked`, `no_display`, `too_large`, `failed` or `stopped` |
 | `screen.pointed` | M2.1: `id` of the `screen.point`: the pointer is there (nothing clicked) |
-| `screen.point_refused` | M2.1: `id`; `error`: `disabled`, `not_open`, `stale` (unknown picture, or older than 5 s), `display_changed`, `locked`, `button_held` or `failed` |
+| `screen.point_refused` | M2.1: `id`; `error`: `disabled`, `not_open`, `stale` (unknown picture, older than 5 s to point or 3 s to click, or a live frame the desktop changed after more than 1.5 s ago), `display_changed`, `locked`, `button_held`, `changed` (M2.2, clicks: another window under the point now) or `failed` |
+| `live.state` | M2.2: `state` (`running`, `paused`, `stopped`), `display`, `width`, `height`, `quality`, `reason` (when paused or stopped: `stopped`, `disabled`, `unavailable`, `locked`, `failed`, `busy`), `encoder` (diagnostics) |
+| `live.frame` | M2.2: `seq`, `key`, `bytes`, `parts`; exactly `parts` **binary** messages follow, one H.264 access unit (Annex B, Constrained Baseline); a still picture's parts never come between |
+| `live.stats` | M2.2, every 2 s while frames flow: `fps`, `kbps`, `captureMs`, `encodeMs`, `rttMs`, `skipped` |
 
 ## Semantics
 

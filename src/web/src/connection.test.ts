@@ -72,6 +72,12 @@ function setup({ paired = false, homeScreenFirst = false } = {}) {
     random: () => 0.5,
     diagnostics,
     homeScreenFirst,
+    // Live video (M2.2): a decoder that takes everything and shows nothing, so the protocol can be exercised.
+    liveEnvironment: {
+      supported: () => true,
+      createDecoder: () => ({ state: 'configured', configure() {}, decode() {}, close() {} }),
+      now: () => Date.now(),
+    },
   })
   return {
     connection,
@@ -698,6 +704,14 @@ describe('input path', () => {
     t.socket().receive({ type: 'screen.frame', id: capture.id, display: 0, width: 1920, height: 1080, format: 'jpeg', bytes: 100, parts: 1, displays: [{ width: 1920, height: 1080, primary: true }] })
     t.socket().receiveBinary(100)
     t.connection.screen.pointAt(t.connection.screen.getSnapshot().image!, 0.5, 0.5)
+    // Live (M2.2): started, a frame that can't be decoded yet (acknowledged, a key frame asked for), a tap on it, stopped.
+    t.connection.live.start(0, '720p')
+    t.socket().receive({ type: 'live.state', state: 'running', display: 0, width: 1280, height: 720, quality: '720p' })
+    t.socket().receive({ type: 'live.frame', seq: 1, key: false, bytes: 4, parts: 1 })
+    t.socket().receiveBinary(4)
+    t.connection.screen.handle({ type: 'screen.pointed', id: 1 })
+    t.connection.screen.pointAtLive(1, 0, 0.5, 0.5)
+    t.connection.live.stop()
     t.connection.screen.close()
     vi.advanceTimersByTime(2000)
     t.socket().serverClose(1006)

@@ -6,7 +6,9 @@ import {
   SCREEN_AUTO_REFRESH_RATES,
   SCREEN_CAPTURE_TIMEOUT_MS,
   SCREEN_PART_BYTES,
+  SCREEN_CLICK_MAX_AGE_MS,
   SCREEN_POINT_MAX_AGE_MS,
+  type PointAction,
   type ClientMessage,
   type HostMessage,
   type ScreenDisplay,
@@ -37,13 +39,15 @@ export interface ScreenImage {
  * or the connection is gone.
  */
 /**
- * Pointing from the picture (Interact mode): the last tap's place on the picture (fractions) and what the PC did with it.
- * Never a click: Click acts wherever the pointer is when it is tapped.
+ * A tap on the picture (M2.2): a click there, or (a long press) the pointer moved there; its place on the picture
+ * (fractions) and what the PC did with it.
  */
 export interface Pointing {
   id: number
-  /** The picture tapped (its frame id) and its display. */
+  action: PointAction
+  /** The picture tapped: a still picture's frame id, or a live frame's seq (`live` true), and its display. */
   frame: number
+  live: boolean
   display: number
   x: number
   y: number
@@ -194,6 +198,8 @@ export class ScreenPreviewClient {
   private showing: { url: string; startedAt: number; arrivedAt: number } | null = null
   private shownTimer: unknown = null
   private nextPointId = 0
+  /** Live video is on: no Auto Refresh, no fresh picture after a click (Live shows it). */
+  private liveMode = false
   private pointTimer: unknown = null
   /** Recent pictures' time from request to screen, smoothed; null before the first. */
   private busyMs: number | null = null
@@ -271,6 +277,7 @@ export class ScreenPreviewClient {
     this.again = false
     this.wantFull = false
     this.prepared = false
+    this.liveMode = false
     // Parts of a picture still on its way are counted off and dropped (or the PC's refusal ends it).
     if (this.assembly) this.assembly = { ...this.assembly, chunks: null, frame: null }
     this.dropPictures()
@@ -289,7 +296,7 @@ export class ScreenPreviewClient {
    * requires (a share must start from a tap, and the picture takes longer than a tap's allowance to arrive).
    */
   prepareShare(): void {
-    if (!this.canAsk() || this.snapshot.preparing || this.snapshot.image?.quality === 'full') return
+    if (!this.canAsk() || this.snapshot.preparing || (!this.liveMode && this.snapshot.image?.quality === 'full')) return
     this.update({ preparing: true })
     if (this.pending) this.wantFull = true
     else this.request('full')
@@ -348,36 +355,69 @@ export class ScreenPreviewClient {
     return Math.max(0, this.env.now() - image.receivedAt) + image.elapsedMs
   }
 
-  /** Whether a tap on `image` may point now (see {@link PointCheck}). */
-  pointCheck(image: ScreenImage | null = this.snapshot.image): PointCheck {
+  /**
+   * Whether a tap on still picture `image` may act now (see {@link PointCheck}). A click wants a fresher picture than a
+   * hover: what was under the finger may have changed.
+   */
+  pointCheck(image: ScreenImage | null = this.snapshot.image, action: PointAction = 'click'): PointCheck {
     const s = this.snapshot
     if (!this.canAsk() || s.problem !== null) return 'unavailable'
     if (!image || image.display !== s.display || s.image?.display !== s.display) return 'no_picture'
     if (s.pointing?.state === 'pending') return 'busy'
-    if (this.pictureAge(image) > SCREEN_POINT_MAX_AGE_MS) return 'stale'
+    if (this.pictureAge(image) > (action === 'click' ? SCREEN_CLICK_MAX_AGE_MS : SCREEN_POINT_MAX_AGE_MS)) return 'stale'
     return 'ok'
   }
 
   /**
-   * Interact mode: the owner tapped `image` at (x, y), fractions of the picture. Puts the PC's pointer there (the PC
-   * checks the picture again and maps it to its display); never clicks. A picture too old to point at isn't used: a
-   * fresh one is fetched instead, for the owner to tap again. Returns what happened to the tap.
+   * The owner tapped still picture `image` at (x, y), fractions of the picture: a click there, or (`move`, a long press)
+   * the pointer moved there. The PC checks the picture again (fresh, the display and the window under the point
+   * unchanged) and maps it to its display. A picture too old isn't used: a fresh one is fetched instead, for the owner
+   * to tap again. Returns what happened to the tap.
    */
-  pointAt(image: ScreenImage, x: number, y: number): PointCheck {
+  pointAt(image: ScreenImage, x: number, y: number, action: PointAction = 'click'): PointCheck {
     if (!(x >= 0 && x < 1 && y >= 0 && y < 1)) return 'no_picture'
-    const check = this.pointCheck(image)
+    const check = this.pointCheck(image, action)
     if (check === 'stale' && !this.pending) this.request('full')
     if (check !== 'ok') return check
+    this.sendPoint({ frame: image.id, live: false, display: image.display }, x, y, action)
+    return 'ok'
+  }
+
+  /**
+   * The owner tapped Live's frame `seq` (of `display`) at (x, y): as {@link pointAt}, checked by the PC against that
+   * frame (it counts until the desktop changes, then a moment longer).
+   */
+  pointAtLive(seq: number, display: number, x: number, y: number, action: PointAction = 'click'): PointCheck {
+    if (!(x >= 0 && x < 1 && y >= 0 && y < 1)) return 'no_picture'
+    if (!this.canAsk()) return 'unavailable'
+    if (this.snapshot.pointing?.state === 'pending') return 'busy'
+    this.sendPoint({ frame: seq, live: true, display }, x, y, action)
+    return 'ok'
+  }
+
+  /** Live is on (or off): Auto Refresh stops, and Save/Share wants a picture made for it (never one from before). */
+  liveChanged(active: boolean): void {
+    if (active === this.liveMode) return
+    this.liveMode = active
+    this.prepared = false
+    if (active) {
+      this.setAuto(false)
+      this.update({ shareable: null })
+    } else if (this.canAsk() && !this.pending) {
+      this.request('full') // Back to pictures: a fresh one, not the one from before Live.
+    }
+  }
+
+  private sendPoint(target: { frame: number; live: boolean; display: number }, x: number, y: number, action: PointAction): void {
     this.clearPointTimer()
     const id = ++this.nextPointId
-    this.update({ pointing: { id, frame: image.id, display: image.display, x, y, state: 'pending', error: null } })
+    this.update({ pointing: { id, action, frame: target.frame, live: target.live, display: target.display, x, y, state: 'pending', error: null } })
     this.pointTimer = this.env.setTimeout(() => {
       this.pointTimer = null
       const pointing = this.snapshot.pointing
       if (pointing?.id === id && pointing.state === 'pending') this.update({ pointing: { ...pointing, state: 'refused', error: 'timeout' } })
     }, POINT_TIMEOUT_MS)
-    this.send({ type: 'screen.point', id, frame: image.id, x, y })
-    return 'ok'
+    this.send(target.live ? { type: 'screen.point', id, live: target.frame, x, y, action } : { type: 'screen.point', id, frame: target.frame, x, y, action })
   }
 
   /** The app went to the background (or the screen locked): stop asking at once. */
@@ -442,7 +482,9 @@ export class ScreenPreviewClient {
     // What Save/Share exports: the picture shown when it is full quality. A newer light picture makes an older full one
     // stale, unless it was made for Save/Share (the owner tapped Share for it); a light one is never exported.
     let shareable: ScreenImage | null
-    if (quality === 'full') {
+    // During Live only a picture made for Save/Share counts: Live shows the screen as it is now, so a full picture
+    // fetched for another reason (another display) may already be out of date when shared.
+    if (quality === 'full' && (!this.liveMode || this.snapshot.preparing)) {
       shareable = image
       this.prepared = this.snapshot.preparing
     } else {
@@ -486,8 +528,9 @@ export class ScreenPreviewClient {
     if (pointing?.id !== id || pointing.state !== 'pending') return
     this.clearPointTimer()
     this.update({ pointing: { ...pointing, state: error === null ? 'moved' : 'refused', error } })
-    const fresh = error === null || error === 'stale' || error === 'display_changed'
-    if (fresh && !this.snapshot.auto && !this.pending && this.canAsk()) this.request('full')
+    // A fresh picture shows what the click did (or what is there now), unless Auto Refresh or Live already will.
+    const fresh = error === null || error === 'stale' || error === 'display_changed' || error === 'changed'
+    if (fresh && !this.snapshot.auto && !this.liveMode && !this.pending && this.canAsk()) this.request('full')
   }
 
   private clearPointTimer(): void {

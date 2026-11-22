@@ -1,4 +1,4 @@
-import { SCREEN_AUTO_REFRESH_RATES } from './protocol'
+import { LIVE_QUALITIES, SCREEN_AUTO_REFRESH_RATES } from './protocol'
 
 /**
  * How a tap followed by a touch-and-move behaves (see docs/gestures.md):
@@ -42,6 +42,10 @@ export interface Settings {
   screenTouchpad: boolean
   /** M2.1: Auto Refresh's pictures a second (the preview's own choice): 1 (the default), 2 or 4. */
   screenAutoRate: (typeof SCREEN_AUTO_REFRESH_RATES)[number]
+  /** M2.2: taps on the picture do nothing on the PC (the preview's eye button); off by default: a tap clicks. */
+  screenViewOnly: boolean
+  /** M2.2: Live video's quality. */
+  screenLiveQuality: (typeof LIVE_QUALITIES)[number]
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -58,6 +62,8 @@ export const DEFAULT_SETTINGS: Settings = {
   diagnostics: false,
   screenTouchpad: true,
   screenAutoRate: 1,
+  screenViewOnly: false,
+  screenLiveQuality: '720p',
 }
 
 export const SETTING_RANGES = {
@@ -108,6 +114,8 @@ export function sanitize(value: unknown): Settings {
     diagnostics: typeof v.diagnostics === 'boolean' ? v.diagnostics : DEFAULT_SETTINGS.diagnostics,
     screenTouchpad: typeof v.screenTouchpad === 'boolean' ? v.screenTouchpad : DEFAULT_SETTINGS.screenTouchpad,
     screenAutoRate: oneOf(v.screenAutoRate, SCREEN_AUTO_REFRESH_RATES) ?? DEFAULT_SETTINGS.screenAutoRate,
+    screenViewOnly: typeof v.screenViewOnly === 'boolean' ? v.screenViewOnly : DEFAULT_SETTINGS.screenViewOnly,
+    screenLiveQuality: oneOf(v.screenLiveQuality, LIVE_QUALITIES) ?? DEFAULT_SETTINGS.screenLiveQuality,
   }
 }
 

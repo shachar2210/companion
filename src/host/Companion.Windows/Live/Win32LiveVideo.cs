@@ -192,6 +192,13 @@ internal sealed unsafe class Win32LiveStream : ILiveStream
                 return LiveNext.Of(LiveFrameStatus.Failed);
         }
 
+        if (result != DesktopDuplication.Result.Image && !_haveImage)
+        {
+            // Duplication hasn't delivered a picture yet (only a pointer move, or nothing): start from one GDI copy, so Live
+            // never waits for the screen to change before it shows anything.
+            return CaptureWithGdi(started, key);
+        }
+
         return Compose(started, result == DesktopDuplication.Result.Image, key);
     }
 

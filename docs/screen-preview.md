@@ -435,7 +435,10 @@ the phone itself as "shown in … ms" (Settings › Developer › diagnostics).
 4. Optional: walk to a weaker Wi-Fi spot: the footer may say "Slowed to …/s", and the pointer should still feel the same.
 5. Tell me which feels better, and whether anything got worse: then the default stays 1/s, or becomes 2/s or 4/s.
 
-## 13. Interact mode: pointing from the picture
+## 13. Interact mode: pointing from the picture (M2.1, replaced by §15)
+
+*Replaced in M2.2 by tapping to click ([§15](#15-tapping-the-picture-to-click-m22)); the mapping and the PC's
+checks below are unchanged and still used.*
 
 The owner asked (2026-11-22) to act on what the picture shows, safely: the picture may be older than the desktop, so a
 tap must never click by itself. **Interact mode** puts the PC's pointer on the spot tapped; the owner sees it in the
@@ -532,3 +535,104 @@ Nothing about pointing is logged beyond the dry run's "pointer placed" line (no 
 5. Also try: a double tap and a pinch in Interact (zoom only); turning the phone; display 2 if present (also left of the
    main one, and at 125–150 % scaling); Auto off, wait 10 s, tap (the footer says the picture is too old, a fresh one
    comes, tap again); drag lock on the touchpad, then a tap (refused, nothing dragged); Win+L, then a tap (locked).
+
+## 14. Live video (M2.2)
+
+The owner asked (2026-11-22) for a smooth, low-latency option alongside the pictures: about 720p at 30 frames a
+second on the home Wi-Fi, no paid service or cloud, the iPhone's Home Screen app, the same pairing and permission.
+
+### The choice
+
+| Option | Why not (or why) |
+|---|---|
+| WebRTC (SIPSorcery or similar in .NET) | Encrypted UDP media with congestion control, iPhone-native. But a sizeable stack (ICE, DTLS, SRTP via BouncyCastle) with its own license terms, a UDP port beside Companion's (firewall, approved-network gating to redo), signaling to bind to the session, and an H.264 encoder still needed. Much more surface than the gain on one LAN. |
+| fMP4 over the socket + Media Source | iPhone has only `ManagedMediaSource` (iOS 17.1+), which buffers for playback: latency hard to keep low. |
+| **H.264 over the session's own WebSocket + WebCodecs** (chosen) | No new port, endpoint, certificate or dependency: the frames ride the authenticated, TLS-encrypted socket the session already has, so they can't be reached any other way and stop with it. WebCodecs (`VideoDecoder`, Safari 16.4+, Chrome) decodes as each frame arrives, with no playback buffer. TCP's retransmission can add a spike on a lossy link; flow control keeps it from growing into a queue. |
+
+On the PC:
+
+- **Capture:** DXGI Desktop Duplication (frames only when the screen changes, on the display's own adapter).
+  Windows.Graphics.Capture would add a 25 MB WinRT projection and a capture border; GDI copies take about 80 ms (§12).
+  When duplication is refused although the PC isn't locked (on the development PC: its panel was off with the lid
+  closed), Live falls back to GDI (about 8 frames a second, change-detected).
+- **Scale and NV12:** on the CPU, bilinear, with the pointer drawn in (`DrawIconEx`).
+- **Encode:** Windows' own Media Foundation H.264 encoder, with the Constrained Baseline profile (no B-frames, so no
+  decoder waits to reorder), low-latency mode, one access unit per frame, and key frames only at the start and when
+  asked for. Hardware encoders are tried only with `COMPANION_LIVE_HARDWARE_ENCODER=1`: Intel Quick Sync accepted the
+  setup and a frame, then failed every `ProcessOutput` with E_UNEXPECTED on the development PC (with or without a D3D
+  device, textures, any settings), and its MX450 has no NVENC.
+- **Dependencies:** none new. Everything is Windows (DXGI, D3D11, Media Foundation) through hand-written COM calls by
+  vtable slot; no packages, no license change. Windows "N" editions without the Media Feature Pack have no H.264
+  encoder: Live then says it is unavailable.
+
+### How a frame travels
+
+`live.start` → `live.state running` (its size) → for each frame `live.frame {seq, key, bytes, parts}` and its binary
+parts (≤ 32 KB). The phone decodes it, draws it on a canvas and acknowledges it (`live.ack`). The PC keeps at most
+**3** frames unacknowledged; past that it doesn't capture at all, so no frame ever waits in a queue and what shows is
+at most about 3 frames behind. A page that stops acknowledging for 3 s gets a fresh start from a key frame. A still
+picture (Refresh, Save/Share) and a live frame never interleave their parts (one binary sequence at a time on the
+connection); text (pongs, input answers) passes between parts. A frame is never cut short: a decoder needs whole
+access units.
+
+### Stops and pauses
+
+Live runs only while the owner has chosen it in an open preview with the switch on. `live.stop`, choosing Still or a
+rate, closing the preview, the switch turning off, the session ending (disconnection, revocation, Wi-Fi off) and the
+app going to the background all stop it: the capture and the encoder are disposed and the thread ends. A locked PC or
+a secure desktop pauses it, with nothing captured; it resumes with a key frame once unlocked (checked twice a second
+only while paused). A display change restarts it. The phone shows why it stopped or paused.
+
+### Measured (development PC; display off, so GDI capture)
+
+| What | Result |
+|---|---|
+| Software encoder alone, 1280 × 720, frames changing completely (worst case) | 3 to 9 ms a frame (wall), about 18 to 37 ms of CPU across its threads |
+| Software encoder alone, 1920 × 1080, same | 9 to 22 ms (wall), about 42 to 94 ms of CPU |
+| Real desktop, 720p, GDI fallback, nothing changing | one key frame, then nothing sent; about 20 % of one core while Live is on (GDI copies to detect change) |
+| Dry run in headless Chrome over loopback (real encoder, real WebCodecs decode) | about 30 frames a second after the pacing fix (22 before), never more than 1 frame ahead of the page, decoded in 3 to 4 ms, PC 4 + 2 ms per frame, round trip 4 to 5 ms |
+| Input during heavy video (250 KB frames, as fast as acknowledged) | every pointer move applied, in order; median pong under 100 ms on loopback (`LiveSessionTests`) |
+| Companion with Live off | nothing added: no capture, encoder or thread exists until `live.start` (measured with `measure:idle`, §14 below the table in the report) |
+
+Not measured here (display off): Desktop Duplication's own capture time and real-desktop frame rates, and anything
+over Wi-Fi or on the iPhone. The footer shows the iPhone's numbers (frames a second; with diagnostics on, its decode
+time, the PC's capture and encode time, the bit rate and the round trip).
+
+## 15. Tapping the picture to click (M2.2)
+
+The owner found Interact mode (§13) cumbersome: switch mode, tap, wait, then Click. Now the picture behaves like a
+touchscreen, in still pictures, Auto Refresh and Live alike:
+
+- **Tap:** a left click there on the PC. It waits out the double-tap window (300 ms from the first touch), because a
+  double tap still zooms. A brief ripple shows where.
+- **Press and hold (½ s):** the pointer moves there without clicking (hover menus, tooltips).
+- **Pan, pinch, double tap:** the picture's own, as always; any of them, a second finger, a cancelled touch, turning
+  the phone or a picture of another shape cancels a tap or press still waiting.
+- **View only (the eye button):** taps do nothing on the PC; a badge says so. Kept in the phone's settings.
+- **The touchpad** beside the picture works as before; its tap clicks wherever the pointer is.
+
+### What the PC checks before clicking
+
+The phone names the picture it showed (a still frame's id, or the live frame's seq) and the spot as fractions; the
+mapping is §13's (any zoom, pan, display, scaling, negative coordinates). The PC then refuses, without clicking, when:
+
+- the picture is unknown, or a still one older than **3 s** (pointing alone: 5 s), or a live frame whose desktop
+  changed more than **1.5 s** ago (a live frame stays valid while nothing changes on the screen);
+- the display's size or place changed, the PC is locked, a mouse button is held (drag lock), the switch is off;
+- **the window under the point isn't the one the picture showed there** (a dialog, menu or notification opened, a
+  window closed or moved): `changed`. The PC records the top-level windows (handles and rectangles only, topmost first,
+  never titles) with each picture, and compares the topmost one containing the point with the same now.
+
+Then it moves the pointer and clicks in one step under the input lock (`ClickAt`). The phone says why a tap was refused
+and, without Auto Refresh or Live, fetches a fresh picture to look at.
+
+### What remains (time of check to time of use)
+
+A window can change *inside* (a list scrolls, a page reloads, a button moves within the same window) between the
+picture and the tap; the window check can't see that. Within the limits above that window is short (live frames:
+about the network's delay; still pictures: at most 3 s), and View only or the touchpad are there for careful work. A
+double click can't be made by double tapping the picture (that zooms): double tap on the touchpad instead.
+
+### On the iPhone (owner's checklist)
+
+See `docs/reports/m2.2-report.md` §9 (the full checklist).

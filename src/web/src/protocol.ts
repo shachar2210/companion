@@ -38,7 +38,23 @@ export const SCREEN_ERRORS = ['disabled', 'not_open', 'busy', 'locked', 'no_disp
  */
 export const SCREEN_POINT_MAX_AGE_MS = 5000
 /** Why the PC didn't move the pointer (`screen.point_refused`); a newer PC may send another. */
-export const SCREEN_POINT_ERRORS = ['disabled', 'not_open', 'stale', 'display_changed', 'locked', 'button_held', 'failed'] as const
+export const SCREEN_POINT_ERRORS = ['disabled', 'not_open', 'stale', 'display_changed', 'locked', 'button_held', 'changed', 'failed'] as const
+/** A click from a still picture (M2.2): the PC uses one at most this old (pointing alone: SCREEN_POINT_MAX_AGE_MS). */
+export const SCREEN_CLICK_MAX_AGE_MS = 3000
+
+/** Live video (M2.2, fixtures `live`). */
+export const LIVE_MAX_FPS = 30
+/** The PC never has more than this many frames sent and not yet acknowledged (`live.ack`). */
+export const LIVE_MAX_IN_FLIGHT = 3
+/** A live frame counts for a click until the desktop changed, then this much longer (the PC decides). */
+export const LIVE_SUPERSEDED_GRACE_MS = 1500
+export const LIVE_QUALITIES = ['720p', '1080p'] as const
+export type LiveQuality = (typeof LIVE_QUALITIES)[number]
+export const LIVE_REASONS = ['stopped', 'disabled', 'unavailable', 'locked', 'failed', 'busy'] as const
+export const LIVE_STATES = ['running', 'paused', 'stopped'] as const
+export type LiveState = (typeof LIVE_STATES)[number]
+/** What a tap on the picture does: `move` places the pointer, `click` places it and clicks. */
+export type PointAction = 'move' | 'click'
 export type ScreenError = (typeof SCREEN_ERRORS)[number]
 /** 'preview': Auto Refresh, light; 'full': a picture the owner asked for (first picture, Refresh, Save/Share). */
 export type ScreenQuality = 'preview' | 'full'
@@ -121,7 +137,14 @@ export type ClientMessage =
   | { type: 'screen.capture'; id: number; display: number; quality: ScreenQuality }
   | { type: 'screen.close' }
   /** M2.1: put the PC's pointer where the owner tapped picture `frame`: x, y are fractions of it, in [0, 1). Never clicks. */
-  | { type: 'screen.point'; id: number; frame: number; x: number; y: number }
+  | { type: 'screen.point'; id: number; frame?: number; live?: number; x: number; y: number; action?: PointAction }
+  /** M2.2: Live video of `display` at `quality`; again to change either. */
+  | { type: 'live.start'; display: number; quality: LiveQuality }
+  | { type: 'live.stop' }
+  /** M2.2: every live frame up to `seq` is decoded (the PC's flow control). */
+  | { type: 'live.ack'; seq: number }
+  /** M2.2: a key frame, please (the decoder started over). */
+  | { type: 'live.key' }
 
 /** What the PC does with text from the phone: put it on its clipboard, also press Ctrl+V, or type it. */
 export type TransferDelivery = 'clipboard' | 'paste' | 'type' | 'lab'
@@ -181,6 +204,12 @@ export type HostMessage =
   | { type: 'screen.pointed'; id: number }
   /** M2.1: the pointer wasn't moved for `screen.point` `id` (a code; a newer PC may send one this page doesn't know). */
   | { type: 'screen.point_refused'; id: number; error: string }
+  /** M2.2: Live's state: `running` (frames follow, `width` × `height`), `paused` (locked), `stopped`; `reason` when not running. */
+  | { type: 'live.state'; state: LiveState; display: number; width: number; height: number; quality: string; reason?: string; encoder?: string }
+  /** M2.2: one H.264 access unit (Annex B) follows in exactly `parts` binary messages, together `bytes` bytes. */
+  | { type: 'live.frame'; seq: number; key: boolean; bytes: number; parts: number }
+  /** M2.2: Live's numbers on the PC over the last couple of seconds (diagnostics). */
+  | { type: 'live.stats'; fps: number; kbps: number; captureMs: number; encodeMs: number; rttMs: number; skipped: number }
 
 export type ParseError = 'malformed' | 'unsupported_version' | 'unknown_type' | 'invalid_field'
 
@@ -314,6 +343,38 @@ export function parseHostMessage(raw: string): ParseResult {
     case 'screen.point_refused': {
       const { id, error } = value
       return isPositiveInteger(id) && typeof error === 'string' && error.length <= 64 ? ok({ type: 'screen.point_refused', id, error }) : fail('invalid_field')
+    }
+    case 'live.state': {
+      const { state, display, width, height, quality, reason, encoder } = value
+      return LIVE_STATES.some((s) => s === state) &&
+        isIndex(display) &&
+        display < SCREEN_MAX_DISPLAYS &&
+        isIndex(width) &&
+        isIndex(height) &&
+        typeof quality === 'string' &&
+        quality.length <= 16 &&
+        (reason === undefined || (typeof reason === 'string' && reason.length <= 64)) &&
+        (encoder === undefined || (typeof encoder === 'string' && encoder.length <= 200))
+        ? ok({ type: 'live.state', state: state as LiveState, display, width, height, quality, ...(reason !== undefined && { reason }), ...(encoder !== undefined && { encoder }) })
+        : fail('invalid_field')
+    }
+    case 'live.frame': {
+      const { seq, key, bytes, parts } = value
+      return isPositiveInteger(seq) &&
+        typeof key === 'boolean' &&
+        isPositiveInteger(bytes) &&
+        bytes <= SCREEN_MAX_IMAGE_BYTES &&
+        isPositiveInteger(parts) &&
+        Math.ceil(bytes / SCREEN_PART_BYTES) === parts
+        ? ok({ type: 'live.frame', seq, key, bytes, parts })
+        : fail('invalid_field')
+    }
+    case 'live.stats': {
+      const { fps, kbps, captureMs, encodeMs, rttMs, skipped } = value
+      const numbers = [fps, kbps, captureMs, encodeMs, rttMs, skipped]
+      return numbers.every((n) => typeof n === 'number' && Number.isFinite(n) && n >= 0)
+        ? ok({ type: 'live.stats', fps: fps as number, kbps: kbps as number, captureMs: captureMs as number, encodeMs: encodeMs as number, rttMs: rttMs as number, skipped: skipped as number })
+        : fail('invalid_field')
     }
     default:
       return typeof value.type === 'string' ? fail('unknown_type') : fail('invalid_field')

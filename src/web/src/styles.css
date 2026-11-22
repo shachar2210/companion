@@ -2431,6 +2431,10 @@ button {
   border-radius: var(--radius);
   background: #000;
   touch-action: none;
+  /* A long press moves the pointer (M2.2): no iOS callout, magnifier or selection over the picture. */
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .screen-image {
@@ -2487,13 +2491,16 @@ button {
 .screen-footer-row {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  justify-content: flex-end;
+  gap: 6px 8px;
   min-width: 0;
 }
 
 .screen-footer {
-  flex: 1 1 auto;
+  /* Beside the controls when there is room (turned); above them on a narrow phone, on one line. */
+  flex: 1 1 230px;
   min-width: 0;
   min-height: 18px;
   margin: 0;
@@ -2508,93 +2515,88 @@ button {
   flex: none;
 }
 
-/* Interact mode (M2.1): a left click wherever the PC's pointer is. */
-.screen-click {
+/* M2.2: Live's quality (720p / 1080p), beside the pace while Live is on. */
+.screen-quality {
   flex: none;
-  min-height: 32px;
-  padding: 0 14px;
-  border: 0;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
   border-radius: 999px;
-  background: var(--accent);
-  color: var(--accent-text);
-  font-size: 14px;
+  background: var(--surface);
+  font-size: 12px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
-.screen-click:disabled {
+.screen-rate button:disabled {
   opacity: 0.4;
 }
 
-.screen-header .screen-interact[aria-pressed='true'] {
+.screen-header .screen-view-only[aria-pressed='true'] {
   color: var(--accent);
 }
 
-/* The picture's box in Interact mode: plainly marked, so a tap's meaning is never a surprise. */
-.screen-viewport[data-interact] {
-  border-color: var(--accent);
-  box-shadow: inset 0 0 0 1px var(--accent);
-}
-
-.screen-mode-badge {
+/* A tap on the picture: a brief ripple where the finger was, nothing that stays. */
+.screen-tap {
   position: absolute;
-  top: 6px;
-  left: 6px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--accent);
-  color: var(--accent-text);
-  font-size: 11px;
-  font-weight: 700;
-  pointer-events: none;
-}
-
-/* Where the last tap pointed: pending (pulsing), moved (fades), refused (gone quickly). */
-.screen-point-mark {
-  position: absolute;
-  width: 28px;
-  height: 28px;
-  margin: -14px 0 0 -14px;
+  width: 36px;
+  height: 36px;
+  margin: -18px 0 0 -18px;
   border: 2px solid var(--accent);
   border-radius: 50%;
-  box-shadow: 0 0 0 2px rgb(0 0 0 / 0.45);
   pointer-events: none;
+  animation: screen-tap 450ms ease-out forwards;
 }
 
-.screen-point-mark[data-state='pending'] {
-  animation: point-pending 700ms ease-in-out infinite alternate;
-}
-
-.screen-point-mark[data-state='moved'] {
-  animation: point-fade 1800ms ease-in forwards;
-}
-
-.screen-point-mark[data-state='refused'] {
-  border-color: var(--danger, #e5484d);
-  animation: point-fade 900ms ease-in forwards;
-}
-
-@keyframes point-pending {
+@keyframes screen-tap {
   from {
-    opacity: 0.45;
+    opacity: 0.9;
+    transform: scale(0.5);
   }
   to {
-    opacity: 1;
+    opacity: 0;
+    transform: scale(1.4);
   }
 }
 
-@keyframes point-fade {
+@media (prefers-reduced-motion: reduce) {
+  .screen-tap {
+    animation: screen-tap-fade 450ms linear forwards;
+  }
+}
+
+@keyframes screen-tap-fade {
   from {
-    opacity: 1;
+    opacity: 0.9;
   }
   to {
     opacity: 0;
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .screen-point-mark[data-state='pending'] {
-    animation: none;
-  }
+.screen-mode-badge,
+.screen-live-badge {
+  position: absolute;
+  top: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+/* View only: plainly marked, so a tap doing nothing is never a surprise. */
+.screen-mode-badge {
+  left: 6px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.3);
+}
+
+.screen-live-badge {
+  right: 6px;
+  background: #d93a3a;
+  color: #fff;
 }
 
 .screen-rate button {

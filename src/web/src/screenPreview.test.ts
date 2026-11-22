@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { SCREEN_AUTO_REFRESH_MS, SCREEN_CAPTURE_TIMEOUT_MS, SCREEN_POINT_MAX_AGE_MS, type ClientMessage } from './protocol'
+import { SCREEN_AUTO_REFRESH_MS, SCREEN_CAPTURE_TIMEOUT_MS, SCREEN_CLICK_MAX_AGE_MS, SCREEN_POINT_MAX_AGE_MS, type ClientMessage } from './protocol'
 import { ScreenPreviewClient, type ScreenEnvironment } from './screenPreview'
 
 const DISPLAYS = [
@@ -531,12 +531,19 @@ describe('Screen Preview Interact mode: pointing from the picture (M2.1)', () =>
   }
   const points = (t: ReturnType<typeof setup>) => t.sent.filter((m): m is Extract<ClientMessage, { type: 'screen.point' }> => m.type === 'screen.point')
 
-  it('sends the tapped picture and the spot as fractions; never a click; the PC answer moves it', () => {
+  it('sends the tapped picture, the spot as fractions and the action (a tap clicks, a long press only moves); the PC answers', () => {
     const t = ready()
     expect(t.client.pointAt(t.image, 0.25, 0.5)).toBe('ok')
-    expect(points(t)).toEqual([{ type: 'screen.point', id: 1, frame: t.image.id, x: 0.25, y: 0.5 }])
+    expect(points(t)).toEqual([{ type: 'screen.point', id: 1, frame: t.image.id, x: 0.25, y: 0.5, action: 'click' }])
+    t.client.handle({ type: 'screen.pointed', id: 1 })
+    expect(t.client.pointAt(t.snapshot().image!, 0.25, 0.5, 'move')).toBe('ok')
+    expect(points(t)[1]).toMatchObject({ id: 2, action: 'move' })
+    // The click is the PC's to do (one checked batch there): the phone sends no button of its own.
     expect(t.sent.some((m) => m.type.startsWith('input.'))).toBe(false)
-    expect(t.snapshot().pointing).toMatchObject({ id: 1, frame: t.image.id, state: 'pending', x: 0.25, y: 0.5 })
+    expect(t.snapshot().pointing).toMatchObject({ id: 2, state: 'pending', x: 0.25, y: 0.5, live: false })
+    t.client.handle({ type: 'screen.pointed', id: 1 }) // An older answer changes nothing.
+    expect(t.snapshot().pointing).toMatchObject({ id: 2, state: 'pending' })
+    t.client.handle({ type: 'screen.pointed', id: 2 })
 
     t.client.handle({ type: 'screen.pointed', id: 1 })
     expect(t.snapshot().pointing).toMatchObject({ state: 'moved', error: null })
@@ -564,13 +571,16 @@ describe('Screen Preview Interact mode: pointing from the picture (M2.1)', () =>
     expect(t.client.pointAt(t.image, 0.6, 0.6)).toBe('ok')
   })
 
-  it('a picture older than the limit is never pointed at: a fresh one is fetched instead', () => {
+  it('a picture older than the limit is never used: 3 s for a click, 5 s for a hover; a fresh one is fetched instead', () => {
     const t = ready() // Arrived 100 ms after it was asked for: at most 100 ms old on arrival.
-    t.advance(SCREEN_POINT_MAX_AGE_MS - 100)
+    t.advance(SCREEN_CLICK_MAX_AGE_MS - 100)
     expect(t.client.pointCheck()).toBe('ok')
     t.advance(1)
+    expect(t.client.pointCheck(t.image, 'click')).toBe('stale')
+    expect(t.client.pointCheck(t.image, 'move')).toBe('ok')
+    t.advance(SCREEN_POINT_MAX_AGE_MS - SCREEN_CLICK_MAX_AGE_MS)
     const before = t.captures().length
-    expect(t.client.pointAt(t.image, 0.5, 0.5)).toBe('stale')
+    expect(t.client.pointAt(t.image, 0.5, 0.5, 'move')).toBe('stale')
     expect(points(t)).toHaveLength(0)
     expect(t.captures()).toHaveLength(before + 1) // The fresh picture, for the owner to tap again.
     t.answer()
@@ -657,5 +667,76 @@ describe('Screen Preview Interact mode: pointing from the picture (M2.1)', () =>
     expect(t.lastCapture().id).toBe(inFlight) // Auto Refresh brings the next picture; nothing extra is asked for.
     t.answer()
     expect(t.snapshot().image!.id).toBe(inFlight)
+  })
+})
+
+describe('Screen Preview clicks and Live (M2.2)', () => {
+  const ready = () => {
+    const t = setup()
+    t.openEnabled()
+    t.advance(100)
+    t.answer()
+    return { ...t, image: t.snapshot().image! }
+  }
+  const points = (t: ReturnType<typeof setup>) => t.sent.filter((m): m is Extract<ClientMessage, { type: 'screen.point' }> => m.type === 'screen.point')
+
+  it('a tap on a live frame names the frame (live), not a picture, and clicks', () => {
+    const t = ready()
+    t.client.liveChanged(true)
+    expect(t.client.pointAtLive(42, 1, 0.5, 0.25)).toBe('ok')
+    expect(points(t)).toEqual([{ type: 'screen.point', id: 1, live: 42, x: 0.5, y: 0.25, action: 'click' }])
+    expect(t.snapshot().pointing).toMatchObject({ frame: 42, live: true, display: 1, action: 'click' })
+    expect(t.client.pointAtLive(43, 1, 0.5, 0.25)).toBe('busy') // One at a time.
+  })
+
+  it('Live stops Auto Refresh, needs a picture made for Save/Share, and asks no picture after a click (Live shows it)', () => {
+    const t = ready()
+    t.client.setAuto(true)
+    t.client.liveChanged(true)
+    expect(t.snapshot()).toMatchObject({ auto: false, shareable: null })
+    const before = t.captures().length
+    t.client.pointAtLive(7, 0, 0.5, 0.5)
+    t.client.handle({ type: 'screen.pointed', id: 1 })
+    expect(t.captures()).toHaveLength(before)
+    // Share during Live gets a full picture ready first, even though the last still picture was full.
+    t.client.prepareShare()
+    expect(t.lastCapture().quality).toBe('full')
+    t.answer()
+    expect(t.snapshot().shareable).not.toBeNull()
+  })
+
+  it('during Live a full picture fetched for another reason (another display) is not offered for Save/Share', () => {
+    const t = ready()
+    t.client.liveChanged(true)
+    t.client.selectDisplay(1)
+    t.answer()
+    expect(t.lastCapture().quality).toBe('full')
+    expect(t.snapshot().shareable).toBeNull()
+  })
+
+  it('leaving Live brings a fresh picture rather than the one from before it', () => {
+    const t = ready()
+    t.client.liveChanged(true)
+    const before = t.captures().length
+    t.client.liveChanged(false)
+    expect(t.captures()).toHaveLength(before + 1)
+    expect(t.lastCapture().quality).toBe('full')
+  })
+
+  it('a click refused because the window changed brings a fresh picture to look at', () => {
+    const t = ready()
+    t.client.pointAt(t.image, 0.5, 0.5)
+    const before = t.captures().length
+    t.client.handle({ type: 'screen.point_refused', id: 1, error: 'changed' })
+    expect(t.snapshot().pointing).toMatchObject({ state: 'refused', error: 'changed' })
+    expect(t.captures()).toHaveLength(before + 1)
+  })
+
+  it('pointing on Live needs the preview open and allowed', () => {
+    const t = setup()
+    expect(t.client.pointAtLive(1, 0, 0.5, 0.5)).toBe('unavailable')
+    t.client.open()
+    expect(t.client.pointAtLive(1, 0, 0.5, 0.5)).toBe('unavailable') // The PC hasn't said it is allowed.
+    expect(points(t)).toHaveLength(0)
   })
 })

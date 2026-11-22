@@ -123,7 +123,7 @@ internal sealed partial class ScreenPreviewSession
             run = _live = new LiveRun(start.Display, start.Quality);
         }
 
-        run.Thread = new Thread(() => RunLive(run, previous?.Thread)) { IsBackground = true, Name = "Companion live video" };
+        run.Thread = new Thread(() => RunLiveSafely(run, previous?.Thread)) { IsBackground = true, Name = "Companion live video" };
         run.Thread.Start();
         return Task.CompletedTask;
     }
@@ -199,6 +199,22 @@ internal sealed partial class ScreenPreviewSession
         }
     }
 
+    /// <summary>
+    /// The thread's body: nothing may escape it (an exception on a thread of its own would end the whole app), including
+    /// while the host itself is shutting down around it.
+    /// </summary>
+    private void RunLiveSafely(LiveRun run, Thread? previous)
+    {
+        try
+        {
+            RunLive(run, previous);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // The host is stopping (its service disposed) or the connection is gone: nothing left to tell anyone.
+        }
+    }
+
     private void RunLive(LiveRun run, Thread? previous)
     {
         previous?.Join(TimeSpan.FromSeconds(5)); // Its stream and duplication are let go first.
@@ -215,7 +231,8 @@ internal sealed partial class ScreenPreviewSession
         try
         {
             stream = OpenLive(run, quality, token);
-            var lastFrame = 0L;
+            var nextDue = 0L; // Frames on a 30-a-second schedule: a slot every 33 ms, never two at once, no catching up in bursts.
+            var interval = (long)(FrameInterval.TotalSeconds * service.Time.TimestampFrequency);
             var lastAckProgress = service.Time.GetTimestamp();
             var lastAcked = 0;
             IReadOnlyList<DesktopWindow> windows = [];
@@ -253,8 +270,8 @@ internal sealed partial class ScreenPreviewSession
                 }
 
                 // At most 30 frames a second.
-                var wait = FrameInterval - service.Time.GetElapsedTime(lastFrame);
-                if (lastFrame != 0 && wait > TimeSpan.Zero && token.WaitHandle.WaitOne(wait))
+                var wait = -service.Time.GetElapsedTime(nextDue);
+                if (nextDue != 0 && wait > TimeSpan.Zero && token.WaitHandle.WaitOne(wait))
                 {
                     break;
                 }
@@ -265,7 +282,7 @@ internal sealed partial class ScreenPreviewSession
                 switch (next.Status)
                 {
                     case LiveFrameStatus.Frame when next.Frame is { } frame:
-                        lastFrame = service.Time.GetTimestamp();
+                        nextDue = Math.Max(nextDue + interval, service.Time.GetTimestamp());
                         if (frame.Key)
                         {
                             run.KeyWanted = false;
@@ -335,7 +352,15 @@ internal sealed partial class ScreenPreviewSession
         finally
         {
             stream?.Dispose();
-            service.LiveLock.Release();
+            try
+            {
+                service.LiveLock.Release();
+            }
+            catch (ObjectDisposedException)
+            {
+                // The host stopped while Live ran: the lock went with it.
+            }
+
             lock (_gate)
             {
                 if (ReferenceEquals(_live, run))
@@ -351,8 +376,7 @@ internal sealed partial class ScreenPreviewSession
                 SendLiveState(new LiveStateMessage("stopped", run.Display, 0, 0, quality, reason), run, always: true);
             }
 
-            run.AckSignal.Dispose();
-            run.Stop.Dispose();
+            // run.Stop and run.AckSignal stay undisposed: a late acknowledgement or stop may still touch them.
         }
     }
 

@@ -46,7 +46,12 @@ the ZIP unblocked, SmartScreen didn't ask.
   development PC first: 4 a second costs about a percent or two of the PC and doesn't change input timings
   ([screen-preview.md §12](screen-preview.md#12-faster-auto-refresh-measurements-and-design)). The PC's budget for
   Screen Preview's requests is now 8 a second (burst 20).
-- **Interact mode, to try on the iPhone:** in Screen Preview, a single tap on the picture puts the PC's pointer on that
+- **M2.2 (branch `m2.2-live-screen`), to try on the iPhone:** tapping the picture clicks there on the PC (a long press
+  only moves the pointer; the eye button turns taps off), checked by the PC against the picture (fresh, same display,
+  same window under the point). **Live video:** smooth H.264 over the same secure connection (720p or 1080p, up to 30
+  frames a second), decoded on the iPhone with WebCodecs; Windows' own encoder, no new dependency, port or service.
+  See [screen-preview.md §14 and §15](screen-preview.md#14-live-video-m22) and `docs/reports/m2.2-report.md`.
+- **Interact mode (replaced by tapping in M2.2), to try on the iPhone:** in Screen Preview, a single tap on the picture puts the PC's pointer on that
   spot (never a click); the next picture shows it, and **Click** (or a tap on the touchpad) clicks wherever the pointer
   is. The PC checks the picture itself (at most 5 s old, its display unchanged, not locked) and places the pointer
   exactly, on any display and at any scaling. View mode, the default, is unchanged
