@@ -8,16 +8,24 @@ import {
   type ClientMessage,
   type HostMessage,
   type ScreenDisplay,
+  type ScreenQuality,
 } from './protocol'
 
-/** The latest picture: a blob: URL that lives only in this page's memory (never stored, cached or sent anywhere). */
+/**
+ * A picture: the JPEG as the PC sent it (`blob`, what Save/Share exports) and a blob: URL to show it. Both live only in
+ * this page's memory: never stored, cached or sent anywhere.
+ */
 export interface ScreenImage {
   url: string
+  blob: Blob
   width: number
   height: number
   display: number
+  quality: ScreenQuality
   /** When it arrived (Date.now()). */
   receivedAt: number
+  /** From the request to the last part, in ms. */
+  elapsedMs: number
 }
 
 /**
@@ -41,6 +49,13 @@ export interface ScreenSnapshot {
   auto: boolean
   /** Auto Refresh was turned off because the app went to the background, so the preview can say why. */
   autoPaused: boolean
+  /**
+   * What Save/Share exports: the picture shown when it is full quality, else a full-quality picture made for sharing
+   * while Auto Refresh showed light ones (see {@link ScreenPreviewClient.prepareShare}). Null: nothing to share yet.
+   */
+  shareable: ScreenImage | null
+  /** A full-quality picture for Save/Share is on its way. */
+  preparing: boolean
 }
 
 export interface ScreenEnvironment {
@@ -57,6 +72,20 @@ const browserEnvironment: ScreenEnvironment = {
   now: () => Date.now(),
   createUrl: (blob) => URL.createObjectURL(blob),
   revokeUrl: (url) => URL.revokeObjectURL(url),
+}
+
+const CLOSED: ScreenSnapshot = {
+  open: false,
+  enabled: null,
+  displays: [],
+  display: 0,
+  image: null,
+  loading: false,
+  problem: null,
+  auto: false,
+  autoPaused: false,
+  shareable: null,
+  preparing: false,
 }
 
 const PC_PROBLEMS = ['disabled', 'locked', 'no_display', 'too_large', 'failed'] as const satisfies readonly ScreenProblem[]
@@ -82,11 +111,15 @@ interface Assembly {
  */
 export class ScreenPreviewClient {
   private readonly listeners = new Set<() => void>()
-  private snapshot: ScreenSnapshot = { open: false, enabled: null, displays: [], display: 0, image: null, loading: false, problem: null, auto: false, autoPaused: false }
+  private snapshot: ScreenSnapshot = CLOSED
   private connected = false
   private available = false
   private nextId = 0
-  private pending: { id: number; startedAt: number; busyRetried: boolean } | null = null
+  private pending: { id: number; startedAt: number; busyRetried: boolean; quality: ScreenQuality } | null = null
+  /** A full-quality picture is wanted next (Save/Share asked while another picture was on its way). */
+  private wantFull = false
+  /** The shareable picture was made for Save/Share: it stays shareable until shared, even as Auto Refresh goes on. */
+  private prepared = false
   private assembly: Assembly | null = null
   private timeout: unknown = null
   private nextTimer: unknown = null
@@ -143,7 +176,8 @@ export class ScreenPreviewClient {
   open(): void {
     if (this.snapshot.open) return
     this.again = false
-    this.update({ open: true, enabled: null, problem: this.isAvailable ? null : 'disconnected', auto: false, autoPaused: false })
+    this.wantFull = false
+    this.update({ ...CLOSED, open: true, display: this.snapshot.display, problem: this.isAvailable ? null : 'disconnected' })
     if (this.isAvailable) this.send({ type: 'screen.open' })
   }
 
@@ -154,15 +188,30 @@ export class ScreenPreviewClient {
     this.dropPending()
     this.clearNext()
     this.again = false
+    this.wantFull = false
+    this.prepared = false
     // Parts of a picture still on its way are counted off and dropped (or the PC's refusal ends it).
     if (this.assembly) this.assembly = { ...this.assembly, chunks: null, frame: null }
-    if (this.snapshot.image) this.env.revokeUrl(this.snapshot.image.url)
-    this.update({ open: false, enabled: null, image: null, loading: false, problem: null, auto: false, autoPaused: false })
+    this.dropPictures()
+    this.update({ ...CLOSED, display: this.snapshot.display })
   }
 
+  /** The owner asked for a picture: full quality. */
   refresh(): void {
     if (!this.canAsk() || this.pending) return
-    this.request()
+    this.request('full')
+  }
+
+  /**
+   * Save/Share needs a full-quality picture and the shown one is a light Auto Refresh picture: ask for a full one (next,
+   * if a picture is on its way). It becomes {@link ScreenSnapshot.shareable}; sharing it then takes another tap, which iOS
+   * requires (a share must start from a tap, and the picture takes longer than a tap's allowance to arrive).
+   */
+  prepareShare(): void {
+    if (!this.canAsk() || this.snapshot.preparing || this.snapshot.image?.quality === 'full') return
+    this.update({ preparing: true })
+    if (this.pending) this.wantFull = true
+    else this.request('full')
   }
 
   setAuto(on: boolean): void {
@@ -174,9 +223,20 @@ export class ScreenPreviewClient {
 
   selectDisplay(display: number): void {
     if (display === this.snapshot.display || display < 0 || display >= Math.max(1, this.snapshot.displays.length)) return
-    this.update({ display })
+    this.prepared = false
+    this.update({ display, shareable: null })
     if (this.pending) this.again = true
     else this.refresh()
+  }
+
+  /**
+   * The owner shared the picture (or it went to downloads): one made for Save/Share is used up, so the next Share gets
+   * a fresh one. The picture on screen, when full quality, stays shareable.
+   */
+  shared(): void {
+    if (!this.prepared) return
+    this.prepared = false
+    if (this.snapshot.shareable && this.snapshot.shareable !== this.snapshot.image) this.update({ shareable: null })
   }
 
   /** The app went to the background (or the screen locked): stop asking at once. */
@@ -221,9 +281,21 @@ export class ScreenPreviewClient {
       return
     }
     const previous = this.snapshot.image
-    const image: ScreenImage = { url: this.env.createUrl(blob), ...assembly.frame, receivedAt: this.env.now() }
+    const quality = this.pending.quality
+    const now = this.env.now()
+    const image: ScreenImage = { url: this.env.createUrl(blob), blob, ...assembly.frame, quality, receivedAt: now, elapsedMs: Math.max(0, now - this.pending.startedAt) }
     this.finishPending()
-    this.update({ image, loading: false, problem: null })
+    // What Save/Share exports: the picture shown when it is full quality. A newer light picture makes an older full one
+    // stale, unless it was made for Save/Share (the owner tapped Share for it); a light one is never exported.
+    let shareable: ScreenImage | null
+    if (quality === 'full') {
+      shareable = image
+      this.prepared = this.snapshot.preparing
+    } else {
+      shareable = this.prepared && this.snapshot.shareable?.display === image.display ? this.snapshot.shareable : null
+      if (!shareable) this.prepared = false
+    }
+    this.update({ image, loading: false, problem: null, shareable, preparing: this.snapshot.preparing && quality !== 'full' })
     if (previous) this.env.revokeUrl(previous.url)
     this.afterAnswer()
   }
@@ -234,15 +306,19 @@ export class ScreenPreviewClient {
     if (!this.snapshot.open) return
     const display = this.snapshot.display < displays.length ? this.snapshot.display : 0
     if (!enabled) {
-      // Off on the PC: nothing more is asked for; a picture on its way is refused by the PC too.
+      // Off on the PC: nothing more is asked for (a picture on its way is refused by the PC too), and the pictures this
+      // phone has are let go: the owner withdrew the permission.
       this.clearNext()
       this.dropPending()
-      this.update({ enabled: false, displays: [], display: 0, loading: false, auto: false, problem: 'disabled' })
+      this.wantFull = false
+      this.prepared = false
+      this.dropPictures()
+      this.update({ enabled: false, displays: [], display: 0, image: null, shareable: null, preparing: false, loading: false, auto: false, problem: 'disabled' })
       return
     }
     const first = this.snapshot.enabled !== true
     this.update({ enabled: true, displays, display, problem: this.snapshot.problem === 'disabled' || this.snapshot.problem === 'disconnected' ? null : this.snapshot.problem })
-    if (first && !this.pending) this.request()
+    if (first && !this.pending) this.request('full')
   }
 
   private onFrame(frame: Extract<HostMessage, { type: 'screen.frame' }>): void {
@@ -272,37 +348,47 @@ export class ScreenPreviewClient {
       this.nextTimer = this.env.setTimeout(() => {
         this.nextTimer = null
         if (this.pending?.id !== id || !this.canAsk()) return
+        const quality = this.pending.quality
         this.pending = null
-        this.request(true)
+        this.request(quality, true)
       }, BUSY_RETRY_MS)
       return
     }
+    const quality = pending.quality
     this.finishPending()
     // The PC's own words where this page has them; anything else (a newer PC's code included) reads as a failure.
     const problem: ScreenProblem = PC_PROBLEMS.find((p) => p === error) ?? 'failed'
-    this.update({ loading: false, problem, ...(problem === 'disabled' && { enabled: false, auto: false }) })
+    this.update({ loading: false, problem, ...(quality === 'full' && { preparing: false }), ...(problem === 'disabled' && { enabled: false, auto: false }) })
     this.afterAnswer()
   }
 
-  private request(busyRetried = false): void {
+  private request(quality: ScreenQuality, busyRetried = false): void {
     this.clearNext()
     const id = ++this.nextId
     this.lastStartedAt = this.env.now()
-    this.pending = { id, startedAt: this.lastStartedAt, busyRetried }
+    this.pending = { id, startedAt: this.lastStartedAt, busyRetried, quality }
     this.timeout = this.env.setTimeout(() => {
       this.timeout = null
       if (this.pending?.id !== id) return
       // No answer in time: give up on it; its parts, should they still come, are dropped.
       this.pending = null
-      this.update({ loading: false, problem: 'timeout' })
+      this.update({ loading: false, problem: 'timeout', ...(quality === 'full' && { preparing: false }) })
       this.afterAnswer()
     }, SCREEN_CAPTURE_TIMEOUT_MS)
     this.update({ loading: true })
-    this.send({ type: 'screen.capture', id, display: this.snapshot.display })
+    this.send({ type: 'screen.capture', id, display: this.snapshot.display, quality })
   }
 
   /** After any answer: another display was chosen meanwhile, or Auto Refresh asks for the next one. */
   private afterAnswer(): void {
+    if (this.wantFull) {
+      this.wantFull = false
+      if (this.canAsk()) {
+        this.request('full')
+        return
+      }
+      this.update({ preparing: false })
+    }
     if (this.again) {
       this.again = false
       this.refresh()
@@ -317,7 +403,8 @@ export class ScreenPreviewClient {
     const wait = Math.max(0, SCREEN_AUTO_REFRESH_MS - (this.env.now() - this.lastStartedAt))
     this.nextTimer = this.env.setTimeout(() => {
       this.nextTimer = null
-      if (this.snapshot.auto && !this.pending) this.refresh()
+      // Auto Refresh's pictures are the light ones.
+      if (this.snapshot.auto && !this.pending && this.canAsk()) this.request('preview')
     }, wait)
   }
 
@@ -328,8 +415,9 @@ export class ScreenPreviewClient {
   private failPicture(id: number): void {
     this.assembly = null
     if (this.pending?.id !== id) return
+    const quality = this.pending.quality
     this.finishPending()
-    this.update({ loading: false, problem: 'failed' })
+    this.update({ loading: false, problem: 'failed', ...(quality === 'full' && { preparing: false }) })
     this.afterAnswer()
   }
 
@@ -351,6 +439,13 @@ export class ScreenPreviewClient {
   private clearNext(): void {
     if (this.nextTimer !== null) this.env.clearTimeout(this.nextTimer)
     this.nextTimer = null
+  }
+
+  /** Lets go of every picture this page holds (the URLs; the blobs go with the snapshot). */
+  private dropPictures(): void {
+    if (this.snapshot.image) this.env.revokeUrl(this.snapshot.image.url)
+    const shareable = this.snapshot.shareable
+    if (shareable && shareable !== this.snapshot.image) this.env.revokeUrl(shareable.url)
   }
 
   private update(partial: Partial<ScreenSnapshot>): void {

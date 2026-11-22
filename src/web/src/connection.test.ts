@@ -997,7 +997,7 @@ describe('Screen Preview on the session (M2.1)', () => {
     expect(t.socket().types()).toEqual(['screen.open'])
     t.socket().receive({ type: 'screen.state', enabled: true, displays: DISPLAYS })
     const capture = t.socket().sent.find((m) => m.type === 'screen.capture')!
-    expect(capture).toEqual({ v: 1, type: 'screen.capture', id: 1, display: 0 })
+    expect(capture).toEqual({ v: 1, type: 'screen.capture', id: 1, display: 0, quality: 'full' })
 
     t.socket().receive({ type: 'screen.frame', id: 1, display: 0, width: 1920, height: 1080, format: 'jpeg', bytes: 40000, parts: 2, displays: DISPLAYS })
     t.socket().receiveBinary(32768)

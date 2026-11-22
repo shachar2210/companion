@@ -39,7 +39,7 @@ public sealed class RealScreenCaptureTests
 
             Assert.Equal(ScreenCaptureStatus.Captured, result.Status);
             Assert.Equal(index, result.Display);
-            var jpeg = result.Jpeg!;
+            var jpeg = result.Image!;
             Assert.Equal([0xFF, 0xD8, 0xFF], jpeg[..3]);
             using (var image = Image.FromStream(new MemoryStream(jpeg)))
             {
@@ -62,7 +62,7 @@ public sealed class RealScreenCaptureTests
         if (small.Status == ScreenCaptureStatus.Captured)
         {
             Assert.Equal(640, Math.Max(small.Width, small.Height));
-            Report($"display 1 at 640 px: {small.Width}×{small.Height}, {small.Jpeg!.Length / 1024} KB");
+            Report($"display 1 at 640 px: {small.Width}×{small.Height}, {small.Image!.Length / 1024} KB");
         }
 
         // A display that doesn't exist falls back to the primary one.

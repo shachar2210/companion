@@ -36,6 +36,8 @@ export interface Settings {
   latencyInStatusBar: boolean
   /** Freeze diagnostics (pings 4x per second while on). */
   diagnostics: boolean
+  /** M2.1: Screen Preview shows a touchpad beside or under the picture (the preview's own toggle). */
+  screenTouchpad: boolean
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -50,6 +52,7 @@ export const DEFAULT_SETTINGS: Settings = {
   mouseButtons: 'compact',
   latencyInStatusBar: false,
   diagnostics: false,
+  screenTouchpad: true,
 }
 
 export const SETTING_RANGES = {
@@ -98,6 +101,7 @@ export function sanitize(value: unknown): Settings {
     mouseButtons: oneOf(v.mouseButtons, MOUSE_BUTTONS) ?? DEFAULT_SETTINGS.mouseButtons,
     latencyInStatusBar: typeof v.latencyInStatusBar === 'boolean' ? v.latencyInStatusBar : DEFAULT_SETTINGS.latencyInStatusBar,
     diagnostics: typeof v.diagnostics === 'boolean' ? v.diagnostics : DEFAULT_SETTINGS.diagnostics,
+    screenTouchpad: typeof v.screenTouchpad === 'boolean' ? v.screenTouchpad : DEFAULT_SETTINGS.screenTouchpad,
   }
 }
 

@@ -97,9 +97,6 @@ public sealed record CompanionServerOptions
     /// <summary>The owner's Screen Preview switch (off by default); null keeps Screen Preview off.</summary>
     public ScreenAccess? ScreenAccess { get; init; }
 
-    /// <summary>How large and how compressed Screen Preview's pictures are.</summary>
-    public ScreenCaptureLimits ScreenLimits { get; init; } = ScreenCaptureLimits.Default;
-
     /// <summary>How long an app must stay in front before the phone hears of it (Alt+Tab passes through several).</summary>
     public TimeSpan ContextDebounce { get; init; } = TimeSpan.FromMilliseconds(350);
 

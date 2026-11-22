@@ -1,24 +1,64 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
 import type { ConnectionSnapshot, HostConnection } from '../connection'
+import type { Diagnostics } from '../diagnostics'
 import type { ScreenProblem, ScreenSnapshot } from '../screenPreview'
+import { browserShareEnvironment, shareScreenshot, shareWords } from '../screenShare'
 import { fitSize, fitView, panBy, resizeView, toggleZoom, zoomAt, type Point, type Size, type View } from '../screenView'
+import type { Settings } from '../settings'
 import { statusLabel, tone } from '../statusTone'
+import { Touchpad, type TouchpadActions } from './Touchpad'
 
 interface ScreenPreviewProps {
   connection: HostConnection
   snapshot: ConnectionSnapshot
   onClose: () => void
+  /** The phone's settings: the touchpad's (speed, gestures) and whether the preview shows one. */
+  settings: Settings
+  onSettingsChange: (settings: Settings) => void
+  diagnostics: Diagnostics
+  /** The main touchpad's taps and drags (drag lock and all), shared so both pads behave the same. */
+  touchpadActions: TouchpadActions
 }
 
 /**
  * Screen Preview (M2.1): a picture of the PC's screen over the whole app, to check the PC without walking to it. Not a
- * remote desktop: touches here zoom and pan the picture and never reach the PC, and the touchpad is one tap away (Close).
- * Pictures come one at a time on the session's own socket; Auto Refresh asks for about one a second.
+ * remote desktop: touches on the picture zoom and pan it and never reach the PC. Beside or under it (optional), the
+ * same touchpad as the main screen moves the PC's pointer, so the owner can watch and point at once; Auto Refresh shows
+ * the result about once a second. Save/Share exports the PC's picture itself, whatever the zoom.
  */
-export function ScreenPreview({ connection, snapshot, onClose }: ScreenPreviewProps) {
+export function ScreenPreview({ connection, snapshot, onClose, settings, onSettingsChange, diagnostics, touchpadActions }: ScreenPreviewProps) {
   const screen = connection.screen
   const state = useSyncExternalStore(screen.subscribe, screen.getSnapshot)
   const ready = state.enabled === true && screen.isAvailable
+  const [notice, setNotice] = useState<string | null>(null)
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => {
+    if (noticeTimer.current) clearTimeout(noticeTimer.current)
+  }, [])
+
+  const say = (text: string | null) => {
+    if (noticeTimer.current) clearTimeout(noticeTimer.current)
+    setNotice(text)
+    noticeTimer.current = text ? setTimeout(() => setNotice(null), 5000) : null
+  }
+
+  // Share straight from the tap (iOS needs the tap's activation), the picture already here; or get one ready first.
+  const share = () => {
+    const picture = state.shareable
+    if (!picture) {
+      screen.prepareShare()
+      return
+    }
+    void shareScreenshot(picture, state.displays.length, browserShareEnvironment()).then((outcome) => {
+      if (outcome === 'shared' || outcome === 'downloaded') screen.shared()
+      say(shareWords(outcome))
+    })
+  }
+
+  // The picture's shape sizes its box when the touchpad shares the space (portrait: under it; landscape: beside it).
+  const shape = state.image ?? state.displays[state.display]
+  const ratio = shape ? shape.width / shape.height : 16 / 9
+  const padShown = settings.screenTouchpad
 
   return (
     <div className="screen-preview" role="dialog" aria-modal="true" aria-label="Screen Preview">
@@ -32,7 +72,7 @@ export function ScreenPreview({ connection, snapshot, onClose }: ScreenPreviewPr
           <h2>Screen</h2>
           <span className="screen-connection">
             <span className="status-dot" data-tone={tone(snapshot.status)} aria-hidden="true" />
-            {statusLabel(snapshot)}
+            <span className="screen-connection-text">{statusLabel(snapshot)}</span>
           </span>
         </div>
         <button
@@ -44,6 +84,33 @@ export function ScreenPreview({ connection, snapshot, onClose }: ScreenPreviewPr
           title="Ask for a new picture about once a second"
         >
           Auto
+        </button>
+        <button
+          type="button"
+          className="icon-button screen-share"
+          aria-label={state.shareable ? 'Save or share the screenshot' : 'Get a full-quality screenshot to share'}
+          data-ready={state.shareable && state.shareable !== state.image ? 'true' : undefined}
+          disabled={state.preparing || (!state.shareable && !ready)}
+          onClick={share}
+        >
+          {state.preparing ? (
+            <span className="screen-spinner" aria-hidden="true" />
+          ) : (
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+              <path fill="currentColor" d="M12 2.6 16.7 7.3l-1.4 1.4L13 6.4V15h-2V6.4L8.7 8.7 7.3 7.3zM5 11h3v2H6v7h12v-7h-2v-2h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1z" />
+            </svg>
+          )}
+        </button>
+        <button
+          type="button"
+          className="icon-button screen-touchpad-toggle"
+          aria-label="Touchpad"
+          aria-pressed={padShown}
+          onClick={() => onSettingsChange({ ...settings, screenTouchpad: !padShown })}
+        >
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <path fill="currentColor" d="M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm0 2v8h14V6H5zm0 10v2h6.5v-2H5zm8.5 0v2H19v-2h-5.5zM12 8.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z" />
+          </svg>
         </button>
         <button type="button" className="icon-button screen-refresh" aria-label="Refresh" disabled={!ready || state.loading} onClick={() => screen.refresh()}>
           {state.loading ? (
@@ -72,9 +139,17 @@ export function ScreenPreview({ connection, snapshot, onClose }: ScreenPreviewPr
           ))}
         </div>
       )}
-      <Viewport state={state} />
+      <div className="screen-stage" data-touchpad={padShown ? 'on' : undefined} style={{ '--screen-ratio': String(ratio) } as CSSProperties}>
+        <Viewport state={state} />
+        {padShown && (
+          // The same touchpad as the main screen: its own element, so its touches never reach the picture's gestures.
+          <div className="screen-pad">
+            <Touchpad connection={connection} diagnostics={diagnostics} settings={settings} actions={touchpadActions} />
+          </div>
+        )}
+      </div>
       <p className="screen-footer" role="status">
-        {footer(state)}
+        {notice ?? footer(state)}
       </p>
     </div>
   )
@@ -90,7 +165,9 @@ function Viewport({ state }: { state: ScreenSnapshot }) {
   const image = state.image
   const picture: Size | null = image ? { width: image.width, height: image.height } : null
   const pictureRef = useRef(picture)
-  const pictureKey = image ? `${image.display}:${image.width}x${image.height}` : ''
+  // Another display or shape starts whole; the same display at another resolution (a light Auto Refresh picture after a
+  // full one) keeps the zoom, since the view is relative to the picture's fitted size, which only its shape decides.
+  const pictureKey = image ? `${image.display}:${(image.width / image.height).toFixed(3)}` : ''
 
   const setView = useCallback((next: View) => {
     viewRef.current = next
@@ -290,10 +367,13 @@ function problemWords(problem: ScreenProblem): { title: string; text: string } {
 
 function footer(state: ScreenSnapshot): string {
   if (state.autoPaused) return 'Auto Refresh stopped while Companion was in the background.'
+  if (state.preparing) return 'Getting a full-quality screenshot…'
   const image = state.image
   if (!image) return state.auto ? 'Auto Refresh is on.' : ''
+  if (state.shareable && state.shareable !== image) return 'Full-quality screenshot ready: tap Share.'
   const display = state.displays[image.display]
   const size = display ? `${display.width} × ${display.height}` : `${image.width} × ${image.height}`
   const time = new Date(image.receivedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-  return `Display ${image.display + 1} · ${size} · ${state.auto ? 'updating · ' : ''}${time}`
+  const kb = Math.max(1, Math.round(image.blob.size / 1024))
+  return `Display ${image.display + 1} · ${size} · ${state.auto ? 'updating · ' : ''}${time} · ${kb} KB in ${(image.elapsedMs / 1000).toFixed(1)} s`
 }

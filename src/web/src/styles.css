@@ -2294,6 +2294,14 @@ button {
   white-space: nowrap;
 }
 
+/* Its own box, so a long PC name ends in an ellipsis (a flex item's text otherwise just stops). */
+.screen-connection-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .screen-connection .status-dot {
   width: 7px;
   height: 7px;
@@ -2320,11 +2328,23 @@ button {
   opacity: 0.4;
 }
 
-.screen-header .screen-refresh {
+.screen-header .screen-refresh,
+.screen-header .screen-share {
   color: var(--text);
 }
 
-.screen-header .screen-refresh:disabled {
+/* Six controls on a 375 px iPhone: slimmer gaps and the icon buttons' negative margin only at the very end. */
+.screen-header .icon-button:not(.screen-close) {
+  width: 38px;
+  margin-right: 0;
+}
+
+.screen-header .screen-refresh {
+  margin-right: -6px;
+}
+
+.screen-header .screen-refresh:disabled,
+.screen-header .screen-share:disabled:has(.screen-spinner) {
   opacity: 1;
 }
 
@@ -2348,11 +2368,63 @@ button {
   align-self: flex-start;
 }
 
+/* The picture and, when shown, the touchpad: the picture's box gets the picture's own shape and the touchpad the rest,
+   under it when upright and beside it when turned (where the spare space is). Without the touchpad the box takes it
+   all. Two separate elements: the picture's gestures never reach the PC, the touchpad's never move the picture. */
+.screen-stage {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.screen-stage[data-touchpad] > .screen-viewport {
+  flex: 0 1 auto;
+  width: 100%;
+  aspect-ratio: var(--screen-ratio, 16 / 9);
+}
+
+.screen-pad {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 140px;
+}
+
+@media (orientation: landscape) {
+  .screen-stage[data-touchpad] {
+    flex-direction: row;
+  }
+
+  .screen-stage[data-touchpad] > .screen-viewport {
+    width: auto;
+    height: 100%;
+  }
+
+  .screen-pad {
+    min-width: 160px;
+    min-height: 0;
+  }
+}
+
+.screen-header .screen-touchpad-toggle[aria-pressed='true'] {
+  color: var(--accent);
+}
+
+/* A full-quality screenshot made for sharing is ready: the next tap on Share opens the share sheet. */
+.screen-header .screen-share[data-ready] {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+
 /* The picture's box: it owns every touch (zoom, pan), so Safari never scrolls or zooms the page instead. */
 .screen-viewport {
   position: relative;
   /* Everything the header, the selector and the footer leave; its only child is positioned, so it has no height of its own. */
   flex: 1 1 0;
+  min-width: 0;
   min-height: 0;
   overflow: hidden;
   border: 1px solid var(--border);

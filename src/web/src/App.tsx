@@ -284,7 +284,17 @@ export function App({ connection, diagnostics, lab }: { connection: HostConnecti
           }}
         />
       )}
-      {screenOpen && <ScreenPreview connection={connection} snapshot={snapshot} onClose={closeScreen} />}
+      {screenOpen && (
+        <ScreenPreview
+          connection={connection}
+          snapshot={snapshot}
+          onClose={closeScreen}
+          settings={settings}
+          onSettingsChange={changeSettings}
+          diagnostics={diagnostics}
+          touchpadActions={touchpadActions}
+        />
+      )}
       {rowSheet && <RowSheet prefs={workspace} foreground={snapshot.foreground} focus={rowSheet.focus} onChange={changeWorkspace} onClose={() => setRowSheet(null)} />}
     </div>
   )

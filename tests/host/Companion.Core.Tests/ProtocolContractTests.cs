@@ -450,6 +450,7 @@ public sealed class ProtocolContractTests
             case ScreenCaptureMessage capture:
                 Assert.Equal(expected.GetProperty("id").GetInt32(), capture.Id);
                 Assert.Equal(expected.TryGetProperty("display", out var display) ? display.GetInt32() : 0, capture.Display);
+                Assert.Equal(expected.TryGetProperty("quality", out var quality) && quality.GetString() == "full" ? ScreenQuality.Full : ScreenQuality.Preview, capture.Quality);
                 break;
             case TextInputMessage text:
                 Assert.Equal(expected.GetProperty("seq").GetInt64(), text.Seq);

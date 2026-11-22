@@ -81,7 +81,7 @@ public sealed class CompanionServer : IAsyncDisposable
 
         if (options.ScreenCapture is { } capture)
         {
-            ScreenPreview = new ScreenPreviewService(capture, options.ScreenAccess ?? new ScreenAccess(), options.ScreenLimits);
+            ScreenPreview = new ScreenPreviewService(capture, options.ScreenAccess ?? new ScreenAccess());
         }
     }
 

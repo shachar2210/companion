@@ -68,7 +68,7 @@ describe('Screen Preview on the phone (M2.1)', () => {
     expect(t.snapshot()).toMatchObject({ open: true, enabled: null, loading: false })
 
     t.client.handle({ type: 'screen.state', enabled: true, displays: DISPLAYS })
-    expect(t.sent.slice(1)).toEqual([{ type: 'screen.capture', id: 1, display: 0 }])
+    expect(t.sent.slice(1)).toEqual([{ type: 'screen.capture', id: 1, display: 0, quality: 'full' }])
     expect(t.snapshot()).toMatchObject({ enabled: true, displays: DISPLAYS, loading: true })
 
     t.answer(70000)
@@ -249,5 +249,98 @@ describe('Screen Preview on the phone (M2.1)', () => {
     t.client.setAuto(true)
     expect(t.sent).toEqual([])
     expect(t.snapshot()).toMatchObject({ open: true, auto: false, problem: 'disconnected' })
+  })
+})
+
+describe('Screen Preview quality and Save/Share (M2.1)', () => {
+  it('asks for full quality when the owner asks (first picture, Refresh, another display) and light pictures for Auto Refresh', () => {
+    const t = setup()
+    t.openEnabled()
+    expect(t.lastCapture().quality).toBe('full')
+    t.answer()
+    t.client.refresh()
+    expect(t.lastCapture().quality).toBe('full')
+    t.answer()
+    t.client.setAuto(true)
+    t.advance(1000)
+    expect(t.lastCapture().quality).toBe('preview')
+    t.answer()
+    t.client.selectDisplay(1)
+    t.advance(1000)
+    expect(t.captures().filter((c) => c.display === 1).map((c) => c.quality)[0]).toBe('full')
+  })
+
+  it('shares the full-quality picture on screen at once, with its original bytes', () => {
+    const t = setup()
+    t.openEnabled()
+    t.answer(250000)
+    const { image, shareable } = t.snapshot()
+    expect(shareable).toBe(image)
+    expect(shareable!.blob.size).toBe(250000)
+    expect(shareable!.quality).toBe('full')
+  })
+
+  it('with Auto Refresh, an older full picture is never exported: Share prepares a fresh one, which stays until shared', () => {
+    const t = setup()
+    t.openEnabled()
+    t.answer()
+    t.client.setAuto(true)
+    t.advance(1000)
+    t.answer() // A light picture now shows: the older full one is stale.
+    expect(t.snapshot()).toMatchObject({ shareable: null, preparing: false })
+
+    t.advance(1000) // A light picture is on its way when Share is tapped: the full one comes next, never stacked.
+    t.client.prepareShare()
+    expect(t.snapshot().preparing).toBe(true)
+    expect(t.captures().filter((c) => c.quality === 'full')).toHaveLength(1)
+    t.answer()
+    expect(t.lastCapture().quality).toBe('full')
+    expect(t.captures().filter((c) => !c.id || c.id > 0)).toHaveLength(4)
+    t.answer(300000)
+    const prepared = t.snapshot().shareable!
+    expect(prepared).toMatchObject({ quality: 'full' })
+    expect(t.snapshot().preparing).toBe(false)
+
+    // Auto Refresh goes on with light pictures; the prepared one stays shareable until it is shared.
+    t.advance(1000)
+    t.answer()
+    expect(t.snapshot().shareable).toBe(prepared)
+    expect(t.snapshot().image).not.toBe(prepared)
+    t.client.shared()
+    expect(t.snapshot().shareable).toBeNull()
+  })
+
+  it('a failed or refused full picture ends the preparing state', () => {
+    const t = setup()
+    t.openEnabled()
+    t.answer()
+    t.client.setAuto(true)
+    t.advance(1000)
+    t.answer()
+    t.advance(1000)
+    t.answer()
+    t.client.prepareShare()
+    t.client.handle({ type: 'screen.refused', id: t.lastCapture().id, error: 'locked' })
+    expect(t.snapshot()).toMatchObject({ preparing: false, shareable: null, problem: 'locked' })
+  })
+
+  it('turning Screen Preview off on the PC lets go of every picture this phone has', () => {
+    const t = setup()
+    t.openEnabled()
+    t.answer()
+    const url = t.snapshot().image!.url
+    t.client.handle({ type: 'screen.state', enabled: false, displays: [] })
+    expect(t.snapshot()).toMatchObject({ image: null, shareable: null, preparing: false, problem: 'disabled' })
+    expect(t.urls.revoked).toContain(url)
+  })
+
+  it('a disconnection keeps the picture (and Save/Share) but asks for nothing', () => {
+    const t = setup()
+    t.openEnabled()
+    t.answer()
+    t.client.sessionEnded()
+    expect(t.snapshot().shareable).toBe(t.snapshot().image)
+    t.client.prepareShare()
+    expect(t.snapshot().preparing).toBe(false)
   })
 })

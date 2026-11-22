@@ -1,6 +1,7 @@
 using Companion.Core.Actions;
 using Companion.Core.Input;
 using Companion.Core.Keyboard;
+using Companion.Core.Screen;
 
 namespace Companion.Core.Protocol;
 
@@ -181,9 +182,10 @@ public sealed record ScreenOpenMessage : ClientMessage;
 /// <summary>
 /// M2.1: asks for one picture of display <paramref name="Display"/> (<c>screen.capture</c>), only while the preview is
 /// open. <paramref name="Id"/> is the phone's own counter: the answer (<c>screen.frame</c> or <c>screen.refused</c>)
-/// carries it, so a late answer to an older request is recognized and dropped.
+/// carries it, so a late answer to an older request is recognized and dropped. <paramref name="Quality"/> (optional,
+/// default <see cref="ScreenQuality.Preview"/>): <see cref="ScreenQuality.Full"/> for a picture the owner asked for.
 /// </summary>
-public sealed record ScreenCaptureMessage(int Id, int Display) : ClientMessage;
+public sealed record ScreenCaptureMessage(int Id, int Display, ScreenQuality Quality = ScreenQuality.Preview) : ClientMessage;
 
 /// <summary>M2.1: the phone closed Screen Preview (<c>screen.close</c>); a picture still on its way is stopped.</summary>
 public sealed record ScreenCloseMessage : ClientMessage;

@@ -18,11 +18,11 @@ public sealed class ScreenPreviewService : IDisposable
     private readonly Lock _gate = new();
     private readonly List<ScreenPreviewSession> _sessions = [];
 
-    public ScreenPreviewService(IScreenCapture capture, ScreenAccess access, ScreenCaptureLimits limits)
+    public ScreenPreviewService(IScreenCapture capture, ScreenAccess access, Func<ScreenQuality, ScreenCaptureLimits>? limits = null)
     {
         Capture = capture;
         Access = access;
-        Limits = limits;
+        Limits = limits ?? ScreenCaptureLimits.For;
         Access.Changed += OnAccessChanged;
     }
 
@@ -34,7 +34,8 @@ public sealed class ScreenPreviewService : IDisposable
     /// <summary>The owner's switch on the PC. Only the PC changes it.</summary>
     public ScreenAccess Access { get; }
 
-    public ScreenCaptureLimits Limits { get; }
+    /// <summary>How large and how compressed a picture of each quality is.</summary>
+    public Func<ScreenQuality, ScreenCaptureLimits> Limits { get; }
 
     /// <summary>One capture at a time on this PC, whoever asks.</summary>
     internal SemaphoreSlim CaptureLock { get; } = new(1, 1);
@@ -277,7 +278,18 @@ internal sealed class ScreenPreviewSession(ScreenPreviewService service, IScreen
             try
             {
                 // GDI work and JPEG compression on a worker thread, never on the receive loop.
-                result = await Task.Run(() => service.Capture.Capture(request.Display, service.Limits), CancellationToken.None);
+                var limits = service.Limits(request.Quality);
+                result = await Task.Run(
+                    () =>
+                    {
+                        var picture = service.Capture.Capture(request.Display, limits);
+
+                        // A full picture of a very busy 4K screen can outgrow the limit: the light one instead, once.
+                        return picture.Status == ScreenCaptureStatus.TooLarge && request.Quality == ScreenQuality.Full
+                            ? service.Capture.Capture(request.Display, service.Limits(ScreenQuality.Preview))
+                            : picture;
+                    },
+                    CancellationToken.None);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -292,17 +304,17 @@ internal sealed class ScreenPreviewSession(ScreenPreviewService service, IScreen
             {
                 error = StopCode();
             }
-            else if (result.Status != ScreenCaptureStatus.Captured || result.Jpeg is not { Length: > 0 } jpeg)
+            else if (result.Status != ScreenCaptureStatus.Captured || result.Image is not { Length: > 0 } image)
             {
                 error = ScreenProtocol.Errors.Of(result.Status);
             }
-            else if (jpeg.Length > ScreenProtocol.MaxImageBytes)
+            else if (image.Length > ScreenProtocol.MaxImageBytes)
             {
                 error = ScreenProtocol.Errors.TooLarge;
             }
             else
             {
-                error = await SendPictureAsync(request.Id, result, jpeg, token);
+                error = await SendPictureAsync(request.Id, result, image, token);
             }
         }
         catch (OperationCanceledException)
@@ -339,10 +351,10 @@ internal sealed class ScreenPreviewSession(ScreenPreviewService service, IScreen
     }
 
     /// <summary>The header, then the parts in order; stops between parts when asked. Null when sent, else the code to send.</summary>
-    private async Task<string?> SendPictureAsync(int id, ScreenCaptureResult result, byte[] jpeg, CancellationToken token)
+    private async Task<string?> SendPictureAsync(int id, ScreenCaptureResult result, byte[] image, CancellationToken token)
     {
-        var parts = (jpeg.Length + ScreenProtocol.PartBytes - 1) / ScreenProtocol.PartBytes;
-        await channel.SendFrameAsync(new ScreenFrameMessage(id, result.Display, result.Width, result.Height, "jpeg", jpeg.Length, parts, result.Displays));
+        var parts = (image.Length + ScreenProtocol.PartBytes - 1) / ScreenProtocol.PartBytes;
+        await channel.SendFrameAsync(new ScreenFrameMessage(id, result.Display, result.Width, result.Height, "jpeg", image.Length, parts, result.Displays));
         for (var part = 0; part < parts; part++)
         {
             if (token.IsCancellationRequested)
@@ -351,7 +363,7 @@ internal sealed class ScreenPreviewSession(ScreenPreviewService service, IScreen
             }
 
             var offset = part * ScreenProtocol.PartBytes;
-            await channel.SendPartAsync(jpeg.AsMemory(offset, Math.Min(ScreenProtocol.PartBytes, jpeg.Length - offset)));
+            await channel.SendPartAsync(image.AsMemory(offset, Math.Min(ScreenProtocol.PartBytes, image.Length - offset)));
         }
 
         return null;

@@ -303,6 +303,16 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
     does, in memory only, and runs only when the owner asks.
   - **Windows' boundaries:** a locked PC or a secure desktop is `locked`, never captured; never try to capture protected
     content or other sessions.
+  - **Quality:** `screen.capture` `quality`: `preview` for Auto Refresh (≤ 1920 px, JPEG 80), `full` for what the owner
+    asks for (native up to 4K, JPEG 90). Chosen from measurements (`ScreenQualityBenchmark`, docs §7): change them only
+    with new measurements. JPEG only.
+  - **Two surfaces in the preview:** the picture's box only zooms and pans; the touchpad beside it is the app's own
+    `Touchpad` (same settings and actions), its own element. Never let a gesture on the picture send input, and don't add
+    clicking on the picture (pointing stays relative).
+  - **Save/Share** exports the picture as it arrived (a named JPEG `File`, Web Share files only, a download otherwise),
+    only from a tap with the file already on the phone; it never claims a save the page can't know about, and never
+    exports an older full picture once newer light ones show (unless made for sharing). Turning the switch off lets go
+    of the phone's pictures.
 - Test copies (`--state-dir`, `--port`: `DesktopLaunch.MayChangeStartup` false) use only their own folder's
   certificate files and token, and show Start with Windows as unavailable; they never write or delete the Run entry.
   Each `--state-dir` is its own single instance (`SingleInstance.NameFor`, M2.0), so a second test copy or a

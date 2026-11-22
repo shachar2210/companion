@@ -14,7 +14,8 @@ namespace Companion.Host;
 /// </summary>
 internal sealed class DryRunScreenCapture(TimeProvider time) : IScreenCapture
 {
-    private static readonly DisplayInfo[] Displays = [new(1920, 1080, true), new(1280, 1024, false)];
+    // Display 2 is larger than Auto Refresh's limit, so a full picture (2560 × 1440) and a preview (1920 × 1080) differ.
+    private static readonly DisplayInfo[] Displays = [new(1920, 1080, true), new(2560, 1440, false)];
     private int _count;
 
     public IReadOnlyList<DisplayInfo> ListDisplays() => Displays;
@@ -34,10 +35,10 @@ internal sealed class DryRunScreenCapture(TimeProvider time) : IScreenCapture
             Draw(g, width, height, index, number, time.GetLocalNow());
         }
 
-        var jpeg = JpegEncoder.Encode(bitmap, limits.Quality);
-        return jpeg.Length > limits.MaxBytes
+        var image = ScreenEncoder.Jpeg(bitmap, limits.Quality);
+        return image.Length > limits.MaxBytes
             ? ScreenCaptureResult.Of(ScreenCaptureStatus.TooLarge, Displays)
-            : new ScreenCaptureResult(ScreenCaptureStatus.Captured, jpeg, width, height, index, Displays);
+            : new ScreenCaptureResult(ScreenCaptureStatus.Captured, image, width, height, index, Displays);
     }
 
     private static void Draw(Graphics g, int width, int height, int display, int number, DateTimeOffset now)

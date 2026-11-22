@@ -43,7 +43,7 @@
     "screen.close": { "budget": "screen", "maxBytes": 1024, "feature": "screen" }
   },
   "screen": {
-    "$comment": "Screen Preview (M2.1). The 'screen' feature is granted like 'keyboard' (TLS, a device paired over TLS, an approved network), and only by hosts that can capture the screen. On top of it, the owner's Screen Preview switch on the PC decides every capture; no message can change it. The phone sends screen.open when the preview opens: the host answers screen.state {enabled, displays} (displays only while enabled) and shows on the PC that this phone is viewing its screen; it sends screen.state again whenever the owner turns the switch on or off while the preview is open, and never to a phone that didn't open it. screen.capture {id, display?} asks for one picture (display: an index into displays, default 0, the primary; a display that is gone falls back to 0). The answer carries the id: screen.refused {id, error}, or screen.frame {id, display, width, height, format, bytes, parts, displays} followed by exactly 'parts' binary WebSocket messages of at most partBytes bytes each, in order, together 'bytes' bytes of a JPEG. Text messages may arrive between the parts; a screen.refused with the frame's id ('stopped' or 'disabled') ends it early, and its parts are discarded. One capture at a time per session ('busy' otherwise); the phone asks for the next one only after the previous answer, and gives up after captureTimeoutMs. screen.close, the end of the session or the owner's switch stops a picture on its way. Pictures are never written to disk, logged or cached; binary messages are host-to-phone only (a phone's binary message still closes the session).",
+    "$comment": "Screen Preview (M2.1). The 'screen' feature is granted like 'keyboard' (TLS, a device paired over TLS, an approved network), and only by hosts that can capture the screen. On top of it, the owner's Screen Preview switch on the PC decides every capture; no message can change it. The phone sends screen.open when the preview opens: the host answers screen.state {enabled, displays} (displays only while enabled) and shows on the PC that this phone is viewing its screen; it sends screen.state again whenever the owner turns the switch on or off while the preview is open, and never to a phone that didn't open it. screen.capture {id, display?, quality?} asks for one picture (display: an index into displays, default 0, the primary; a display that is gone falls back to 0; quality: 'preview' (the default, Auto Refresh: at most 1920 px on the long side, JPEG 80) or 'full' (a picture the owner asked for: native resolution up to 3840 px, JPEG 90; a full picture over maxImageBytes falls back to the preview settings). The answer carries the id: screen.refused {id, error}, or screen.frame {id, display, width, height, format, bytes, parts, displays} followed by exactly 'parts' binary WebSocket messages of at most partBytes bytes each, in order, together 'bytes' bytes of a JPEG. Text messages may arrive between the parts; a screen.refused with the frame's id ('stopped' or 'disabled') ends it early, and its parts are discarded. One capture at a time per session ('busy' otherwise); the phone asks for the next one only after the previous answer, and gives up after captureTimeoutMs. screen.close, the end of the session or the owner's switch stops a picture on its way. Pictures are never written to disk, logged or cached; binary messages are host-to-phone only (a phone's binary message still closes the session).",
     "maxImageBytes": 4194304,
     "partBytes": 32768,
     "maxParts": 128,
@@ -167,6 +167,8 @@
       { "name": "open screen preview", "message": { "v": 1, "type": "screen.open" } },
       { "name": "a picture of the primary display", "message": { "v": 1, "type": "screen.capture", "id": 1, "display": 0 } },
       { "name": "a picture of the second display", "message": { "v": 1, "type": "screen.capture", "id": 2, "display": 1 } },
+      { "name": "a full-quality picture (asked for by the owner)", "message": { "v": 1, "type": "screen.capture", "id": 3, "display": 0, "quality": "full" } },
+      { "name": "a light picture for Auto Refresh", "message": { "v": 1, "type": "screen.capture", "id": 4, "display": 0, "quality": "preview" } },
       { "name": "close screen preview", "message": { "v": 1, "type": "screen.close" } }
     ],
     "invalid": [
@@ -282,7 +284,9 @@
       { "name": "a screen capture with id 0", "raw": "{\"v\":1,\"type\":\"screen.capture\",\"id\":0}", "error": "invalid_field" },
       { "name": "a screen capture with a fractional id", "raw": "{\"v\":1,\"type\":\"screen.capture\",\"id\":1.5}", "error": "invalid_field" },
       { "name": "a screen capture of display 16", "raw": "{\"v\":1,\"type\":\"screen.capture\",\"id\":1,\"display\":16}", "error": "invalid_field" },
-      { "name": "a screen capture of a negative display", "raw": "{\"v\":1,\"type\":\"screen.capture\",\"id\":1,\"display\":-1}", "error": "invalid_field" }
+      { "name": "a screen capture of a negative display", "raw": "{\"v\":1,\"type\":\"screen.capture\",\"id\":1,\"display\":-1}", "error": "invalid_field" },
+      { "name": "a screen capture of an unknown quality", "raw": "{\"v\":1,\"type\":\"screen.capture\",\"id\":1,\"quality\":\"max\"}", "error": "invalid_field" },
+      { "name": "a screen capture with a numeric quality", "raw": "{\"v\":1,\"type\":\"screen.capture\",\"id\":1,\"quality\":90}", "error": "invalid_field" }
     ]
   },
   "hostToClient": {

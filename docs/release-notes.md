@@ -33,8 +33,13 @@ the ZIP unblocked, SmartScreen didn't ask.
   it at once.
 - **Same connection, same rules:** pictures travel on the paired, encrypted WebSocket as binary parts, only to HTTPS
   sessions of devices paired over HTTPS on approved networks; never stored, logged or cached.
-- **Not verified yet:** everything on a real iPhone and the real Windows capture in the running app (the checks used a
-  test pattern). The owner's checklist is [screen-preview.md §9](screen-preview.md#9-what-still-needs-a-real-iphone).
+- **On the owner's iPhone (2026-11-22):** after one fix (with one display the picture's box collapsed to 0 px), the
+  desktop showed, pinch and pan worked, Auto Refresh updated about once a second, and the PC showed the iPhone viewing.
+- **Polished, not yet on the iPhone:** sharper pictures when the owner asks for one (JPEG 90, native resolution up to
+  4K; Auto Refresh stays light at JPEG 80, ≤ 1920 px), chosen from measurements; **Save/Share** of the PC's picture
+  itself through the iPhone's share sheet (or a download), whatever the zoom; and **the touchpad inside Screen Preview**
+  (under the picture upright, beside it turned, optional), so the owner can watch the PC and point at once. The
+  checklist is [screen-preview.md §9](screen-preview.md#9-what-still-needs-a-real-iphone).
 
 ### Changed
 

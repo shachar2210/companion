@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Runtime.InteropServices;
 using Companion.Core.Screen;
 
@@ -49,20 +50,51 @@ public sealed class Win32ScreenCapture : IScreenCapture
         var width = Math.Max(1, (int)Math.Round(source.Width * scale));
         var height = Math.Max(1, (int)Math.Round(source.Height * scale));
 
-        var jpeg = CopyAndEncode(source, width, height, scale, limits.Quality);
-        if (jpeg is null)
+        var encoded = Copy(source, width, height, scale, picture => ScreenEncoder.Jpeg(picture, limits.Quality));
+        if (encoded is null)
         {
             // The desktop may have locked between the check and the copy.
             return ScreenCaptureResult.Of(InputDesktopIsDefault() ? ScreenCaptureStatus.Failed : ScreenCaptureStatus.Locked, displays);
         }
 
-        return jpeg.Length > limits.MaxBytes
+        return encoded.Length > limits.MaxBytes
             ? ScreenCaptureResult.Of(ScreenCaptureStatus.TooLarge, displays)
-            : new ScreenCaptureResult(ScreenCaptureStatus.Captured, jpeg, width, height, index, displays);
+            : new ScreenCaptureResult(ScreenCaptureStatus.Captured, encoded, width, height, index, displays);
     }
 
-    /// <summary>Copies <paramref name="source"/> (virtual-screen pixels) into a <paramref name="width"/> × <paramref name="height"/> picture with the pointer, as JPEG; null when Windows refuses.</summary>
-    private static byte[]? CopyAndEncode(Rect source, int width, int height, double scale, int quality)
+    /// <summary>
+    /// The opt-in quality benchmark only (M2.1): an uncompressed copy of the primary display, scaled to fit the limits,
+    /// to compare encodings against. Stays in the caller's memory; null when locked or refused.
+    /// </summary>
+    internal static Bitmap? CopyPrimaryForMeasurement(int maxWidth, int maxHeight)
+    {
+        using var _ = DpiAware.Enter();
+        if (!InputDesktopIsDefault() || Monitors() is not [var primary, ..])
+        {
+            return null;
+        }
+
+        var source = primary.Bounds;
+        var scale = Math.Min(1.0, Math.Min((double)maxWidth / source.Width, (double)maxHeight / source.Height));
+        var width = Math.Max(1, (int)Math.Round(source.Width * scale));
+        var height = Math.Max(1, (int)Math.Round(source.Height * scale));
+        return Copy(source, width, height, scale, picture =>
+        {
+            // A real copy: Clone with the same format may share the GDI pixels, which are freed right after this call.
+            var copy = new Bitmap(width, height, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
+            using var g = Graphics.FromImage(copy);
+            g.DrawImageUnscaled(picture, 0, 0);
+            return copy;
+        });
+    }
+
+    /// <summary>
+    /// Copies <paramref name="source"/> (virtual-screen pixels) into a <paramref name="width"/> × <paramref name="height"/>
+    /// picture with the pointer, and hands it to <paramref name="use"/> (it wraps the GDI pixels, valid only during the
+    /// call); null when Windows refuses.
+    /// </summary>
+    private static T? Copy<T>(Rect source, int width, int height, double scale, Func<Bitmap, T> use)
+        where T : class
     {
         var screen = GetDC(0);
         if (screen == 0)
@@ -107,7 +139,8 @@ public sealed class Win32ScreenCapture : IScreenCapture
             }
 
             DrawPointer(memory, source, scale);
-            return JpegEncoder.Encode(pixels, width, height, quality);
+            using var picture = new Bitmap(width, height, width * 4, System.Drawing.Imaging.PixelFormat.Format32bppRgb, pixels);
+            return use(picture);
         }
         finally
         {

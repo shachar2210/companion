@@ -127,6 +127,89 @@ public sealed class ScreenPreviewTests : IDisposable
     }
 
     [Fact]
+    public async Task Auto_Refresh_pictures_are_light_and_pictures_the_owner_asks_for_are_full_quality()
+    {
+        await using var host = await StartAsync();
+        var (phone, _, _) = await host.PairAsync();
+        await using var _ = phone;
+        await OpenAsync(phone);
+
+        await phone.SendAsync(new { v = 1, type = "screen.capture", id = 1 }); // No quality: the light one.
+        await ReceivePictureAsync(phone);
+        Assert.Equal(ScreenCaptureLimits.Preview, _screen.LastLimits);
+
+        await phone.SendAsync(new { v = 1, type = "screen.capture", id = 2, quality = "full" });
+        await ReceivePictureAsync(phone);
+        Assert.Equal(ScreenCaptureLimits.Full, _screen.LastLimits);
+        Assert.Equal((3840, 90), (ScreenCaptureLimits.Full.MaxWidth, ScreenCaptureLimits.Full.Quality));
+        Assert.Equal((1920, 80), (ScreenCaptureLimits.Preview.MaxWidth, ScreenCaptureLimits.Preview.Quality));
+    }
+
+    [Fact]
+    public async Task A_full_picture_too_large_to_send_falls_back_to_the_light_one_once()
+    {
+        _screen.TooLargeFor = ScreenCaptureLimits.Full;
+        await using var host = await StartAsync();
+        var (phone, _, _) = await host.PairAsync();
+        await using var _ = phone;
+        await OpenAsync(phone);
+
+        await phone.SendAsync(new { v = 1, type = "screen.capture", id = 1, quality = "full" });
+        var (frame, _) = await ReceivePictureAsync(phone);
+        Assert.Equal(1, frame.GetProperty("id").GetInt32());
+        Assert.Equal(ScreenCaptureLimits.Preview, _screen.LastLimits);
+        Assert.Equal(2, _screen.Captures);
+
+        _screen.TooLargeFor = ScreenCaptureLimits.Preview; // Too large even then: said so, not retried again.
+        await phone.SendAsync(new { v = 1, type = "screen.capture", id = 2 });
+        AssertRefused(await phone.ReceiveAsync(), 2, "too_large");
+        Assert.Equal(3, _screen.Captures);
+    }
+
+    [Fact]
+    public async Task Touchpad_motion_and_clicks_arrive_in_order_while_a_large_picture_is_being_sent()
+    {
+        _screen.Jpeg = RandomBytes(ScreenProtocol.MaxImageBytes - 1); // 128 parts.
+        await using var host = await StartAsync();
+        var (phone, _, _) = await host.PairAsync();
+        await using var _ = phone;
+        await OpenAsync(phone);
+
+        await phone.SendAsync(new { v = 1, type = "screen.capture", id = 1, quality = "full" });
+        var (frame, _) = await phone.ReceiveAnyAsync();
+        Assert.Equal("screen.frame", frame!.Value.GetProperty("type").GetString());
+
+        // The phone keeps moving and clicking while the parts stream in: every message is applied, in order.
+        for (var i = 0; i < 20; i++)
+        {
+            await phone.MoveAsync(3, 1);
+        }
+
+        await phone.ButtonAsync("left", "down");
+        await phone.ButtonAsync("left", "up");
+        await phone.PingAsync(7);
+        var parts = 0;
+        var pong = false;
+        while (parts < 128 || !pong)
+        {
+            var (message, binary) = await phone.ReceiveAnyAsync();
+            if (binary is not null)
+            {
+                parts++;
+            }
+            else if (message!.Value.GetProperty("type").GetString() == "pong")
+            {
+                pong = true;
+            }
+        }
+
+        await Eventually.TrueAsync(() => host.Input.Events.Contains("left up"), "the click arrived");
+        var events = host.Input.Events;
+        Assert.Equal(20, events.Count(e => e.StartsWith("move", StringComparison.Ordinal)));
+        Assert.True(events.ToList().LastIndexOf("left down") < events.ToList().IndexOf("left up"));
+    }
+
+    [Fact]
     public async Task A_second_request_while_a_picture_is_on_its_way_is_busy_and_nothing_queues()
     {
         await using var host = await StartAsync();
@@ -220,27 +303,37 @@ public sealed class ScreenPreviewTests : IDisposable
         Assert.Equal("screen.frame", frame!.Value.GetProperty("type").GetString());
         _access.Enabled = false;
 
-        // Some parts may already be on their way; then the picture ends with a refusal instead of its remaining parts.
+        // On loopback all six parts may already be in the socket when the switch turns off: then the picture is simply
+        // complete. Otherwise it ends with a refusal instead of its remaining parts. Either way the phone hears the state,
+        // and nothing follows. (ScreenPreviewSessionTests checks the stop between parts deterministically.)
         var parts = 0;
-        var answers = new List<string?>();
-        while (answers.Count < 2)
+        string? refusal = null;
+        var state = false;
+        while (!state || (refusal is null && parts < 6))
         {
             var (message, binary) = await phone.ReceiveAnyAsync();
             if (binary is not null)
             {
+                Assert.Null(refusal); // No part after the refusal.
                 parts++;
                 continue;
             }
 
-            answers.Add(message!.Value.GetProperty("type").GetString());
-            if (message.Value.GetProperty("type").GetString() == "screen.refused")
+            switch (message!.Value.GetProperty("type").GetString())
             {
-                Assert.Equal("disabled", message.Value.GetProperty("error").GetString());
+                case "screen.refused":
+                    refusal = message.Value.GetProperty("error").GetString();
+                    break;
+                case "screen.state":
+                    Assert.False(message.Value.GetProperty("enabled").GetBoolean());
+                    state = true;
+                    break;
             }
         }
 
-        Assert.Equal(["screen.refused", "screen.state"], answers.Order());
-        Assert.True(parts < 6, "the picture was stopped before its last part");
+        Assert.True(refusal == "disabled" ? parts < 6 : parts == 6, $"{parts} parts, refusal {refusal}");
+        await phone.PingAsync(1);
+        Assert.Equal("pong", (await phone.ReceiveAsync()).GetProperty("type").GetString());
     }
 
     [Fact]
@@ -355,19 +448,23 @@ public sealed class ScreenPreviewTests : IDisposable
     public void The_dry_run_shows_a_numbered_test_pattern_never_the_real_screen_and_scales_to_the_limits()
     {
         var capture = new DryRunScreenCapture(TimeProvider.System);
-        Assert.Equal([new DisplayInfo(1920, 1080, true), new DisplayInfo(1280, 1024, false)], capture.ListDisplays());
+        Assert.Equal([new DisplayInfo(1920, 1080, true), new DisplayInfo(2560, 1440, false)], capture.ListDisplays());
 
         var full = capture.Capture(0, ScreenCaptureLimits.Default);
         Assert.Equal(ScreenCaptureStatus.Captured, full.Status);
         Assert.Equal((1920, 1080, 0), (full.Width, full.Height, full.Display));
-        Assert.Equal([0xFF, 0xD8], full.Jpeg![..2]); // A JPEG.
+        Assert.Equal([0xFF, 0xD8], full.Image![..2]); // A JPEG.
 
         var scaled = capture.Capture(1, ScreenCaptureLimits.Default with { MaxWidth = 640, MaxHeight = 640 });
-        Assert.Equal((640, 512, 1), (scaled.Width, scaled.Height, scaled.Display)); // The aspect ratio is kept.
+        Assert.Equal((640, 360, 1), (scaled.Width, scaled.Height, scaled.Display)); // The aspect ratio is kept.
+
+        // Display 2 is larger than Auto Refresh's limit: a full picture keeps its native size, a preview doesn't.
+        Assert.Equal((2560, 1440), (capture.Capture(1, ScreenCaptureLimits.Full).Width, capture.Capture(1, ScreenCaptureLimits.Full).Height));
+        Assert.Equal((1920, 1080), (capture.Capture(1, ScreenCaptureLimits.Preview).Width, capture.Capture(1, ScreenCaptureLimits.Preview).Height));
 
         var gone = capture.Capture(5, ScreenCaptureLimits.Default); // A display that went away: the primary one.
         Assert.Equal(0, gone.Display);
-        Assert.NotEqual(full.Jpeg, gone.Jpeg); // Each picture is new (numbered).
+        Assert.NotEqual(full.Image, gone.Image); // Each picture is new (numbered).
         Assert.Equal(ScreenCaptureStatus.TooLarge, capture.Capture(0, ScreenCaptureLimits.Default with { MaxBytes = 100 }).Status);
     }
 
@@ -459,6 +556,11 @@ internal sealed class FakeScreenCapture : IScreenCapture
 
     public int LastDisplay { get; private set; } = -1;
 
+    public ScreenCaptureLimits? LastLimits { get; private set; }
+
+    /// <summary>Captures with exactly these limits report <see cref="ScreenCaptureStatus.TooLarge"/>.</summary>
+    public ScreenCaptureLimits? TooLargeFor { get; set; }
+
     /// <summary>Completed when a held capture has started (and waits).</summary>
     public TaskCompletionSource Started { get; private set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -478,6 +580,12 @@ internal sealed class FakeScreenCapture : IScreenCapture
         Assert.True(_go.Wait(TimeSpan.FromSeconds(10)), "a held capture was never released");
         Interlocked.Increment(ref _captures);
         LastDisplay = display;
+        LastLimits = limits;
+        if (limits == TooLargeFor)
+        {
+            return ScreenCaptureResult.Of(ScreenCaptureStatus.TooLarge, Displays);
+        }
+
         if (Throws)
         {
             throw new InvalidOperationException("the fake screen failed");

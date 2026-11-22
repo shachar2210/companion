@@ -49,6 +49,12 @@ public static class ClientMessageParser
         ["up"] = ButtonState.Up,
     };
 
+    private static readonly Dictionary<string, ScreenQuality> Qualities = new(StringComparer.Ordinal)
+    {
+        ["preview"] = ScreenQuality.Preview,
+        ["full"] = ScreenQuality.Full,
+    };
+
     private static readonly Dictionary<string, TransferDelivery> Deliveries = new(StringComparer.Ordinal)
     {
         ["clipboard"] = TransferDelivery.Clipboard,
@@ -122,7 +128,9 @@ public static class ClientMessageParser
                 "clipboard.get" => new ClipboardGetMessage(fields.TransferId()),
                 "screen.open" => new ScreenOpenMessage(),
                 "screen.capture" => new ScreenCaptureMessage(
-                    fields.Integer("id", 1, ScreenProtocol.MaxCaptureId), fields.OptionalInteger("display", 0, 0, ScreenProtocol.MaxDisplays - 1)),
+                    fields.Integer("id", 1, ScreenProtocol.MaxCaptureId),
+                    fields.OptionalInteger("display", 0, 0, ScreenProtocol.MaxDisplays - 1),
+                    fields.Has("quality") ? fields.Choice("quality", Qualities) : ScreenQuality.Preview),
                 "screen.close" => new ScreenCloseMessage(),
                 _ => null,
             };

@@ -1,12 +1,14 @@
 # Screen Preview (M2.1)
 
 See what the PC shows from the iPhone, without walking to it. A **picture**, refreshed on a tap or about once a second:
-not a video stream, not a remote desktop. The touchpad stays the main way to use Companion; Screen Preview is one tap
-away in the status bar and closes back to it.
+not a video stream, not a remote desktop. The touchpad stays the main way to use Companion: Screen Preview is one tap
+away in the status bar, and it has the same touchpad under (or beside) the picture, so the owner can watch the PC and
+move its pointer at once. **Save/Share** puts the PC's picture itself on the iPhone.
 
-Status: built and checked by machine (unit, session, desktop UI and browser tests, dry run), and the real Windows capture
-once in an opt-in test. **Not yet tried on a real iPhone, or end to end in the running app**: see
-[§9](#9-what-still-needs-a-real-iphone).
+Status: the first version passed the owner's first iPhone test after one layout fix (2026-11-22: the desktop visible,
+pinch and pan, Auto Refresh about once a second, the PC's viewing indicator; [§11](#11-found-on-the-real-iphone)). The
+polish (picture quality, Save/Share, the touchpad in the preview) is checked by machine and **not yet on the iPhone**:
+see [§9](#9-what-still-needs-a-real-iphone).
 
 ## 1. In one paragraph
 
@@ -25,15 +27,17 @@ shows that this phone is viewing its screen.
 | Wire contract | `src/shared/protocol/fixtures/protocol-v1.json` (`screen`, `budgets.screen`, `clientMessageTypes`) | Limits, codes, valid and invalid examples, checked from C# and TypeScript |
 | Types and the owner's switch | `src/host/Companion.Core/Screen/ScreenCapture.cs` | `IScreenCapture`, `ScreenCaptureLimits`, `ScreenCaptureResult`, `ScreenAccess` (the switch), `ScreenProtocol` (limits, error codes) |
 | Messages and gating | `Companion.Core/Protocol/*` | `ScreenOpenMessage`, `ScreenCaptureMessage`, `ScreenCloseMessage`; `screen.state`, `screen.frame`, `screen.refused`; `Feature.Screen`; `MessageBudget.Screen` |
-| Windows capture | `src/host/Companion.Windows/Screen/Win32ScreenCapture.cs`, `JpegEncoder.cs` | Displays, GDI copy, pointer, lock detection, JPEG |
+| Windows capture | `src/host/Companion.Windows/Screen/Win32ScreenCapture.cs`, `ScreenEncoder.cs` | Displays, GDI copy, pointer, lock detection, JPEG |
+| Picture quality | `ScreenCaptureLimits.Preview` / `.Full` (`Companion.Core/Screen/ScreenCapture.cs`); `ScreenQualityBenchmark` (opt-in) | Auto Refresh's light pictures and the owner's full ones; the measurements behind them |
 | Dry-run pictures | `src/host/Companion.Host/DryRunScreenCapture.cs` | A numbered test pattern of two pretend displays (never the real screen) |
 | Per-session logic | `src/host/Companion.Host/ScreenPreview.cs` | `ScreenPreviewService` (one per host: switch, one capture at a time, who is viewing) and `ScreenPreviewSession` (one per connection: open, capture, close, stop) |
 | Socket | `src/host/Companion.Host/ControlConnection.cs` | Routes the three messages; sends binary parts (`IScreenChannel`); stops the preview on every end path |
 | Host wiring | `CompanionServer.cs`, `CompanionServerOptions.cs`, `HostRuntime.cs` | Feature only with a screen source; `HostStatus.ScreenViewer`; notices; CSP `img-src blob:` |
 | Desktop | `Companion.Desktop/SettingsPages.cs`, `Presenters.cs`, `TrayPresenter.cs`, `TrayApplication.cs`, `DesktopSettings.cs` | The switch (saved in `desktop.json` as `screenPreview`), the Overview row, the tray line, Activity |
-| Phone state | `src/web/src/screenPreview.ts` | `ScreenPreviewClient`: one request at a time, Auto Refresh, assembling parts, blob URLs |
+| Phone state | `src/web/src/screenPreview.ts` | `ScreenPreviewClient`: one request at a time, quality per request, Auto Refresh, assembling parts, blob URLs, what Save/Share exports (`shareable`, `prepareShare`) |
+| Save/Share | `src/web/src/screenShare.ts` | The picture as a named JPEG `File` for the share sheet; the download fallback; honest outcomes |
 | Phone zoom math | `src/web/src/screenView.ts` | Fit, pinch, pan, double tap, rotation (pure functions) |
-| Phone UI | `src/web/src/components/ScreenPreview.tsx`, `StatusBar.tsx`, `App.tsx`, `styles.css` | The overlay, the status bar button, background handling |
+| Phone UI | `src/web/src/components/ScreenPreview.tsx`, `StatusBar.tsx`, `App.tsx`, `styles.css` | The overlay, the status bar button, the touchpad beside the picture (the app's own `Touchpad`), background handling |
 
 ## 3. How the PC captures its screen
 
@@ -48,9 +52,13 @@ JPEG in a `MemoryStream`.
   becomes a stream, Desktop Duplication is the step up.
 - **DPI:** each capture switches its thread to per-monitor DPI awareness (`SetThreadDpiAwarenessContext`) and back, so
   display sizes and the copy are in physical pixels whatever the scaling, in `Companion.exe` and the console host alike.
-- **Size:** the long side is at most 1920 pixels (`ScreenCaptureLimits.Default`); larger displays are scaled down
-  *while copying*, so a full-size copy of a 4K display never exists in memory. JPEG quality 70. A picture over 4 MiB is
-  refused (`too_large`), never sent.
+- **Two qualities** (the phone says which with each request, [§7](#7-picture-quality-and-performance)):
+  - **preview**, for Auto Refresh: the long side at most 1920 pixels, JPEG 80;
+  - **full**, for a picture the owner asked for (the first one, Refresh, another display, Save/Share): native resolution
+    up to 3840 pixels (4K), JPEG 90.
+
+  Larger displays are scaled down *while copying*, so a copy larger than the picture never exists in memory. A picture
+  over 4 MiB is refused (`too_large`), never sent; a full one that big is made once more at the preview settings.
 - **Displays:** listed with `EnumDisplayMonitors`, primary first, then left to right; the phone asks by index, and a
   display that disappeared falls back to the primary one (the answer says which was captured).
 - **Pointer:** drawn into the picture at its own size (`GetCursorInfo`, `DrawIconEx`), so the phone shows where it is.
@@ -67,7 +75,7 @@ JPEG in a `MemoryStream`.
 phone                                   PC
 screen.open                    ──▶      (viewing starts, if allowed)
                                ◀──      screen.state {enabled, displays}
-screen.capture {id: 1, display: 0} ──▶  worker: capture + JPEG
+screen.capture {id: 1, display: 0, quality: "full"} ──▶  worker: capture + JPEG
                                ◀──      screen.frame {id: 1, width, height, bytes, parts: 8, …}
                                ◀──      binary part 1 … binary part 8   (pongs and answers may come in between)
 screen.capture {id: 2, …}      ──▶      …
@@ -126,33 +134,80 @@ session (`busy` otherwise) and one at a time on the PC.
 
 - **Opening:** the monitor button in the status bar, beside Settings, shown only when the session has the `screen`
   feature. It ends a drag lock and leaves keyboard mode first, like a panel, so nothing stays held underneath.
-- **The overlay** covers the app (the touchpad underneath gets no touches) and repeats the connection in a word in its
-  header: Close, Screen, Auto, Refresh; a display selector when the PC has more than one; the picture; a footer line
-  (display, size, the time it arrived).
-- **Zoom and pan:** pinch zooms around the fingers, one finger pans, a double tap zooms 2.5× there or back to the
-  whole picture. The picture always keeps its aspect ratio and never shows an empty margin when zoomed. A new picture of
-  the same display keeps the zoom (so Auto Refresh never pulls the view away); another display starts whole; rotating
-  keeps the zoom and the middle.
+- **The overlay** covers the app and repeats the connection in a word in its header: Close, Screen, Auto, Share,
+  Touchpad, Refresh; a display selector when the PC has more than one; the picture and the touchpad; a footer line
+  (display, size, the time it arrived, and how large it was and how long it took: "… · 340 KB in 0.3 s").
+- **Two surfaces, two jobs.** The picture's box only zooms and pans the picture (pinch around the fingers, one finger
+  pans, a double tap zooms 2.5× there or back to the whole picture). The touchpad is the app's own `Touchpad`, with the
+  same settings, gestures and drag lock as the main screen, and it only controls the PC: move, tap and two-finger tap
+  to click, two fingers to scroll, tap-and-drag, Ctrl+pinch zoom. They are separate elements, so a pinch on the picture
+  can never move the PC's pointer and a drag on the touchpad never moves the picture. There is no clicking *on* the
+  picture: pointing stays relative, as everywhere in Companion.
+- **Layout.** Upright, the picture's box takes the picture's own shape across the width (no empty bands) and the
+  touchpad the rest underneath (at least 140 px); turned, the picture takes the height and the touchpad sits beside it (at
+  least 160 px), since that is where the spare space is. The **Touchpad** button hides it (remembered on the phone, in
+  Settings' storage), and the picture then takes the whole area. The picture always keeps its aspect ratio; safe areas
+  and a changing viewport are followed.
+- **Zoom across pictures:** a new picture of the same display keeps the zoom, also when a light Auto Refresh picture
+  follows a full one (the view is relative to the picture's fitted size, which only its shape decides); another display
+  or shape starts whole; rotating keeps the zoom and the middle.
 - **States:** opening, getting the picture, and each problem in plain words (off on the PC, locked, no display, too
   large, no answer in time, not connected). Over an older picture, a line says it is older, so it never passes for a
   new one. The Refresh button turns into a spinner while a picture is on its way.
 - **Auto Refresh:** off whenever the preview opens. When on, the next request starts at least 1 s after the previous one
-  started and only once its answer arrived: a slow picture is skipped past, never stacked. It stops at once when the
-  preview closes, the connection drops, or the app goes to the background (and says so); it stays off until tapped again.
-- **Memory:** one picture at a time as a `blob:` URL, revoked when replaced or closed. Nothing is stored; the service
-  worker never sees pictures (they arrive on the WebSocket, and `blob:` URLs never reach it).
+  started and only once its answer arrived: a slow picture is skipped past, never stacked. Its pictures are the light
+  ones. It stops at once when the preview closes, the connection drops, or the app goes to the background (and says
+  so); it stays off until tapped again. The touchpad works throughout: input goes to the PC on its own path and never
+  waits for pictures ([§4](#4-how-a-picture-travels-to-the-iphone)).
+- **Save/Share** exports the PC's picture as it arrived, whatever the zoom or orientation: a real JPEG file named
+  "Companion screen 2026-11-22 at 14.03.21.jpg" ("… (display 2).jpg" with several displays), through the iPhone's share
+  sheet (Web Share with files, which Safari and the Home Screen app support), whose **Save Image** puts it in Photos.
+  - iOS opens the share sheet only from a tap, so the file must already be on the phone at the tap. When the picture on
+    screen is a full one (no Auto Refresh), one tap shares it. During Auto Refresh the picture on screen is a light one:
+    the first tap gets a full one ready ("Full-quality screenshot ready: tap Share", the Share button highlighted), the
+    second shares it. A full picture is never exported once newer light ones show, unless it was made for sharing.
+  - The page can't know what the owner chose in the share sheet: it says "Shared.", never "Saved". Cancelling is quiet.
+    Without file sharing it falls back to a download (Files › Downloads, or the picture opens to save), and says so.
+  - The file lives in the page's memory until shared; nothing goes to the PC or anywhere else.
+- **Turning it off on the PC** lets go of the pictures on the phone too (the owner withdrew the permission); a
+  disconnection keeps the last picture, marked as such, and it can still be shared.
+- **Memory:** the picture on screen (a `blob:` URL, revoked when replaced or closed) and at most one picture made for
+  sharing. Nothing is stored; the service worker never sees pictures (they arrive on the WebSocket, and `blob:` URLs
+  never reach it).
 
-## 7. Performance
+## 7. Picture quality and performance
 
+Measured with `ScreenQualityBenchmark` (opt-in, `COMPANION_SCREEN_BENCHMARK=1`; the real screen only with
+`COMPANION_SCREEN_CAPTURE_TESTS=1` too, reported as numbers only) on the development PC, 2026-11-22. PSNR compares
+with the uncompressed pixels (higher is closer; 30 dB looks fine, 38 dB is hard to tell apart); "text" is a block of 9 pt
+ClearType text in a synthetic desktop, "brightness" its brightness only, which is what makes text look sharp.
+
+| 1920 × 1080 | Real desktop: size | encode | Synthetic: text | text, brightness | Send at 20 Mbit/s |
+|---|---|---|---|---|---|
+| JPEG 70 | 271 KB | 6 ms | 21.1 dB | 30.7 dB | 111 ms |
+| JPEG 75 | 304 KB | 6 ms | 21.3 dB | 32.2 dB | 125 ms |
+| JPEG 85 | 388 KB | 6 ms | 21.7 dB | 35.6 dB | 159 ms |
+| JPEG 90 | 467 KB | 6 ms | 21.9 dB | 38.1 dB | 191 ms |
+| PNG | 1958 KB | 75 ms | lossless | lossless | 802 ms |
+
+At 3840 × 2160 (synthetic): JPEG 90 903 KB in 22 ms; PNG 1367 KB in 125 ms. Managed memory per encode: 1 to 3 MB
+(JPEG), 6 MB (PNG); the copy itself is about 8 MB at 1080p and 33 MB at 4K, freed after each picture.
+
+- **What the numbers say:** JPEG costs about the same time at any quality, so the cost is size and transfer. Text gets
+  visibly cleaner from 70 to 90 (halos around letters at 70, clean at 90 in the magnified crops). The colour of text
+  barely improves with quality: GDI+'s JPEG always halves colour resolution, which softens ClearType's coloured edges;
+  only PNG avoids that, at four times the size and twelve times the time on a real desktop.
+- **The choice:** Auto Refresh at JPEG 80, at most 1920 px (about 340 KB a picture, roughly 2.8 Mbit/s at one a second);
+  pictures the owner asks for at JPEG 90 and native resolution up to 4K (about 470 KB at 1080p, roughly 1 to 2 MB at 4K).
+  No PNG: heavier than useful for a picture viewed on a phone.
 - **PC, idle:** nothing. No timer, hook or thread exists for Screen Preview until a phone asks for a picture.
-- **PC, per picture:** one GDI copy and one JPEG encode on a worker thread: 92 ms for the first 1920 × 1080 picture on
-  the development PC, including first-use start-up (later pictures are faster; scaling a 4K display down costs more). Memory: the DIB (about 8 MB at 1920 × 1080) and the
-  JPEG, freed after each picture.
-- **Network:** a desktop at 1920 × 1080, quality 70, was 178 KB on the development PC; expect 150 to 400 KB, more for
-  photo-heavy screens.
-  With Auto Refresh at one a second that is roughly 1 to 3 Mbit/s on the home Wi-Fi.
-- **To tune after the iPhone test:** the size cap and quality (`ScreenCaptureLimits.Default`), the Auto Refresh pace
-  (`SCREEN_AUTO_REFRESH_MS`, in the fixtures as `autoRefreshMs`). These are estimates until measured on the owner's PC.
+- **Control connection:** pictures travel in parts of at most 32 KB with the send lock taken per part, so a pong or an
+  answer waits behind one part at most; input from the phone travels the other way and is never held up. Measured on
+  loopback: 20 moves and a click sent while a 4 MiB picture streamed all arrived, in order (`ScreenPreviewTests`); in the
+  browser check, 41 of 45 finger moves reached the PC during Auto Refresh (the rest merged into larger moves by the
+  phone's usual per-frame coalescing).
+- **To tune after the iPhone test:** `ScreenCaptureLimits.Preview` and `.Full`, and the Auto Refresh pace
+  (`SCREEN_AUTO_REFRESH_MS`, in the fixtures as `autoRefreshMs`). The footer's "KB in s" shows real sizes and times.
 
 ## 8. Tests
 
@@ -171,14 +226,29 @@ session (`busy` otherwise) and one at a time on the PC.
   busy retry, switch off and on, refusals, display choice, broken parts, close mid-picture, disconnection),
   `screenView.test.ts` (fit, pinch, limits, pan, double tap, rotation), and `connection.test.ts` (binary routing only
   with the feature, reopening after a reconnection).
-- **Browser check** (`npm run check:browser -- --local-https`, dry run, loopback): open, the picture fitted 16:9 and
-  centered, the PC's "viewing" notice, pinch and pan without input reaching the PC, Refresh keeps the zoom, Auto Refresh
-  about once a second, stopping in the background and staying off on return, display 2, Close lets go of the picture.
-  The layout with two displays and with one (the check trims the PC's display list on the page's socket, so the real
-  code renders the one-display layout), each upright (390 × 844), turned (844 × 390) and shorter (390 × 560): the
-  picture's box is at least 150 px and most of the space between the header and the footer, the footer is one line
-  under it and on screen, and the picture keeps its aspect ratio, fits and is centered. Over HTTP the button stays
-  hidden. Screenshots `14b` to `14g`.
+- **Save/Share and quality (web):** `screenPreview.test.ts` also covers the quality of each request, sharing the
+  full picture on screen, Share during Auto Refresh (a full one prepared next, never stacked, kept until shared, an older
+  one never exported), failures ending the preparing state, the PC's switch letting go of the pictures, and a
+  disconnection keeping them; `screenShare.test.ts` the file (name, type, bytes, files only), cancellation, a refused
+  share asking for a tap, the download fallback (and its URL let go), and never claiming a save.
+- **Quality (C#):** preview vs full limits per request, a full picture too large falling back once, the dry run's
+  display 2 (2560 × 1440) at its native size when full and 1920 × 1080 as a preview, touchpad input arriving in order
+  while a 4 MiB picture streams; `ScreenPreviewSessionTests` stops a picture between two parts deterministically (switch
+  off, close, the session's end).
+- **Browser check** (`npm run check:browser -- --local-https`, dry run, loopback): open (the first picture full
+  quality, the touchpad under it), the PC's "viewing" notice, pinch and pan without input reaching the PC, the page
+  keeping its own scale and the first tap after a pinch working, the preview's touchpad moving, clicking and scrolling
+  on the PC without moving the picture, Save/Share while zoomed (the whole 1920 × 1080 picture as a named JPEG file,
+  files only; a quiet cancel; the download fallback), Refresh keeping the zoom, Auto Refresh about once a second while
+  the touchpad moves the pointer, stopping in the background and staying off on return, display 2 at 2560 × 1440 when
+  asked for and 1920 × 1080 under Auto Refresh, Share during Auto Refresh (prepared, then shared at 2560 × 1440), Close.
+  The layout with two displays and with one (the check trims the PC's display list on the page's socket, so the real code
+  renders the one-display layout), with and without the touchpad, upright (390 × 844), turned (844 × 390), shorter
+  (390 × 560) and narrow (375 × 667): the picture's box at least 150 px, the touchpad under it upright (at least 140 px,
+  the box in the picture's shape) and beside it turned (at least 160 px), the footer one line under both and on screen,
+  the picture keeping its aspect ratio, fitting and centered, nothing wider than the screen. Over HTTP the button stays
+  hidden. Screenshots `14b` to `14j`. The share sheet is a stand-in in this check (it records the file); the real one
+  is checked on the iPhone.
 - **The real capture, opt-in** (`RealScreenCaptureTests`, `COMPANION_SCREEN_CAPTURE_TESTS=1`, only when the owner asks):
   copies the real screen into memory and checks only the JPEG header, the size (physical pixels, within the limits, the
   display's own size when it fits), the aspect ratio, scaling to 640 px and the fallback display; nothing is saved,
@@ -188,28 +258,37 @@ session (`busy` otherwise) and one at a time on the PC.
 
 ## 9. What still needs a real iPhone
 
-The owner's checks, in order:
+Passed on the owner's iPhone (2026-11-22, the first version): the desktop visible, pinch and pan, Auto Refresh about
+once a second, the PC's viewing indicator. Still to check, after the polish:
 
-1. The switch: off by default; a paired iPhone opening Screen Preview sees "Screen Preview is off on your PC".
-2. On: the picture is the real desktop, sharp enough to read text when zoomed, the pointer visible, colours right, the
-   right display with two monitors, and a scaled display (125 %, 150 %) captured whole.
-3. The PC shows the iPhone as viewing (Overview, Settings, tray tooltip, Activity), and stops when the preview closes;
-   unticking the switch stops it at once on the iPhone.
-4. Pinch, pan and double tap feel right in the Home Screen app, and never move the PC's pointer.
-5. Auto Refresh: the pace feels right (about once a second), the touchpad still feels as before right after closing,
-   and the iPhone and PC stay cool. Background the app: it stops; come back: one fresh picture, Auto off.
-6. Lock the PC (Win+L): "Your PC is locked". A UAC prompt: the same while it shows.
-7. Picture sizes and timing on the home Wi-Fi (Settings › Developer › latency while Auto Refresh runs).
+1. **Quality:** the first picture and Refresh look sharper than Auto Refresh's (small text, zoomed in); the footer's
+   sizes and times on the home Wi-Fi; Auto Refresh still light and smooth.
+2. **Save/Share:** one tap with a full picture on screen opens the share sheet with the picture; Save Image puts the
+   whole display in Photos at full size, whatever the zoom; the name; cancelling is quiet. During Auto Refresh: the
+   first tap gets one ready, the second shares it.
+3. **Touchpad in the preview:** move, tap, two-finger tap, scroll and tap-and-drag work as on the main screen; Auto
+   Refresh shows the result about a second later; gestures on the picture never move the pointer.
+4. **Taps after gestures:** after pinching and after a quick swipe on the picture, the first tap on Refresh, Share or
+   Auto works (Chromium alone swallows a tap right after a fast swipe, [§11](#11-found-on-the-real-iphone)).
+5. **Layout:** upright (touchpad under), turned (touchpad beside), the Touchpad button hiding it, the Home Screen app's
+   safe areas.
+6. **Permission and disconnection:** unticking Screen Preview on the PC clears the picture on the iPhone at once; Wi-Fi
+   off and on: the last picture stays marked, the preview opens again with a fresh picture, Auto Refresh off.
+7. Still from the first list: a second display if available, a scaled display (125 %, 150 %), Win+L and a UAC prompt
+   ("Your PC is locked").
 
 ## 10. Limits and trade-offs
 
 - **Pictures, not video:** about one a second at most; fast motion looks like a slideshow, on purpose.
 - **GDI's view of the screen:** what Windows composes for screen copies. Hardware-overlay video and DRM-protected
   content may show black; some games in exclusive fullscreen may not be captured.
-- **No input through the picture:** tapping the picture never clicks the PC. Controlling the PC stays the touchpad's job.
+- **No input through the picture:** tapping the picture never clicks the PC. Controlling the PC stays the touchpad's job,
+  with the touchpad beside the picture; feedback is the next picture, about a second later, by design.
 - **One viewer:** Companion has one session in control at a time, so one phone views at a time.
-- **JPEG:** small text can blur at quality 70; zooming helps, and the quality is one constant to raise if the iPhone
-  test shows it is needed.
+- **JPEG:** GDI+ always halves colour resolution, so coloured text edges stay a little soft even at quality 90; the
+  brightness detail, which makes text readable, is close to the original. PNG would be exact at about four times the size.
+- **Sharing needs a tap with the picture already there:** during Auto Refresh that means two taps (get one ready,
+  share it). iOS doesn't let a page open the share sheet after waiting for the network.
 
 ## 11. Found on the real iPhone
 
@@ -228,3 +307,16 @@ and the joined size equals the header's), but nothing was visible.
 - **Fix:** the overlay is a flex column and the picture's box takes the remaining height (`flex: 1 1 0; min-height: 0`),
   whether the selector is there or not. The browser check now measures both layouts upright, turned and shorter; with
   the old stylesheet it fails exactly as the iPhone did (box 0 px, picture 1 × 1 px).
+
+**2026-11-22, while checking the touchpad and taps by machine: a tap right after a fast swipe didn't click in Chrome.**
+The owner wanted to know whether the preview stays responsive after pinching, since an earlier browser check had
+clicked its buttons instead of tapping them after the gestures.
+
+- **What it was:** Chromium's tap suppression. A tap within about a second of a fast swipe stops a fling and is not
+  turned into a click (by design, so a tap that stops a scrolling list doesn't also press something). Measured: a tap
+  0.4 s after a fast swipe didn't click; 2 s after, it did. After a pinch (fingers lifting together or one at a time),
+  a pan, or a two-finger touch, the first tap clicked.
+- **What it wasn't:** the page itself zooming (its scale stayed 1), pointer capture left behind (the button got its
+  pointer and touch events), or the app's gesture code.
+- **The check now** asserts that the page keeps its own scale and that the first tap right after a pinch works; it
+  clicks buttons only where a swipe came just before. On the iPhone this is checked by hand ([§9](#9-what-still-needs-a-real-iphone) item 4).

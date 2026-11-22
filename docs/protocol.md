@@ -67,7 +67,7 @@ Input is accepted only after `session.ready`. Pings are allowed in any state aft
 | `transfer.cancel` | `id`: abandon a transfer in either direction | transfer; needs `clipboard` |
 | `clipboard.get` | `id`: send me the PC clipboard's text (only ever on a tap) | transfer; needs `clipboard` |
 | `screen.open` | M2.1: Screen Preview opened; the PC shows this phone as viewing (while the owner allows it) | screen; needs `screen` |
-| `screen.capture` | M2.1: `id` (1 to 2³¹−1, the phone's counter), `display` (0-15, optional, default 0): one picture, only while open | screen; needs `screen` |
+| `screen.capture` | M2.1: `id` (1 to 2³¹−1, the phone's counter), `display` (0-15, optional, default 0), `quality` (optional): `preview` (default; Auto Refresh: ≤ 1920 px, JPEG 80) or `full` (asked for by the owner: native up to 3840 px, JPEG 90): one picture, only while open | screen; needs `screen` |
 | `screen.close` | M2.1: Screen Preview closed; a picture on its way is stopped | screen; needs `screen` |
 
 `deviceName` rejects control, format (bidi override, zero-width), separator, private-use and

@@ -888,8 +888,10 @@ try {
   {
     // A PC with one display (the owner's): while window.__oneDisplay is set, the display lists the PC sends reach the
     // page trimmed to the first display, so the real code renders the one-display layout (no selector). Pictures and
-    // everything else pass through untouched.
-    const { identifier: oneDisplayScript } = await cdp('Page.addScriptToEvaluateOnNewDocument', {
+    // everything else pass through untouched. And a stand-in for the iPhone's share sheet: it records the file it is
+    // given (name, type, size and its decoded pixel size), never the picture; window.__shareMode makes it cancel, or
+    // makes file sharing unsupported, where downloads (an <a download> click) are recorded instead of followed.
+    const { identifier: screenScripts } = await cdp('Page.addScriptToEvaluateOnNewDocument', {
       source: `(() => {
         const Native = window.WebSocket
         window.WebSocket = class extends Native {
@@ -902,6 +904,24 @@ try {
             }
           }
         }
+        window.__shared = []
+        window.__downloads = []
+        window.__shareMode = 'share'
+        Object.defineProperty(navigator, 'canShare', { configurable: true, value: (data) => window.__shareMode !== 'unsupported' && Array.isArray(data?.files) })
+        Object.defineProperty(navigator, 'share', { configurable: true, value: async (data) => {
+          const file = data.files[0]
+          const bitmap = await createImageBitmap(file)
+          window.__shared.push({ name: file.name, type: file.type, size: file.size, width: bitmap.width, height: bitmap.height, keys: Object.keys(data) })
+          bitmap.close()
+          if (window.__shareMode === 'cancel') throw new DOMException('The share was cancelled', 'AbortError')
+        } })
+        document.addEventListener('click', (event) => {
+          const link = event.target
+          if (link instanceof HTMLAnchorElement && link.download) {
+            window.__downloads.push({ name: link.download, blob: link.href.startsWith('blob:') })
+            event.preventDefault()
+          }
+        }, true)
       })()`,
     })
     await cdp('Page.navigate', { url: `${host.baseUrl}/` })
@@ -913,129 +933,257 @@ try {
     } else {
       const image = "document.querySelector('.screen-preview .screen-image')"
       const source = `(${image}?.getAttribute('src') ?? '')`
+      const pad = "document.querySelector('.screen-preview .touchpad')"
+      const footerText = "document.querySelector('.screen-footer').textContent"
+      const zoomed = "document.querySelector('.screen-viewport').dataset.zoomed === 'true'"
+      const centerOf = (expression) => evaluate(`(() => { const r = (${expression}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
       const tap = async (expression) => {
-        const point = await evaluate(`(() => { const r = (${expression}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+        const point = await centerOf(expression)
         await touch('touchStart', [[point.x, point.y]])
         await touch('touchEnd', [])
       }
+      const press = (expression) => evaluate(`(${expression}).click()`)
+      const dryRunInput = /\[dry-run\] (left|right|middle|zoom|[1-9]\d* move)/
+
       const mark = host.output().length
       await tap(button)
       await until(`${image}?.complete && ${image}.naturalWidth === 1920 && ${source}.startsWith('blob:')`, 'the first picture (display 1, 1920 × 1080)')
       await host.waitFor((o) => o.slice(mark).includes('Screen Preview: “') && o.slice(mark).includes('” is viewing this PC\'s screen.'), 'the PC to say the phone is viewing its screen')
-      const footer = await evaluate("document.querySelector('.screen-footer').textContent")
-      if (!/^Display 1 · 1920 × 1080 · /.test(footer)) throw new Error(`unexpected footer: ${footer}`)
-      const layout = await evaluate(`(() => { const v = document.querySelector('.screen-viewport').getBoundingClientRect(); const i = ${image}.getBoundingClientRect(); return { vw: v.width, iw: i.width, ih: i.height, top: i.top - v.top, bottom: v.bottom - i.bottom } })()`)
-      if (Math.abs(layout.iw - layout.vw + 2) > 1.5 || Math.abs(layout.iw / layout.ih - 1920 / 1080) > 0.01 || Math.abs(layout.top - layout.bottom) > 1.5) {
-        throw new Error(`the picture should fit the width, keep 16:9 and sit centered: ${JSON.stringify(layout)}`)
-      }
+      const footer = await evaluate(footerText)
+      if (!/^Display 1 · 1920 × 1080 · \d\d:\d\d:\d\d · \d+ KB in \d+\.\d s$/.test(footer)) throw new Error(`unexpected footer: ${footer}`)
+      if (!(await evaluate(`${pad} !== null`))) throw new Error('the preview should show its touchpad by default')
       await screenshot('14b-screen-preview.png')
       await colorScheme('dark')
       await screenshot('14c-screen-preview-dark.png')
       await colorScheme('light')
-      pass('the monitor button opens Screen Preview: a 1920 × 1080 picture, fitted 16:9 and centered, from a blob: URL; the PC says the phone is viewing')
+      pass(`the monitor button opens Screen Preview: the first picture full quality (1920 × 1080) from a blob: URL, the touchpad under it; footer "${footer.replace(/\d\d:\d\d:\d\d/, 'hh:mm:ss')}"; the PC says the phone is viewing`)
 
-      // Pinch and pan: touches zoom the picture and never reach the PC.
+      // Pinch and pan on the picture: they zoom it and never reach the PC.
       const inputMark = host.output().length
-      const box = await evaluate("(() => { const r = document.querySelector('.screen-viewport').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()")
+      const box = await centerOf("document.querySelector('.screen-viewport')")
       await touch('touchStart', [[box.x - 40, box.y], [box.x + 40, box.y]])
       for (let i = 1; i <= 6; i++) await touch('touchMove', [[box.x - 40 - i * 15, box.y], [box.x + 40 + i * 15, box.y]])
       await touch('touchEnd', [])
-      await until("document.querySelector('.screen-viewport').dataset.zoomed === 'true'", 'the pinch to zoom in')
+      await until(zoomed, 'the pinch to zoom in')
       const scale = await evaluate(`Number(/scale\\(([0-9.]+)\\)/.exec(${image}.style.transform)[1])`)
       if (!(scale > 2 && scale < 3.5)) throw new Error(`a pinch from 80 to 260 px should zoom about 3.25×, got ${scale}`)
       await touch('touchStart', [[box.x, box.y]])
       for (let i = 1; i <= 5; i++) await touch('touchMove', [[box.x + i * 20, box.y + i * 4]])
       await touch('touchEnd', [])
       await sleep(400)
-      if (/\[dry-run\] (left|right|middle|zoom|[1-9]\d* move)/.test(host.output().slice(inputMark))) throw new Error('touches in Screen Preview must not reach the PC')
+      if (dryRunInput.test(host.output().slice(inputMark))) throw new Error('touches on the picture must not reach the PC')
       await screenshot('14d-screen-preview-zoomed.png')
       pass(`pinching zooms the picture (${scale.toFixed(2)}×) and a finger pans it; nothing reaches the PC`)
 
+      // After the gestures the page keeps its own scale (they zoomed the picture, not the page), and a real tap right
+      // after a pinch presses a button. (Chromium alone swallows a tap that lands within about a second of a fast swipe:
+      // its tap suppression for a tap that stops a fling. That is why the buttons below are clicked, not tapped. Found
+      // 2026-11-22 when a first version of this check tapped right after a fast pan; on the iPhone it is checked by hand.)
+      {
+        if ((await evaluate('visualViewport.scale')) !== 1) throw new Error('the gestures on the picture must not zoom the page')
+        const point = await centerOf("document.querySelector('.screen-refresh')")
+        const before = await evaluate(source)
+        await sleep(800)
+        await touch('touchStart', [[box.x - 40, box.y], [box.x + 40, box.y]])
+        for (let i = 1; i <= 4; i++) await touch('touchMove', [[box.x - 40 - i * 5, box.y], [box.x + 40 + i * 5, box.y]])
+        await touch('touchEnd', [])
+        await sleep(500)
+        await touch('touchStart', [[point.x, point.y]])
+        await touch('touchEnd', [])
+        await until(`${source} !== ${JSON.stringify(before)} && ${image}.complete`, 'the first tap on Refresh right after a pinch to bring a new picture')
+        pass('after the gestures the page keeps its own scale, and the first tap on a button right after a pinch works')
+      }
+
+      // The touchpad in the preview moves, clicks and scrolls the PC, and leaves the picture as it is.
+      {
+        const padMark = host.output().length
+        const viewBefore = await evaluate(`${image}.style.transform`)
+        const p = await centerOf(pad)
+        await touch('touchStart', [[p.x, p.y]])
+        for (let i = 1; i <= 8; i++) await touch('touchMove', [[p.x + i * 6, p.y + i * 3]])
+        await touch('touchEnd', [])
+        await host.waitFor((o) => /\[dry-run\] [1-9]\d* move\(s\)/.test(o.slice(padMark)), 'pointer motion from the preview\'s touchpad', 5000)
+        await sleep(400) // A tap after a drag must not be read as its double tap.
+        const tapMark = host.output().length
+        await touch('touchStart', [[p.x, p.y]])
+        await touch('touchEnd', [])
+        await host.waitFor((o) => o.slice(tapMark).includes('[dry-run] left down') && o.slice(tapMark).includes('[dry-run] left up'), 'a click from the preview\'s touchpad', 5000)
+        await sleep(400)
+        const scrollMark = host.output().length
+        await touch('touchStart', [[p.x - 20, p.y], [p.x + 20, p.y]])
+        for (let i = 1; i <= 8; i++) await touch('touchMove', [[p.x - 20, p.y - i * 12], [p.x + 20, p.y - i * 12]])
+        await touch('touchEnd', [])
+        await host.waitFor((o) => /[1-9]\d* scroll\(s\)/.test(o.slice(scrollMark)), 'scrolling from the preview\'s touchpad', 5000)
+        if ((await evaluate(`${image}.style.transform`)) !== viewBefore) throw new Error('the touchpad must not move or zoom the picture')
+        pass('the touchpad under the picture moves the pointer, clicks and scrolls on the PC, and leaves the picture\'s zoom as it was')
+      }
+
+      // Save/Share, while zoomed in: the whole picture as the PC sent it, a real JPEG file with a meaningful name.
+      {
+        await press("document.querySelector('.screen-share')")
+        await until('window.__shared.length === 1', 'the share sheet to get the file')
+        const file = await evaluate('window.__shared[0]')
+        if (!/^Companion screen \d{4}-\d\d-\d\d at \d\d\.\d\d\.\d\d \(display 1\)\.jpg$/.test(file.name) || file.type !== 'image/jpeg') throw new Error(`unexpected file: ${JSON.stringify(file)}`)
+        if (file.width !== 1920 || file.height !== 1080) throw new Error(`the shared picture should be the whole display at full size, not the zoomed view: ${JSON.stringify(file)}`)
+        if (JSON.stringify(file.keys) !== '["files"]') throw new Error(`the share should carry the file only: ${JSON.stringify(file.keys)}`)
+        await until(`${footerText} === 'Shared.'`, 'the preview to say it was shared')
+        await evaluate("window.__shareMode = 'cancel'")
+        await press("document.querySelector('.screen-share')")
+        await until('window.__shared.length === 2', 'the second share')
+        await sleep(300)
+        const afterCancel = await evaluate(footerText)
+        if (/couldn|again|download/i.test(afterCancel)) throw new Error(`a cancelled share should say nothing alarming: ${afterCancel}`)
+        if ((await evaluate('window.__downloads.length')) !== 0) throw new Error('a cancelled share must not fall back to a download')
+        await evaluate("window.__shareMode = 'unsupported'")
+        await press("document.querySelector('.screen-share')")
+        await until('window.__downloads.length === 1', 'the download fallback')
+        const download = await evaluate('window.__downloads[0]')
+        if (download.name !== file.name.replace(/at \d\d\.\d\d\.\d\d/, download.name.match(/at \d\d\.\d\d\.\d\d/)[0]) || !download.blob) throw new Error(`unexpected download: ${JSON.stringify(download)}`)
+        await until(`${footerText}.startsWith('Sent to your iPhone as a download')`, 'the preview to say where the download goes')
+        if (!(await evaluate(zoomed))) throw new Error('sharing must leave the zoom as it was')
+        await evaluate("window.__shareMode = 'share'")
+        pass(`Save/Share while zoomed hands over the whole display (${file.width} × ${file.height} JPEG, ${Math.round(file.size / 1024)} KB, "${file.name.replace(/\d{4}-\d\d-\d\d at \d\d\.\d\d\.\d\d/, 'date at time')}"), files only; a cancel is quiet; without file sharing it falls back to a download`)
+      }
+
       // Refresh: a new picture, the zoom kept (same display).
       const first = await evaluate(source)
-      // Buttons from here on are clicked: after a two-finger gesture, Chrome's touch emulation stops turning taps into
-      // clicks (a real iPhone doesn't).
-      const press = (expression) => evaluate(`(${expression}).click()`)
       await press("document.querySelector('.screen-refresh')")
       await until(`${source} !== ${JSON.stringify(first)} && ${image}.complete`, 'a new picture after Refresh')
-      if (!(await evaluate("document.querySelector('.screen-viewport').dataset.zoomed === 'true'"))) throw new Error('a new picture of the same display must keep the zoom')
+      if (!(await evaluate(zoomed))) throw new Error('a new picture of the same display must keep the zoom')
       pass('Refresh brings a new picture and keeps the zoom')
 
-      // Auto Refresh: about one picture a second, one at a time.
-      const sources = new Set()
-      await press("document.querySelector('.screen-auto')")
-      await until("document.querySelector('.screen-auto').getAttribute('aria-pressed') === 'true'", 'Auto Refresh on')
-      const autoStart = Date.now()
-      while (Date.now() - autoStart < 3600) {
-        sources.add(await evaluate(source))
-        await sleep(100)
+      // Auto Refresh while the touchpad moves the pointer: pictures keep coming about once a second and the motion
+      // keeps reaching the PC; neither waits for the other.
+      {
+        const sources = new Set()
+        await press("document.querySelector('.screen-auto')")
+        await until("document.querySelector('.screen-auto').getAttribute('aria-pressed') === 'true'", 'Auto Refresh on')
+        const moveMark = host.output().length
+        const p = await centerOf(pad)
+        const autoStart = Date.now()
+        let step = 0
+        await touch('touchStart', [[p.x, p.y]])
+        while (Date.now() - autoStart < 3600) {
+          step += 1
+          await touch('touchMove', [[p.x + (step % 20) * 4, p.y + (step % 10) * 3]])
+          sources.add(await evaluate(source))
+          await sleep(60)
+        }
+        await touch('touchEnd', [])
+        await sleep(300)
+        const moves = [...host.output().slice(moveMark).matchAll(/\[dry-run\] (\d+) move\(s\)/g)].reduce((sum, m) => sum + Number(m[1]), 0)
+        if (sources.size < 3 || sources.size > 5) throw new Error(`Auto Refresh should bring about one picture a second while the pointer moves (3 to 5 in 3.6 s), got ${sources.size}`)
+        if (moves < step / 2) throw new Error(`the pointer should keep moving during Auto Refresh: ${moves} moves for ${step} finger moves`)
+        pass(`Auto Refresh brought ${sources.size} pictures in 3.6 s while the preview's touchpad moved the pointer (${moves} moves reached the PC for ${step} finger moves)`)
       }
-      if (sources.size < 3 || sources.size > 5) throw new Error(`Auto Refresh should bring about one picture a second (3 to 5 in 3.6 s), got ${sources.size}`)
       // The app going to the background stops it at once.
       await evaluate("Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); document.dispatchEvent(new Event('visibilitychange'))")
       await until("document.querySelector('.screen-auto').getAttribute('aria-pressed') === 'false'", 'Auto Refresh to stop in the background')
       const paused = await evaluate(source)
       await sleep(2200)
       if ((await evaluate(source)) !== paused) throw new Error('no picture may be asked for after the app went to the background')
-      const pausedText = await evaluate("document.querySelector('.screen-footer').textContent")
+      const pausedText = await evaluate(footerText)
       if (!pausedText.includes('stopped while Companion was in the background')) throw new Error(`the footer should say why Auto Refresh stopped: ${pausedText}`)
       // Back in front: the app reconnects, the preview opens again with one fresh picture, and Auto Refresh stays off.
       await evaluate("delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange'))")
       await until(`${statusText}.startsWith('Connected') && ${source} !== ${JSON.stringify(paused)} && ${image}.complete`, 'a fresh picture after coming back')
       await sleep(2200)
       if ((await evaluate("document.querySelector('.screen-auto').getAttribute('aria-pressed')")) !== 'false') throw new Error('Auto Refresh must stay off until the owner turns it on again')
-      pass(`Auto Refresh brought ${sources.size} pictures in 3.6 s, stopped at once (and said so) when the app went to the background, and stayed off on return (one fresh picture)`)
+      pass('Auto Refresh stopped at once (and said so) when the app went to the background, and stayed off on return (one fresh picture)')
 
-      // The second display: its own size, shown whole.
-      await press("[...document.querySelectorAll('.screen-displays button')].find((b) => b.textContent.startsWith('2'))")
-      await until(`${image}?.complete && ${image}.naturalWidth === 1280`, 'display 2 (1280 × 1024)')
-      if (await evaluate("document.querySelector('.screen-viewport').dataset.zoomed === 'true'")) throw new Error('another display should be shown whole')
-      await screenshot('14e-screen-preview-display-2.png')
-      pass('the display selector shows display 2 (1280 × 1024), whole')
+      // The second display (2560 × 1440): asked for by the owner, so at its native size; Auto Refresh's light pictures
+      // are scaled to 1920; Save/Share during Auto Refresh first gets a full one, then shares it at native size.
+      {
+        await press("[...document.querySelectorAll('.screen-displays button')].find((b) => b.textContent.startsWith('2'))")
+        await until(`${image}?.complete && ${image}.naturalWidth === 2560`, 'display 2 at its native 2560 × 1440')
+        if (await evaluate(zoomed)) throw new Error('another display should be shown whole')
+        await screenshot('14e-screen-preview-display-2.png')
+        await press("document.querySelector('.screen-auto')")
+        await until(`${image}?.complete && ${image}.naturalWidth === 1920`, 'a light Auto Refresh picture of display 2 (1920 × 1080)')
+        if (await evaluate("document.querySelector('.screen-share').dataset.ready !== undefined")) throw new Error('an older full picture must not be offered for sharing once newer light ones show')
+        const shared = await evaluate('window.__shared.length')
+        await press("document.querySelector('.screen-share')")
+        await until("document.querySelector('.screen-share').dataset.ready === 'true'", 'a full-quality screenshot made ready for sharing', 10000)
+        if ((await evaluate('window.__shared.length')) !== shared) throw new Error('getting a screenshot ready must not open the share sheet by itself')
+        const ready = await evaluate(footerText)
+        await press("document.querySelector('.screen-share')")
+        await until(`window.__shared.length === ${shared + 1}`, 'the prepared screenshot shared')
+        const file = await evaluate(`window.__shared[${shared}]`)
+        if (file.width !== 2560 || file.height !== 1440 || !file.name.endsWith('(display 2).jpg')) throw new Error(`the prepared screenshot should be display 2 at its native size: ${JSON.stringify(file)}`)
+        await press("document.querySelector('.screen-auto')")
+        await until("document.querySelector('.screen-auto').getAttribute('aria-pressed') === 'false'", 'Auto Refresh off')
+        pass(`display 2 shows at its native 2560 × 1440 when asked for and at 1920 × 1080 under Auto Refresh; Share during Auto Refresh got a full one ready ("${ready}"), then shared it at 2560 × 1440`)
+      }
 
-      // The layout, with and without the display selector, upright, turned and with less height: the picture's box
-      // takes the space between the header (and selector) and the footer, and the picture fits it whole, centered.
+      // The layout, with and without the display selector and the touchpad, upright, turned and with less height.
       const phone = { width: 390, height: 844 }
       const sizes = [
         { name: 'upright', width: 390, height: 844, orientation: { type: 'portraitPrimary', angle: 0 } },
         { name: 'turned', width: 844, height: 390, orientation: { type: 'landscapePrimary', angle: 90 } },
         { name: 'shorter', width: 390, height: 560, orientation: { type: 'portraitPrimary', angle: 0 } },
+        { name: 'narrow', width: 375, height: 667, orientation: { type: 'portraitPrimary', angle: 0 } },
       ]
       const resize = ({ width, height, orientation }) =>
         cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: true, screenOrientation: orientation })
-      const checkLayout = async (displays, size) => {
+      const checkLayout = async (displays, size, withPad) => {
         await resize(size)
         await sleep(300) // The box's ResizeObserver refits the picture.
         const l = await evaluate(`(() => {
-          const rect = (s) => { const r = document.querySelector(s)?.getBoundingClientRect(); return r ? { top: r.top, bottom: r.bottom, height: r.height } : null }
+          const rect = (s) => { const r = document.querySelector(s)?.getBoundingClientRect(); return r ? { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height } : null }
           const box = document.querySelector('.screen-viewport')
           const v = box.getBoundingClientRect()
           const img = document.querySelector('.screen-preview .screen-image')
           const i = img.getBoundingClientRect()
           return {
-            innerHeight, header: rect('.screen-header').bottom, selector: rect('.screen-displays'), footer: rect('.screen-footer'),
-            box: { top: v.top, bottom: v.bottom, width: box.clientWidth, height: box.clientHeight },
+            innerHeight, header: rect('.screen-header').bottom, selector: rect('.screen-displays'), footer: rect('.screen-footer'), pad: rect('.screen-pad'),
+            box: { top: v.top, bottom: v.bottom, left: v.left, right: v.right, width: box.clientWidth, height: box.clientHeight },
             image: { width: i.width, height: i.height, left: i.left - v.left - box.clientLeft, top: i.top - v.top - box.clientTop, ratio: img.naturalWidth / img.naturalHeight },
           }
         })()`)
-        const fail = (why) => { throw new Error(`Screen Preview, ${displays}, ${size.name} (${size.width} × ${size.height}): ${why}: ${JSON.stringify(l)}`) }
+        const fail = (why) => { throw new Error(`Screen Preview, ${displays}, ${withPad ? 'with' : 'without'} the touchpad, ${size.name} (${size.width} × ${size.height}): ${why}: ${JSON.stringify(l)}`) }
         if ((l.selector !== null) !== (displays === 'two displays')) fail('the display selector should show only with two displays')
+        if ((l.pad !== null) !== withPad) fail('the touchpad should show only when it is on')
         const above = l.selector ? l.selector.bottom : l.header
+        const last = l.pad ? Math.max(l.box.bottom, l.pad.bottom) : l.box.bottom
         if (l.box.top < above - 0.5) fail('the picture box overlaps what is above it')
-        if (l.box.height < 0.6 * (l.footer.top - above)) fail('the picture box should take the space between the header and the footer')
         if (l.box.height < 150) fail('the picture box is too small to show anything')
         if (l.footer.height > 40) fail('the footer is one line, not a stretched area')
-        if (l.footer.top < l.box.bottom - 0.5 || l.footer.bottom > l.innerHeight + 0.5) fail('the footer belongs under the picture box, on screen')
-        if (Math.abs(l.image.width / l.image.height - l.ratio) > 0.01) fail('the picture lost its aspect ratio')
+        if (l.footer.top < last - 0.5 || l.footer.bottom > l.innerHeight + 0.5) fail('the footer belongs under the picture and the touchpad, on screen')
+        if (!withPad && l.box.height < 0.6 * (l.footer.top - above)) fail('without the touchpad the picture box should take the space between the header and the footer')
+        if (withPad && size.width < size.height) {
+          if (l.pad.top < l.box.bottom - 0.5) fail('upright, the touchpad belongs under the picture')
+          if (l.pad.height < 139.5) fail('the touchpad should be at least 140 px tall')
+          if (l.pad.height >= 140.5 && Math.abs(l.box.width / l.box.height - l.image.ratio) > 0.03) fail('with room to spare, the picture box should have the picture\'s shape (no empty bands)')
+        }
+        if (withPad && size.width > size.height) {
+          if (l.pad.left < l.box.right - 0.5) fail('turned, the touchpad belongs beside the picture')
+          if (l.pad.width < 159.5) fail('the touchpad should be at least 160 px wide')
+        }
+        if (Math.abs(l.image.width / l.image.height - l.image.ratio) > 0.01) fail('the picture lost its aspect ratio')
         if (l.image.width > l.box.width + 1 || l.image.height > l.box.height + 1) fail('the picture should fit the box')
         if (Math.min(l.box.width - l.image.width, l.box.height - l.image.height) > 1.5) fail('the picture should fill the box in one direction')
         if (Math.abs(2 * l.image.left + l.image.width - l.box.width) > 2 || Math.abs(2 * l.image.top + l.image.height - l.box.height) > 2) fail('the picture should be centered')
-        return l
+        return `${l.box.width}×${l.box.height}${l.pad ? ` + pad ${Math.round(l.pad.width)}×${Math.round(l.pad.height)}` : ''}`
       }
-      const layouts = []
-      for (const size of sizes) layouts.push(await checkLayout('two displays', size))
-      await resize({ ...phone, orientation: sizes[0].orientation })
-      pass(`two displays: the picture box is ${layouts.map((l) => `${l.box.width} × ${l.box.height}`).join(', ')} px (upright, turned, shorter), the footer under it, the picture fitted and centered`)
+      const togglePad = async (on) => {
+        if ((await evaluate("document.querySelector('.screen-touchpad-toggle').getAttribute('aria-pressed')")) !== String(on)) await press("document.querySelector('.screen-touchpad-toggle')")
+        await until(`(${pad} !== null) === ${on}`, `the touchpad ${on ? 'shown' : 'hidden'}`)
+      }
+      const layouts = async (displays, shots) => {
+        const results = []
+        for (const withPad of [true, false]) {
+          await togglePad(withPad)
+          for (const size of sizes) {
+            results.push(`${withPad ? 'pad' : 'no pad'} ${size.name} ${await checkLayout(displays, size, withPad)}`)
+            if (shots[`${withPad}-${size.name}`]) await screenshot(shots[`${withPad}-${size.name}`])
+          }
+        }
+        await togglePad(true)
+        await resize({ ...phone, orientation: sizes[0].orientation })
+        return results
+      }
+      const two = await layouts('two displays', { 'true-turned': '14h-screen-preview-touchpad-turned.png' })
+      pass(`two displays: ${two.join('; ')}: the picture fitted and centered, the touchpad under it upright and beside it turned, the footer under both`)
 
       // One display (no selector), as on the owner's PC: the real one-display layout, from the PC's own answer.
       await press("document.querySelector('.screen-close')")
@@ -1043,24 +1191,24 @@ try {
       await evaluate('window.__oneDisplay = true')
       await press("document.querySelector('.status-bar .screen-button')")
       await until(`${image}?.complete && ${image}.naturalWidth === 1920 && document.querySelector('.screen-displays') === null`, 'the one-display preview with its picture')
-      const single = []
-      for (const size of sizes) {
-        single.push(await checkLayout('one display', size))
-        if (size.name !== 'shorter') await screenshot(`14${size.name === 'upright' ? 'f' : 'g'}-screen-preview-one-display-${size.name}.png`)
-      }
-      await resize({ ...phone, orientation: sizes[0].orientation })
+      const one = await layouts('one display', {
+        'true-upright': '14f-screen-preview-one-display-upright.png',
+        'false-upright': '14g-screen-preview-one-display-no-touchpad.png',
+        'false-turned': '14i-screen-preview-one-display-turned-no-touchpad.png',
+        'true-narrow': '14j-screen-preview-narrow-375.png',
+      })
       await evaluate('window.__oneDisplay = false')
-      pass(`one display (no selector): the picture box is ${single.map((l) => `${l.box.width} × ${l.box.height}`).join(', ')} px (upright, turned, shorter), the footer under it, the picture fitted and centered`)
+      pass(`one display (no selector): ${one.join('; ')}`)
 
-      // Close: the touchpad is back, and the PC no longer shows the phone as viewing.
+      // Close: the main touchpad is back, and the PC no longer shows the phone as viewing.
       const closeMark = host.output().length
-      await tap("document.querySelector('.screen-close')") // A real tap again: a new touch sequence after a click works.
+      await tap("document.querySelector('.screen-close')")
       await until("document.querySelector('.screen-preview') === null && document.querySelector('.touchpad') !== null", 'the touchpad back')
       await host.waitFor((o) => o.slice(closeMark).includes('stopped viewing this PC\'s screen.'), 'the PC to say the phone stopped viewing')
       if (await evaluate("[...document.querySelectorAll('img')].some((i) => i.src.startsWith('blob:'))")) throw new Error('closing must let go of the picture')
       pass('Close returns to the touchpad, lets go of the picture, and the PC stops showing the phone as viewing')
     }
-    await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier: oneDisplayScript })
+    await cdp('Page.removeScriptToEvaluateOnNewDocument', { identifier: screenScripts })
   }
 
   step('Keyboard mode')

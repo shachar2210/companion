@@ -31,6 +31,8 @@ export const SCREEN_CAPTURE_TIMEOUT_MS = 15000
 export const SCREEN_AUTO_REFRESH_MS = 1000
 export const SCREEN_ERRORS = ['disabled', 'not_open', 'busy', 'locked', 'no_display', 'too_large', 'failed', 'stopped'] as const
 export type ScreenError = (typeof SCREEN_ERRORS)[number]
+/** 'preview': Auto Refresh, light; 'full': a picture the owner asked for (first picture, Refresh, Save/Share). */
+export type ScreenQuality = 'preview' | 'full'
 
 /** One display of the PC, in physical pixels (M2.1). */
 export interface ScreenDisplay {
@@ -107,7 +109,7 @@ export type ClientMessage =
   | { type: 'action.run'; seq: number; action: ActionDefinition; app?: AppId }
   /** Screen Preview (M2.1): open (the PC then shows this phone as viewing), one picture at a time, close. */
   | { type: 'screen.open' }
-  | { type: 'screen.capture'; id: number; display: number }
+  | { type: 'screen.capture'; id: number; display: number; quality: ScreenQuality }
   | { type: 'screen.close' }
 
 /** What the PC does with text from the phone: put it on its clipboard, also press Ctrl+V, or type it. */

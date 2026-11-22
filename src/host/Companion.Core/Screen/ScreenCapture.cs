@@ -6,19 +6,38 @@ namespace Companion.Core.Screen;
 /// <param name="Primary">Windows' main display.</param>
 public sealed record DisplayInfo(int Width, int Height, bool Primary);
 
+/// <summary>
+/// What a picture is for (wire names <c>preview</c>, <c>full</c>): Auto Refresh and a quick look stay light, a
+/// picture the owner asked for (Refresh, Save/Share) may be sharper and larger.
+/// </summary>
+public enum ScreenQuality
+{
+    Preview,
+    Full,
+}
+
 /// <summary>How a screen picture is made: the most pixels it may have, and how it is compressed.</summary>
 /// <param name="MaxWidth">The picture is scaled down (never up) to fit this width…</param>
 /// <param name="MaxHeight">…and this height, keeping the display's aspect ratio.</param>
 /// <param name="Quality">JPEG quality, 1 to 100.</param>
-/// <param name="MaxBytes">A larger JPEG is refused (<see cref="ScreenCaptureStatus.TooLarge"/>), never sent.</param>
+/// <param name="MaxBytes">A larger picture is refused (<see cref="ScreenCaptureStatus.TooLarge"/>), never sent.</param>
+/// <remarks>
+/// Chosen from measurements (docs/screen-preview.md §7, <c>ScreenQualityBenchmark</c>): JPEG takes about 6 ms at 1080p
+/// at any quality, so size is the cost; PNG was about 4 times larger than JPEG 90 on a real desktop and 12 times slower,
+/// for text that JPEG 90 already renders cleanly.
+/// </remarks>
 public sealed record ScreenCaptureLimits(int MaxWidth, int MaxHeight, int Quality, int MaxBytes)
 {
-    /// <summary>
-    /// Conservative first settings (M2.1), to adjust after testing on a real iPhone: a 1080p display is sent at its own
-    /// size, larger ones are scaled down to 1920 pixels on the long side. At quality 70 a desktop is typically 150 to
-    /// 400 KB.
-    /// </summary>
-    public static ScreenCaptureLimits Default { get; } = new(1920, 1920, 70, ScreenProtocol.MaxImageBytes);
+    /// <summary>Auto Refresh: at most 1920 pixels on the long side, JPEG 80 (about 350 KB for a 1080p desktop).</summary>
+    public static ScreenCaptureLimits Preview { get; } = new(1920, 1920, 80, ScreenProtocol.MaxImageBytes);
+
+    /// <summary>A picture the owner asked for (the first one, Refresh, Save/Share): native resolution up to 4K, JPEG 90.</summary>
+    public static ScreenCaptureLimits Full { get; } = new(3840, 3840, 90, ScreenProtocol.MaxImageBytes);
+
+    /// <summary>The settings used when nothing else is asked for.</summary>
+    public static ScreenCaptureLimits Default => Preview;
+
+    public static ScreenCaptureLimits For(ScreenQuality quality) => quality == ScreenQuality.Full ? Full : Preview;
 }
 
 public enum ScreenCaptureStatus
@@ -44,12 +63,12 @@ public enum ScreenCaptureStatus
 /// </summary>
 /// <param name="Display">The display captured: the one asked for, or the primary one when that display is gone.</param>
 /// <param name="Displays">The PC's displays at the time of the capture (primary first).</param>
-public sealed record ScreenCaptureResult(ScreenCaptureStatus Status, byte[]? Jpeg, int Width, int Height, int Display, IReadOnlyList<DisplayInfo> Displays)
+public sealed record ScreenCaptureResult(ScreenCaptureStatus Status, byte[]? Image, int Width, int Height, int Display, IReadOnlyList<DisplayInfo> Displays)
 {
     public static ScreenCaptureResult Of(ScreenCaptureStatus status, IReadOnlyList<DisplayInfo>? displays = null) =>
         new(status, null, 0, 0, 0, displays ?? []);
 
-    public override string ToString() => $"ScreenCapture {{ Status = {Status}, {Width}x{Height}, Display = {Display}, Bytes = {Jpeg?.Length ?? 0} }}";
+    public override string ToString() => $"ScreenCapture {{ Status = {Status}, {Width}x{Height}, Display = {Display}, Bytes = {Image?.Length ?? 0} }}";
 }
 
 /// <summary>
