@@ -41,6 +41,12 @@ public sealed class ScreenPreviewSessionTests
 
         channel.Release(5);
         await Eventually.TrueAsync(() => !session.Busy, "the capture to finish");
+        if (refusal is not null)
+        {
+            // The refusal goes out just after the capture stops counting as busy: wait for it, not for the flag.
+            await Eventually.TrueAsync(() => { lock (channel.Refusals) { return channel.Refusals.Any(r => r.Id == 4); } }, "the refusal");
+        }
+
         Assert.InRange(channel.Parts, 2, 3); // The part already being sent may complete; none after it.
         Assert.Equal(refusal, channel.Refusals.SingleOrDefault(r => r.Id == 4)?.Error);
         Assert.Null(service.Viewer);
