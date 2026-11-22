@@ -95,6 +95,31 @@ public sealed class LiveSessionTests : IDisposable
     }
 
     [Fact]
+    public async Task On_a_still_desktop_one_settle_frame_follows_the_last_change_then_nothing()
+    {
+        // Some hardware decoders (an iPad at 720p) hand a frame over only when the next one arrives: a still desktop's
+        // only key frame would never show. One small repeat of the picture a moment later pushes it out; no more after.
+        _live.Still = true;
+        await using var host = await StartAsync();
+        var (phone, _, _) = await host.PairAsync();
+        await using var _ = phone;
+        await OpenAsync(phone);
+        await phone.SendAsync(new { v = 1, type = "live.start" });
+        await NextOfTypeAsync(phone, "live.state");
+        var key = await ReceiveLiveFrameAsync(phone);
+        Assert.True(key.Header.GetProperty("key").GetBoolean());
+        var watch = Stopwatch.StartNew();
+        var settle = await ReceiveLiveFrameAsync(phone); // Even unacknowledged: well within the 3 frames in flight.
+        Assert.False(settle.Header.GetProperty("key").GetBoolean());
+        Assert.InRange(watch.ElapsedMilliseconds, 50, 1000);
+        Assert.Equal(1, _live.Repeats);
+
+        await phone.SendAsync(new { v = 1, type = "live.ack", seq = settle.Header.GetProperty("seq").GetInt32() });
+        await Task.Delay(600, TestContext.Current.CancellationToken);
+        Assert.Equal(1, _live.Repeats); // Still nothing changing: nothing more is sent.
+    }
+
+    [Fact]
     public async Task A_key_frame_comes_when_the_phone_asks_for_one()
     {
         await using var host = await StartAsync();
@@ -503,6 +528,12 @@ internal sealed class FakeLiveVideo : ILiveVideo
     private int _opens;
     private int _disposals;
     private int _next;
+    private int _repeats;
+
+    /// <summary>A desktop where nothing changes: only key frames and settle frames come.</summary>
+    public volatile bool Still;
+
+    public int Repeats => Volatile.Read(ref _repeats);
 
     public string? Unavailable { get; set; }
 
@@ -555,9 +586,20 @@ internal sealed class FakeLiveVideo : ILiveVideo
 
         public string Encoder => "fake";
 
-        public LiveNext Next(TimeSpan wait, bool key)
+        public LiveNext Next(TimeSpan wait, bool key, bool repeat = false)
         {
             Interlocked.Increment(ref owner._next);
+            if (repeat)
+            {
+                Interlocked.Increment(ref owner._repeats);
+            }
+
+            if (owner.Still && !key && !repeat && !_first)
+            {
+                Thread.Sleep(Math.Min(50, (int)wait.TotalMilliseconds)); // A still desktop: nothing to send.
+                return LiveNext.Of(LiveFrameStatus.NoChange);
+            }
+
             Thread.Sleep(5);
             if (owner.Locked)
             {

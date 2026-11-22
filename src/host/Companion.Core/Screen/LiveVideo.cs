@@ -28,6 +28,13 @@ public static class LiveProtocol
     /// </summary>
     public static readonly TimeSpan SupersededGrace = TimeSpan.FromMilliseconds(1500);
 
+    /// <summary>
+    /// After the screen stops changing, one more frame (the same picture, a few hundred bytes) follows this late. Some
+    /// hardware decoders (seen on an iPad at 720p, M2.2) hand a frame over only when the next one arrives; without this,
+    /// the last change (or a still desktop's only key frame) would never show.
+    /// </summary>
+    public static readonly TimeSpan SettleDelay = TimeSpan.FromMilliseconds(120);
+
     /// <summary>Live frames a session remembers for pointing: about three seconds at full rate.</summary>
     public const int RememberedFrames = 90;
 
@@ -135,9 +142,10 @@ public interface ILiveStream : IDisposable
 
     /// <summary>
     /// Waits up to <paramref name="wait"/> for the desktop or the pointer to change, then captures and encodes one frame
-    /// (a key frame when <paramref name="key"/>, also without a change).
+    /// (a key frame when <paramref name="key"/>, also without a change). <paramref name="repeat"/>: encode the picture
+    /// again even though nothing changed (the settle frame: <see cref="LiveProtocol.SettleDelay"/>).
     /// </summary>
-    LiveNext Next(TimeSpan wait, bool key);
+    LiveNext Next(TimeSpan wait, bool key, bool repeat = false);
 }
 
 /// <summary>Where live video comes from: the real desktop, or the dry run's test pattern.</summary>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { LiveVideoClient, avcDescription, codecString, splitAnnexB, toAvcc, type DecodedFrame, type LiveDecoder, type LiveEnvironment } from './liveVideo'
+import { LiveVideoClient, avcDescription, codecString, splitAnnexB, toAvcc, type DecodedFrame, type LiveDecoder, type LiveDecoderConfig, type LiveEnvironment } from './liveVideo'
 import type { ClientMessage } from './protocol'
 
 const SPS = [0x67, 0x42, 0xc0, 0x1f, 0xda, 0x01, 0x40]
@@ -10,6 +10,8 @@ const DELTA = new Uint8Array([0, 0, 1, 0x41, 0x9a, 0x02, 0x03])
 
 function setup(supported = true) {
   let now = 0
+  let nextTimer = 0
+  const timers = new Map<number, { at: number; callback: () => void }>()
   const sent: ClientMessage[] = []
   const decoders: FakeDecoder[] = []
   const drawn: number[] = []
@@ -21,6 +23,11 @@ function setup(supported = true) {
       return decoder
     },
     now: () => now,
+    setTimeout: (callback, ms) => {
+      timers.set(++nextTimer, { at: now + ms, callback })
+      return nextTimer
+    },
+    clearTimeout: (handle) => void timers.delete(handle as number),
   }
   const live = new LiveVideoClient((m) => sent.push(m), env)
   live.attachDrawer((frame) => drawn.push(frame.timestamp / 1000))
@@ -30,12 +37,26 @@ function setup(supported = true) {
     live.binary(data.slice().buffer)
   }
   const running = () => live.handle({ type: 'live.state', state: 'running', display: 0, width: 1280, height: 720, quality: '720p', encoder: 'test' })
-  return { live, sent, decoders, drawn, frame, running, advance: (ms: number) => void (now += ms), snapshot: () => live.getSnapshot() }
+  const advance = (ms: number) => {
+    const until = now + ms
+    for (;;) {
+      const due = [...timers.entries()].filter(([, timer]) => timer.at <= until).sort((a, b) => a[1].at - b[1].at)[0]
+      if (!due) break
+      timers.delete(due[0])
+      now = due[1].at
+      due[1].callback()
+    }
+    now = until
+  }
+  return { live, sent, decoders, drawn, frame, running, advance, snapshot: () => live.getSnapshot() }
 }
 
 class FakeDecoder implements LiveDecoder {
   state = 'unconfigured'
-  configs: { codec: string; description: Uint8Array }[] = []
+  configs: LiveDecoderConfig[] = []
+  flushes = 0
+  /** A setting it refuses (asynchronously, as browsers report it): its error callback fires on configure. */
+  refuse: (config: LiveDecoderConfig) => boolean = () => false
   chunks: { type: 'key' | 'delta'; timestamp: number; data: Uint8Array }[] = []
   private readonly output: (frame: DecodedFrame) => void
   readonly fail: (error: unknown) => void
@@ -43,9 +64,15 @@ class FakeDecoder implements LiveDecoder {
     this.output = output
     this.fail = fail
   }
-  configure(config: { codec: string; description: Uint8Array }) {
+  configure(config: LiveDecoderConfig) {
     this.configs.push(config)
     this.state = 'configured'
+    if (this.refuse(config)) this.fail(new DOMException('Unsupported configuration', 'NotSupportedError'))
+  }
+  flush() {
+    this.flushes++
+    while (this.chunks.length > 0) this.emit()
+    return Promise.resolve()
   }
   decode(chunk: { type: 'key' | 'delta'; timestamp: number; data: Uint8Array }) {
     this.chunks.push(chunk)
@@ -208,5 +235,103 @@ describe('Live video on the phone (M2.2)', () => {
     }
     expect(t.snapshot().fps).toBeGreaterThan(28)
     expect(t.snapshot().fps).toBeLessThan(32)
+  })
+
+  it('a decoder that holds its frame (nothing newer coming) is flushed, the frame shows, and a key frame is asked for', async () => {
+    const t = setup()
+    t.live.start(0, '720p')
+    t.running()
+    t.frame(1, true) // A still desktop's only key frame; this decoder keeps it until more data comes.
+    t.advance(399)
+    expect(t.decoders[0]!.flushes).toBe(0)
+    t.advance(1)
+    expect(t.decoders[0]!.flushes).toBe(1)
+    expect(t.snapshot().shownSeq).toBe(1)
+    await Promise.resolve()
+    expect(t.sent.at(-1)).toEqual({ type: 'live.key' }) // A flushed decoder takes only a key frame next.
+    t.frame(2, false)
+    expect(t.decoders[0]!.chunks).toHaveLength(0) // Dropped (and acknowledged) until the key frame.
+    t.frame(3, true)
+    expect(t.decoders[0]!.chunks).toHaveLength(1)
+    t.decoders[0]!.emit()
+    expect(t.snapshot().shownSeq).toBe(3)
+  })
+
+  it('once a picture showed, one held frame (the settle frame from the PC, the same picture) is left alone: no flush, no key frame', () => {
+    const t = setup()
+    t.live.start(0, '720p')
+    t.running()
+    t.frame(1, true)
+    t.frame(2, false) // The settle frame pushes the key frame out (a decoder one frame behind) and is held itself.
+    t.decoders[0]!.emit()
+    t.advance(2000)
+    expect(t.decoders[0]!.flushes).toBe(0)
+    expect(t.sent.filter((m) => m.type === 'live.key')).toHaveLength(0)
+  })
+
+  it('a decoder that shows its frames is never flushed', () => {
+    const t = setup()
+    t.live.start(0, '720p')
+    t.running()
+    for (let seq = 1; seq <= 5; seq++) {
+      t.frame(seq, seq === 1)
+      t.decoders[0]!.emit()
+      t.advance(500)
+    }
+    expect(t.decoders[0]!.flushes).toBe(0)
+  })
+
+  it('tells the decoder the exact size, and falls back to other settings when one fails before any frame showed', () => {
+    const t = setup()
+    t.live.start(0, '720p')
+    t.running()
+    t.frame(1, true)
+    const first = t.decoders[0]!
+    expect(first.configs[0]).toMatchObject({ codec: 'avc1.42c01f', codedWidth: 1280, codedHeight: 720, optimizeForLatency: true })
+    first.fail(new DOMException('Decoding error', 'EncodingError'))
+    expect(t.snapshot().lastError).toBe('decoder: EncodingError: Decoding error')
+    t.frame(2, true)
+    expect(t.decoders[1]!.configs[0]!.optimizeForLatency).toBeUndefined() // The browser's defaults next.
+    t.decoders[1]!.fail(new Error('again'))
+    t.frame(3, true)
+    expect(t.decoders[2]!.configs[0]).toMatchObject({ hardwareAcceleration: 'prefer-software' })
+    t.decoders[2]!.emit()
+    expect(t.snapshot().shownSeq).toBe(3)
+  })
+
+  it('when no setting works, Live stops and says why instead of trying forever', () => {
+    const t = setup()
+    t.live.start(0, '720p')
+    t.running()
+    for (let seq = 1; seq <= 3; seq++) {
+      t.frame(seq, true)
+      t.decoders.at(-1)!.fail(new DOMException('Unsupported configuration', 'NotSupportedError'))
+    }
+    expect(t.snapshot()).toMatchObject({ state: 'stopped', reason: 'decoder', lastError: 'decoder: NotSupportedError: Unsupported configuration' })
+    expect(t.sent.at(-1)).toEqual({ type: 'live.stop' })
+  })
+
+  it('a frame that fails to draw is still acknowledged (the stream goes on) and the error is kept', () => {
+    const t = setup()
+    t.live.attachDrawer(() => {
+      throw new TypeError('drawImage failed')
+    })
+    t.live.start(0, '720p')
+    t.running()
+    t.frame(1, true)
+    t.decoders[0]!.emit()
+    expect(t.sent.at(-1)).toEqual({ type: 'live.ack', seq: 1 })
+    expect(t.snapshot()).toMatchObject({ shownSeq: 1, lastError: 'draw: TypeError: drawImage failed' })
+  })
+
+  it('counts frames received and decoded for the footer', () => {
+    const t = setup()
+    t.live.start(0, '720p')
+    t.running()
+    t.frame(1, true)
+    t.frame(2, false)
+    expect(t.snapshot()).toMatchObject({ received: 2, decoded: 0, codec: 'avc1.42c01f' })
+    t.decoders[0]!.emit()
+    expect(t.snapshot()).toMatchObject({ received: 2, decoded: 1 })
   })
 })

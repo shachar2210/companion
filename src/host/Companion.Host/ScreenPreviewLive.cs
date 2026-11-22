@@ -232,6 +232,8 @@ internal sealed partial class ScreenPreviewSession
         {
             stream = OpenLive(run, quality, token);
             var nextDue = 0L; // Frames on a 30-a-second schedule: a slot every 33 ms, never two at once, no catching up in bursts.
+            var lastSentAt = 0L;
+            var settlePending = false;
             var interval = (long)(FrameInterval.TotalSeconds * service.Time.TimestampFrequency);
             var lastAckProgress = service.Time.GetTimestamp();
             var lastAcked = 0;
@@ -278,11 +280,16 @@ internal sealed partial class ScreenPreviewSession
 
                 var before = service.Time.GetTimestamp();
                 var key = run.KeyWanted;
-                var next = stream.Next(TimeSpan.FromMilliseconds(100), key);
+                // The settle frame: once the screen has been still for SettleDelay after a frame, the same picture once more.
+                var settleIn = settlePending ? LiveProtocol.SettleDelay - service.Time.GetElapsedTime(lastSentAt) : TimeSpan.MaxValue;
+                var settle = settlePending && settleIn <= TimeSpan.Zero;
+                var next = stream.Next(settle ? TimeSpan.Zero : settleIn < TimeSpan.FromMilliseconds(100) ? settleIn : TimeSpan.FromMilliseconds(100), key, settle);
                 switch (next.Status)
                 {
                     case LiveFrameStatus.Frame when next.Frame is { } frame:
                         nextDue = Math.Max(nextDue + interval, service.Time.GetTimestamp());
+                        lastSentAt = service.Time.GetTimestamp();
+                        settlePending = !settle; // After a change, one settle frame; after the settle frame, none until the next change.
                         if (frame.Key)
                         {
                             run.KeyWanted = false;

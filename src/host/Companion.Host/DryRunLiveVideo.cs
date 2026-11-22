@@ -74,8 +74,16 @@ internal sealed class DryRunLiveVideo : ILiveVideo
 
         public string Encoder => $"{_encoder.Name} · dry-run test pattern";
 
-        public LiveNext Next(TimeSpan wait, bool key)
+        public LiveNext Next(TimeSpan wait, bool key, bool repeat = false)
         {
+            // Display 2 is a still desktop: after its first picture nothing changes (as Desktop Duplication reports a
+            // still screen), so only key frames and the settle frame come; display 1 changes every frame.
+            if (Display == 1 && _frame > 0 && !key && !repeat)
+            {
+                Thread.Sleep(wait);
+                return LiveNext.Of(LiveFrameStatus.NoChange);
+            }
+
             var started = Stopwatch.GetTimestamp();
             Draw(_frame++);
             FrameConverter.ToNv12(_pixels, Width, Height, _nv12);
@@ -90,10 +98,10 @@ internal sealed class DryRunLiveVideo : ILiveVideo
             }
 
             var data = units.Count == 1 ? units[0] : [.. units.SelectMany(u => u)];
-            return new LiveNext(LiveFrameStatus.Frame, new LiveFrame(data, AnnexBKey(data), true, captured, encode));
+            return new LiveNext(LiveFrameStatus.Frame, new LiveFrame(data, AnnexBKey(data), Display == 0 || _frame == 1, captured, encode));
         }
 
-        /// <summary>A dark grid, a bright frame at the edges, and a square sweeping across: a new picture every time.</summary>
+        /// <summary>A dark grid, a bright frame at the edges, and a square (sweeping across on display 1, still on display 2).</summary>
         private void Draw(int frame)
         {
             Array.Fill(_pixels, 0xFF111318u);
@@ -118,7 +126,7 @@ internal sealed class DryRunLiveVideo : ILiveVideo
             }
 
             var size = Height / 8;
-            var left = (frame * 8) % Math.Max(1, Width - size);
+            var left = Display == 0 ? (frame * 8) % Math.Max(1, Width - size) : (Width / 2) - (size / 2);
             var top = (Height / 2) - (size / 2);
             for (var y = top; y < top + size; y++)
             {

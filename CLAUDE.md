@@ -326,7 +326,8 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
     binary parts on the session's own WebSocket, decoded by WebCodecs on the phone. Nothing exists until `live.start`
     (preview open, switch on, `screen` feature); `live.stop`, closing, the switch, the session's end and a hidden page
     stop it and dispose everything. Never more than `LiveProtocol.MaxInFlight` (3) frames unacknowledged: the loop
-    captures nothing meanwhile (no queue). A still picture's parts and a live frame's never interleave (the connection's
+    captures nothing meanwhile (no queue). After a burst of changes one settle frame follows (`SettleDelay`, 120 ms):
+    some decoders (an iPad's) hold a frame until the next arrives; don't remove it (docs §16). A still picture's parts and a live frame's never interleave (the connection's
     binary sequence lock). Locked: paused, nothing captured. No new port, endpoint, dependency or WebRTC; frames are
     never stored or logged. Hardware encoders only behind `COMPANION_LIVE_HARDWARE_ENCODER=1` (failed on the dev PC).
   - **Save/Share** exports the picture as it arrived (a named JPEG `File`, Web Share files only, a download otherwise),

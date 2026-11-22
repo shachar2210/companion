@@ -648,20 +648,27 @@ function liveWords(live: LiveSnapshot): string | null {
       return 'Live is in use elsewhere on your PC. Try again in a moment.'
     case 'disconnected':
       return 'Live stopped: not connected to your PC.'
+    case 'decoder':
+      return `Live couldn't be shown on this device (${live.lastError ?? 'its video decoder refused it'}). Try 1080p, or Auto Refresh.`
     default:
       return "Live stopped: your PC couldn't keep it going. Tap Live to start it again."
   }
 }
 
 function liveFooter(live: LiveSnapshot, diagnostics: boolean): string {
-  if (live.state === 'starting' || live.shownSeq === null) return 'Starting Live…'
+  if (live.state === 'starting' || live.shownSeq === null) {
+    // Nothing shown yet: say how far it got, so a device that can't show it can be told apart from a slow start.
+    if (live.received === 0) return 'Starting Live…'
+    const error = live.lastError ? ` · ${live.lastError}` : ''
+    return `Starting Live… ${live.received} received, ${live.decoded} decoded (${live.codec ?? 'no codec yet'})${error}`
+  }
   if (live.state === 'paused') return 'Live paused: your PC is locked.'
   const fps = live.fps === null ? '' : ` · ${Math.round(live.fps)} fps`
   const base = `Live${fps} · ${live.width} × ${live.height}`
   if (!diagnostics) return base
   const stats = live.stats
   const pc = stats ? ` · PC ${stats.captureMs}+${stats.encodeMs} ms · ${(stats.kbps / 1000).toFixed(1)} Mbit/s · round trip ${Math.round(stats.rttMs)} ms` : ''
-  const decode = live.decodeMs === null ? '' : ` · decoded in ${live.decodeMs} ms`
+  const decode = (live.decodeMs === null ? '' : ` · decoded in ${live.decodeMs} ms`) + (live.lastError ? ` · ${live.lastError}` : '')
   return `${base}${decode}${pc}`
 }
 

@@ -636,3 +636,39 @@ double click can't be made by double tapping the picture (that zooms): double ta
 ### On the iPhone (owner's checklist)
 
 See `docs/reports/m2.2-report.md` §9 (the full checklist).
+
+## 16. Found on the iPad: Live at 720p stuck on "Starting Live…" (M2.2)
+
+**Report (owner, 2026-11-22):** on the iPad, Live at 720p stayed on "Starting Live…" with no video; 1080p worked
+(and looked like real video); 4/s pictures worked; the iPhone showed Live at 720p.
+
+**What was checked.** The PC's 720p stream is valid and ordinary: the SPS (dumped and parsed) is Constrained
+Baseline, level 3.1 (right for 1280 × 720 at 30), one reference frame, no reordering (`max_num_reorder_frames` 0,
+`max_dec_frame_buffering` 1), the same as 1080p's apart from size, level (4.0) and cropping. "Starting Live…" means no
+decoded frame ever came out of the iPad's decoder.
+
+**Most likely cause (not confirmed on the iPad itself).** Live sends frames only when the screen changes: on a still
+desktop that is one key frame and nothing more. Some hardware decoders hand a frame over only when the next one
+arrives; such a decoder sits on that key frame forever. Nothing showed, so nothing was acknowledged, and the PC had no
+reason to send more. When the screen moved (the 1080p test with a lecture playing; the iPhone's test), frames kept
+coming and pushed each other out, so it worked. The 720p/1080p difference then follows from what the screen was doing
+at the time, or from the iPad's decoder behaving differently by size; either way the same fixes apply.
+
+**Fixed, three ways:**
+
+1. **The PC's settle frame:** 120 ms after the screen stops changing, the same picture once more (a few hundred bytes),
+   which pushes a held frame out. One per burst of changes; none on a still screen after that.
+2. **The page's flush:** if nothing has shown 0.4 s after a frame went into the decoder and nothing newer came, the
+   page flushes the decoder (out comes the frame) and asks for a key frame. Only when nothing has shown yet or two or
+   more frames are held, and at most every 5 s (a held settle frame is harmless and left alone).
+3. **Decoder settings and errors:** the decoder now gets the stream's exact size; a setting that fails before any frame
+   showed is followed by the browser's defaults, then software decoding; when none works Live stops and says why
+   instead of trying forever. A frame that fails to draw is still acknowledged, so the stream never stalls behind it.
+
+While Live shows nothing, the footer now says how far it got: frames received, frames decoded, the codec and the last
+decoder error. If 720p still fails on the iPad, that line says why.
+
+**Tests:** the browser check now reproduces the iPad case: Chrome's decoder wrapped to hold each frame until the next,
+and a still desktop (the dry run's display 2, which changes only once): the picture shows from the key frame and the
+settle frame alone (2 frames sent), and the moving display runs at 30 frames a second one frame behind. Unit tests cover
+the flush, the settings fallback, the final stop, draw errors and the counters; `LiveSessionTests` the settle frame.

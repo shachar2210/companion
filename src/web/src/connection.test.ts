@@ -75,7 +75,9 @@ function setup({ paired = false, homeScreenFirst = false } = {}) {
     // Live video (M2.2): a decoder that takes everything and shows nothing, so the protocol can be exercised.
     liveEnvironment: {
       supported: () => true,
-      createDecoder: () => ({ state: 'configured', configure() {}, decode() {}, close() {} }),
+      createDecoder: () => ({ state: 'configured', configure() {}, decode() {}, flush: () => Promise.resolve(), close() {} }),
+      setTimeout: () => 0,
+      clearTimeout: () => {},
       now: () => Date.now(),
     },
   })

@@ -946,6 +946,30 @@ try {
             }
           }
         }
+        // A decoder that hands each frame over only when the next comes out (or on flush), as an iPad's did (M2.2).
+        const NativeDecoder = window.VideoDecoder
+        if (NativeDecoder) {
+          window.VideoDecoder = class extends NativeDecoder {
+            constructor(init) {
+              const held = []
+              super({
+                output: (frame) => {
+                  if (!window.__holdOneFrame) return init.output(frame)
+                  held.push(frame)
+                  while (held.length > 1) init.output(held.shift())
+                },
+                error: init.error,
+              })
+              this.held = held
+              this.deliver = init.output
+            }
+            flush() {
+              return super.flush().then(() => {
+                while (this.held.length > 0) this.deliver(this.held.shift())
+              })
+            }
+          }
+        }
         window.__shared = []
         window.__downloads = []
         window.__shareMode = 'share'
@@ -1468,13 +1492,27 @@ try {
         const decodes = await evaluate(`(async () => typeof VideoDecoder === 'function' && (await VideoDecoder.isConfigSupported({ codec: 'avc1.42c01f' })).supported)()`)
         if (!decodes) throw new Error('this Chrome should decode H.264 with WebCodecs (the iPhone does from iOS 16.4)')
         const counts = () => evaluate('({ ...window.__screen })')
+        // The iPad case (owner, 2026-11-22: 720p stuck on "Starting Live…"): a decoder that hands a frame over only when
+        // the next one arrives, and a still desktop (the dry run's display 2), whose only frame is the key frame. The
+        // PC's settle frame (or the page's flush) must still bring the picture.
+        await evaluate('window.__holdOneFrame = true')
         const start = await counts()
         await press(pace('live'))
-        await until(`${canvas}?.style.visibility === 'visible' && document.querySelector('.screen-live-badge') !== null`, 'the first live frame drawn', 15000)
+        try {
+          await until(`${canvas}?.style.visibility === 'visible' && document.querySelector('.screen-live-badge') !== null`, 'the first live frame drawn on a still desktop with a decoder that holds a frame', 15000)
+        } catch (error) {
+          throw new Error(`${error.message} The footer says: ${await evaluate(footerText)}`)
+        }
         if ((await evaluate(`[${canvas}.width, ${canvas}.height].join('x')`)) !== '1280x720') throw new Error(`display 2 (2560 × 1440) at 720p should be 1280 × 720, got ${await evaluate(`[${canvas}.width, ${canvas}.height].join('x')`)}`)
-        // The canvas shows the pattern, not black: the moving square (blue on display 2) crosses the middle row.
+        // The canvas shows the pattern, not black: the still square (blue on display 2) in the middle.
         const bright = await evaluate(`(() => { const c = ${canvas}.getContext('2d'); const d = c.getImageData(0, 360, 1280, 1).data; let best = 0; for (let i = 0; i < d.length; i += 4) best = Math.max(best, d[i + 2]); return best })()`)
-        if (bright < 180) throw new Error(`the live picture should show the test pattern's moving square, brightest blue ${bright}`)
+        if (bright < 180) throw new Error(`the live picture should show the test pattern's square, brightest blue ${bright}`)
+        await sleep(1500)
+        const stillFrames = (await counts()).liveFrames - start.liveFrames
+        if (stillFrames > 4) throw new Error(`a still desktop should send its key frame and one settle frame, not ${stillFrames} frames`)
+        // Display 1 changes all the time: frames keep coming at a real rate (the holding decoder only one frame behind).
+        await press("[...document.querySelectorAll('.screen-displays button')].find((b) => b.textContent.startsWith('1'))")
+        await sleep(1000)
         // Frames keep coming at a real rate, each acknowledged after it was decoded; never more than 3 ahead.
         await sleep(500)
         const a = await counts()
@@ -1518,11 +1556,9 @@ try {
         await touch('touchEnd', [])
         await host.waitFor((o) => /\[dry-run\] [1-9]\d* move\(s\)/.test(o.slice(mark)), 'pointer motion during Live', 5000)
 
-        // 1080p: restarts at the larger size. Display 1: restarts on it.
+        // 1080p: restarts at the larger size; then back to 720p.
         await press("document.querySelector('.screen-quality')")
-        await until(`${canvas}?.width === 1920 && ${canvas}.height === 1080`, 'Live at 1080p (1920 × 1080)', 15000)
-        await press("[...document.querySelectorAll('.screen-displays button')].find((b) => b.textContent.startsWith('1'))")
-        await until(`${canvas}?.width === 1920 && ${canvas}.height === 1080 && ${footerText}.includes('1920 × 1080')`, 'Live of display 1', 15000)
+        await until(`${canvas}?.width === 1920 && ${canvas}.height === 1080 && ${footerText}.includes('1920 × 1080')`, 'Live at 1080p (1920 × 1080)', 15000)
         await press("document.querySelector('.screen-quality')")
         await until(`${canvas}?.width === 1280`, 'back to 720p', 15000)
 
@@ -1548,7 +1584,8 @@ try {
         await sleep(800)
         if ((await counts()).liveFrames !== afterStop) throw new Error('no live frame may arrive after Live stopped')
         if ((await counts()).overlaps !== 0) throw new Error(`still captures overlapped: ${JSON.stringify(await evaluate('({ log: window.__screen.overlapLog, trace: window.__trace })'))}`)
-        pass(`Live: H.264 decoded with WebCodecs and drawn (${fps.toFixed(1)} frames a second in headless Chrome, never more than ${b.maxAhead} ahead of the page), footer "${liveFooter}"; a tap clicked on the live frame at the spot; the touchpad moved the pointer meanwhile; 1080p and display 1 restarted it; Save/Share gave a full 1920 × 1080 screenshot during Live; Still stopped it at once`)
+        await evaluate('window.__holdOneFrame = false')
+        pass(`Live: on a still desktop with a decoder that holds a frame (the iPad case) the picture still showed (${stillFrames} frames: key and settle); H.264 decoded with WebCodecs and drawn (${fps.toFixed(1)} frames a second in headless Chrome, never more than ${b.maxAhead} ahead of the page), footer "${liveFooter}"; a tap clicked on the live frame at the spot; the touchpad moved the pointer meanwhile; 1080p restarted it; Save/Share gave a full 1920 × 1080 screenshot during Live; Still stopped it at once`)
       }
 
       // The layout, with and without the display selector and the touchpad, upright, turned and with less height.

@@ -162,7 +162,7 @@ internal sealed unsafe class Win32LiveStream : ILiveStream
         }
     }
 
-    public LiveNext Next(TimeSpan wait, bool key)
+    public LiveNext Next(TimeSpan wait, bool key, bool repeat = false)
     {
         if (_encoder is null)
         {
@@ -177,7 +177,7 @@ internal sealed unsafe class Win32LiveStream : ILiveStream
         var started = Stopwatch.GetTimestamp();
         if (_duplication is not { } duplication)
         {
-            return CaptureWithGdi(started, key);
+            return CaptureWithGdi(started, key, repeat);
         }
 
         var result = duplication.Acquire((int)Math.Max(0, wait.TotalMilliseconds), (pixels, pitch) =>
@@ -196,14 +196,14 @@ internal sealed unsafe class Win32LiveStream : ILiveStream
         {
             // Duplication hasn't delivered a picture yet (only a pointer move, or nothing): start from one GDI copy, so Live
             // never waits for the screen to change before it shows anything.
-            return CaptureWithGdi(started, key);
+            return CaptureWithGdi(started, key, repeat);
         }
 
-        return Compose(started, result == DesktopDuplication.Result.Image, key);
+        return Compose(started, result == DesktopDuplication.Result.Image, key, repeat);
     }
 
     /// <summary>The GDI fallback: the whole display, scaled while copied (HALFTONE), compared with the previous copy.</summary>
-    private LiveNext CaptureWithGdi(long started, bool key)
+    private LiveNext CaptureWithGdi(long started, bool key, bool repeat)
     {
         var screen = GetDC(0);
         if (screen == 0)
@@ -234,14 +234,14 @@ internal sealed unsafe class Win32LiveStream : ILiveStream
             pixels.CopyTo(_lastGdiFrame);
         }
 
-        return Compose(started, changed, key);
+        return Compose(started, changed, key, repeat);
     }
 
-    private LiveNext Compose(long started, bool contentChanged, bool key)
+    private LiveNext Compose(long started, bool contentChanged, bool key, bool repeat)
     {
         _haveImage |= contentChanged;
         var pointer = PointerState.Now();
-        if (!_haveImage || (!contentChanged && !key && pointer == _drawnPointer))
+        if (!_haveImage || (!contentChanged && !key && !repeat && pointer == _drawnPointer))
         {
             return LiveNext.Of(LiveFrameStatus.NoChange);
         }

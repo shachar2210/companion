@@ -24,6 +24,11 @@ export interface LiveSnapshot {
   decodeMs: number | null
   /** The PC's numbers (live.stats). */
   stats: Extract<HostMessage, { type: 'live.stats' }> | null
+  /** This run: frames received whole, and decoded (shown); what went wrong last; the codec configured. Diagnostics. */
+  received: number
+  decoded: number
+  lastError: string | null
+  codec: string | null
 }
 
 /** What a decoded frame needs to offer: drawn, then closed. */
@@ -34,10 +39,21 @@ export interface DecodedFrame {
   close(): void
 }
 
+export interface LiveDecoderConfig {
+  codec: string
+  description: Uint8Array
+  optimizeForLatency?: boolean
+  hardwareAcceleration?: 'no-preference' | 'prefer-hardware' | 'prefer-software'
+  codedWidth?: number
+  codedHeight?: number
+}
+
 export interface LiveDecoder {
   readonly state: string
-  configure(config: { codec: string; description: Uint8Array; optimizeForLatency: boolean; codedWidth?: number; codedHeight?: number }): void
+  configure(config: LiveDecoderConfig): void
   decode(chunk: { type: 'key' | 'delta'; timestamp: number; data: Uint8Array }): void
+  /** Hands over every frame it holds; afterwards it needs a key frame. */
+  flush(): Promise<void>
   close(): void
 }
 
@@ -47,6 +63,8 @@ export interface LiveEnvironment {
   supported(): boolean
   createDecoder(output: (frame: DecodedFrame) => void, error: (error: unknown) => void): LiveDecoder
   now(): number
+  setTimeout(callback: () => void, ms: number): unknown
+  clearTimeout(handle: unknown): void
 }
 
 const browserEnvironment: LiveEnvironment = {
@@ -59,13 +77,35 @@ const browserEnvironment: LiveEnvironment = {
       },
       configure: (config) => decoder.configure(config as VideoDecoderConfig),
       decode: (chunk) => decoder.decode(new EncodedVideoChunk({ type: chunk.type, timestamp: chunk.timestamp, data: chunk.data })),
+      flush: () => decoder.flush(),
       close: () => {
         if (decoder.state !== 'closed') decoder.close()
       },
     }
   },
   now: () => performance.now(),
+  setTimeout: (callback, ms) => setTimeout(callback, ms),
+  clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
 }
+
+/**
+ * The decoder settings tried in turn when one fails before showing any frame (M2.2: an iPad's decoder stalled at 720p):
+ * low latency first, then the browser's defaults, then software decoding.
+ */
+const DECODER_SETTINGS: readonly Pick<LiveDecoderConfig, 'optimizeForLatency' | 'hardwareAcceleration'>[] = [
+  { optimizeForLatency: true },
+  {},
+  { optimizeForLatency: true, hardwareAcceleration: 'prefer-software' },
+]
+
+/**
+ * A decoded frame that hasn't come out this long after its data went in, with nothing newer arriving, is held by the
+ * decoder (some hand a frame over only when the next arrives): flush it out (the PC's settle frame usually does first).
+ */
+const STALL_MS = 400
+
+/** At most one flush (and so one extra key frame) this often. */
+const FLUSH_SPACING_MS = 5000
 
 const OFF: LiveSnapshot = {
   state: 'off',
@@ -79,6 +119,10 @@ const OFF: LiveSnapshot = {
   fps: null,
   decodeMs: null,
   stats: null,
+  received: 0,
+  decoded: 0,
+  lastError: null,
+  codec: null,
 }
 
 /** The parts of one live frame, as they arrive. */
@@ -95,11 +139,20 @@ export class LiveVideoClient {
   private snapshot: LiveSnapshot = OFF
   private decoder: LiveDecoder | null = null
   private configuredSps: string | null = null
+  /** A configuration had been made when the decoder was last reset (its failure counts against that setting). */
+  private configuredSpsWasSet = false
   private needKey = true
   private keyAsked = false
   private assembly: Assembly | null = null
   private draw: ((frame: DecodedFrame) => void) | null = null
   private readonly arrived = new Map<number, number>()
+  /** Which of DECODER_SETTINGS this run uses, and whether any frame came out since it was configured. */
+  private setting = 0
+  private outputSinceConfigure = false
+  /** Chunks given to the decoder and not yet out; the watchdog's timer. */
+  private awaiting = 0
+  private stallTimer: unknown = null
+  private lastFlushAt = -Infinity
   private readonly drawnAt: number[] = []
   private readonly send: (message: ClientMessage) => void
   private readonly env: LiveEnvironment
@@ -134,6 +187,7 @@ export class LiveVideoClient {
       return
     }
     this.resetDecoder()
+    this.setting = 0
     this.assembly = null
     this.update({ ...OFF, state: 'starting', display, quality })
     this.send({ type: 'live.start', display, quality })
@@ -248,6 +302,7 @@ export class LiveVideoClient {
 
   private decodeFrame(seq: number, key: boolean, annexB: Uint8Array): void {
     if (this.snapshot.state !== 'running') return
+    this.update({ received: this.snapshot.received + 1 })
     const nals = splitAnnexB(annexB)
     if (key) {
       const sps = nals.find((n) => (n[0]! & 0x1f) === 7)
@@ -255,11 +310,16 @@ export class LiveVideoClient {
       const spsKey = sps ? hex(sps) : null
       if (sps && pps && (spsKey !== this.configuredSps || !this.decoder || this.decoder.state === 'closed')) {
         this.ensureDecoder()
+        const codec = codecString(sps)
         try {
-          this.decoder!.configure({ codec: codecString(sps), description: avcDescription(sps, pps), optimizeForLatency: true })
+          // The exact size helps some decoders set up (the PC said it in live.state).
+          const size = this.snapshot.width > 0 ? { codedWidth: this.snapshot.width, codedHeight: this.snapshot.height } : {}
+          this.decoder!.configure({ codec, description: avcDescription(sps, pps), ...size, ...DECODER_SETTINGS[this.setting] })
           this.configuredSps = spsKey
-        } catch {
-          this.failDecoder()
+          this.outputSinceConfigure = false
+          this.update({ codec })
+        } catch (error) {
+          this.failDecoder(error, 'configure')
           return
         }
       }
@@ -279,24 +339,58 @@ export class LiveVideoClient {
     this.arrived.set(seq, this.env.now())
     try {
       this.decoder.decode({ type: key ? 'key' : 'delta', timestamp: seq * 1000, data: toAvcc(slices) })
-    } catch {
+      this.awaiting++
+      this.armStallCheck()
+    } catch (error) {
       this.arrived.delete(seq)
-      this.failDecoder()
+      this.failDecoder(error, 'decode')
     }
+  }
+
+  /** If the decoder sits on a frame (nothing newer arriving), flush it out, then go on from a key frame. */
+  private armStallCheck(): void {
+    if (this.stallTimer !== null) this.env.clearTimeout(this.stallTimer)
+    this.stallTimer = this.env.setTimeout(() => {
+      this.stallTimer = null
+      const decoder = this.decoder
+      if (!decoder || decoder.state !== 'configured' || this.awaiting === 0 || this.snapshot.state !== 'running') return
+      // One held frame after a picture already showed is the PC's settle frame (the same picture): harmless. Flush
+      // only when nothing has shown yet, or more is held; and seldom, since a key frame must follow.
+      if (this.snapshot.shownSeq !== null && this.awaiting < 2) return
+      const now = this.env.now()
+      if (now - this.lastFlushAt < FLUSH_SPACING_MS) return
+      this.lastFlushAt = now
+      decoder.flush().then(
+        () => {
+          if (this.decoder !== decoder) return
+          // After a flush a decoder takes only a key frame next.
+          this.needKey = true
+          this.keyAsked = false
+          this.requestKeyFrame()
+        },
+        () => {},
+      )
+    }, STALL_MS)
   }
 
   private ensureDecoder(): void {
     if (this.decoder && this.decoder.state !== 'closed') return
     this.decoder = this.env.createDecoder(
       (frame) => this.onDecoded(frame),
-      () => this.failDecoder(),
+      (error) => this.failDecoder(error, 'decoder'),
     )
   }
 
   private onDecoded(frame: DecodedFrame): void {
     const seq = Math.round(frame.timestamp / 1000)
+    this.awaiting = Math.max(0, this.awaiting - 1)
+    this.outputSinceConfigure = true
+    let drawError: string | null = null
     try {
       if (this.snapshot.state === 'running') this.draw?.(frame)
+    } catch (error) {
+      // Drawing failed: say so, but keep the stream going (acknowledged), so the PC doesn't stall behind it.
+      drawError = describe(error, 'draw')
     } finally {
       frame.close()
     }
@@ -308,16 +402,42 @@ export class LiveVideoClient {
     while (this.drawnAt.length > 0 && now - this.drawnAt[0]! > 1000) this.drawnAt.shift()
     const fps = this.drawnAt.length >= 2 ? ((this.drawnAt.length - 1) * 1000) / Math.max(1, now - this.drawnAt[0]!) : null
     this.send({ type: 'live.ack', seq })
-    this.update({ shownSeq: seq, fps: fps === null ? this.snapshot.fps : Math.round(fps * 10) / 10, decodeMs: arrived === undefined ? this.snapshot.decodeMs : Math.round(now - arrived) })
+    this.update({
+      shownSeq: seq,
+      decoded: this.snapshot.decoded + 1,
+      fps: fps === null ? this.snapshot.fps : Math.round(fps * 10) / 10,
+      decodeMs: arrived === undefined ? this.snapshot.decodeMs : Math.round(now - arrived),
+      ...(drawError !== null && { lastError: drawError }),
+    })
   }
 
-  /** The decoder failed (corrupt data, a reset by the browser): a new one from the next key frame. */
-  private failDecoder(): void {
+  /**
+   * The decoder failed (corrupt data, a reset by the browser, a setting it can't take): a new one from the next key
+   * frame. A failure before any frame came out moves on to the next decoder setting; when none is left, Live stops
+   * and says why, rather than trying forever.
+   */
+  private failDecoder(error?: unknown, where = 'decoder'): void {
+    const message = error === undefined ? null : describe(error, where)
+    const neverShown = !this.outputSinceConfigure
     this.resetDecoder()
+    if (message) this.update({ lastError: message })
+    if (neverShown && this.configuredSpsWasSet) {
+      this.setting++
+      if (this.setting >= DECODER_SETTINGS.length) {
+        this.stop('decoder')
+        this.update({ state: 'stopped', reason: 'decoder', lastError: message ?? this.snapshot.lastError })
+        return
+      }
+    }
+    this.configuredSpsWasSet = false
     this.requestKeyFrame()
   }
 
   private resetDecoder(): void {
+    if (this.stallTimer !== null) this.env.clearTimeout(this.stallTimer)
+    this.stallTimer = null
+    this.awaiting = 0
+    this.configuredSpsWasSet = this.configuredSps !== null
     this.decoder?.close()
     this.decoder = null
     this.configuredSps = null
@@ -380,6 +500,12 @@ export function avcDescription(sps: Uint8Array, pps: Uint8Array): Uint8Array {
 /** 'avc1.PPCCLL' from the SPS: profile, constraint flags, level. */
 export function codecString(sps: Uint8Array): string {
   return `avc1.${[sps[1]!, sps[2]!, sps[3]!].map((b) => b.toString(16).padStart(2, '0')).join('')}`
+}
+
+/** An error in a few words for the footer: where, its name and message (never data). */
+function describe(error: unknown, where: string): string {
+  const text = error instanceof Error ? `${error.name}: ${error.message}` : String(error)
+  return `${where}: ${text}`.slice(0, 160)
 }
 
 function hex(bytes: Uint8Array): string {
