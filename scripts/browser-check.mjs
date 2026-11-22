@@ -1530,6 +1530,31 @@ try {
         if (!/^Live · \d+ fps · 1280 × 720/.test(liveFooter)) throw new Error(`the footer should say Live and its rate: ${liveFooter}`)
         await screenshot('14p-screen-preview-live.png')
 
+        // Quality over time (owner's iPad, 2026-11-22: sharp at first, blocky after a few seconds). The dry run's display 1
+        // switches its whole layout every 5 s, as switching windows does; afterwards the moving square keeps repainting
+        // its band of the grid while the top band is left alone. Once a coarse encoder would code those repaints at its
+        // worst quantizer: the band's grid lines would blur against the top's. Measured on the canvas, as decoded.
+        const sharpness = `(() => {
+          const c = ${canvas}.getContext('2d'); const W = ${canvas}.width
+          const band = c.getImageData(0, 330, W, 60).data, top = c.getImageData(0, 90, W, 60).data
+          const square = []
+          for (let x = 0; x < W; x++) for (let y = 0; y < 60; y += 6) { const i = (y * W + x) * 4; if (band[i + 1] > 190 && band[i] < 120) { square.push(x); break } }
+          const near = (x) => square.some((s) => Math.abs(s - x) < 140)
+          const edges = (d) => { let sum = 0, n = 0; for (let y = 0; y < 60; y++) for (let x = 1; x < W; x++) { if (near(x)) continue; const i = (y * W + x) * 4, j = i - 4; sum += Math.abs((d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11) - (d[j] * 0.3 + d[j + 1] * 0.59 + d[j + 2] * 0.11)); n++ } return sum / Math.max(1, n) }
+          return { band: edges(band), top: edges(top) }
+        })()`
+        const ratios = []
+        const samples = []
+        for (let i = 0; i < 8; i++) {
+          await sleep(1000)
+          const s = await evaluate(sharpness)
+          ratios.push(s.band / Math.max(0.01, s.top))
+          samples.push(`${s.band.toFixed(1)}/${s.top.toFixed(1)}`)
+        }
+        await screenshot('14q-screen-preview-live-after-8s.png')
+        const worst = Math.min(...ratios)
+        if (worst < 0.8) throw new Error(`the picture lost sharpness over time where it was repainted: band/top edge ratios ${ratios.map((r) => r.toFixed(2)).join(', ')}`)
+
         // A tap on the live picture clicks there (naming the live frame).
         const box = await evaluate(`(() => { const r = ${canvas}.getBoundingClientRect(); return { left: r.left, top: r.top, width: r.width, height: r.height } })()`)
         const at = { x: box.left + box.width * 0.25, y: box.top + box.height * 0.5 }
@@ -1585,7 +1610,7 @@ try {
         if ((await counts()).liveFrames !== afterStop) throw new Error('no live frame may arrive after Live stopped')
         if ((await counts()).overlaps !== 0) throw new Error(`still captures overlapped: ${JSON.stringify(await evaluate('({ log: window.__screen.overlapLog, trace: window.__trace })'))}`)
         await evaluate('window.__holdOneFrame = false')
-        pass(`Live: on a still desktop with a decoder that holds a frame (the iPad case) the picture still showed (${stillFrames} frames: key and settle); H.264 decoded with WebCodecs and drawn (${fps.toFixed(1)} frames a second in headless Chrome, never more than ${b.maxAhead} ahead of the page), footer "${liveFooter}"; a tap clicked on the live frame at the spot; the touchpad moved the pointer meanwhile; 1080p restarted it; Save/Share gave a full 1920 × 1080 screenshot during Live; Still stopped it at once`)
+        pass(`Live: on a still desktop with a decoder that holds a frame (the iPad case) the picture still showed (${stillFrames} frames: key and settle); H.264 decoded with WebCodecs and drawn (${fps.toFixed(1)} frames a second in headless Chrome, never more than ${b.maxAhead} ahead of the page), footer "${liveFooter}"; sharpness held for 8 s across layout switches (worst band/top ratio ${worst.toFixed(2)}; edges ${samples.join(' ')}); a tap clicked on the live frame at the spot; the touchpad moved the pointer meanwhile; 1080p restarted it; Save/Share gave a full 1920 × 1080 screenshot during Live; Still stopped it at once`)
       }
 
       // The layout, with and without the display selector and the touchpad, upright, turned and with less height.

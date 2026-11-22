@@ -41,7 +41,11 @@ public static class LiveProtocol
     /// <summary>The largest picture of each quality (the display's shape is kept inside it).</summary>
     public static (int Width, int Height) Box(LiveQuality quality) => quality == LiveQuality.Hd1080 ? (1920, 1080) : (1280, 720);
 
-    /// <summary>The bit rate each quality aims at (H.264, screen content).</summary>
+    /// <summary>
+    /// A nominal bit rate per quality: what a hardware encoder (experimental, CBR) aims at. Windows' software encoder,
+    /// what Live uses, codes at constant quality instead (about QP 25: docs/screen-preview.md §17), so its rate follows
+    /// the content.
+    /// </summary>
     public static int Bitrate(LiveQuality quality) => quality == LiveQuality.Hd1080 ? 8_000_000 : 4_000_000;
 
     /// <summary>

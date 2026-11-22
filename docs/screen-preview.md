@@ -672,3 +672,53 @@ decoder error. If 720p still fails on the iPad, that line says why.
 and a still desktop (the dry run's display 2, which changes only once): the picture shows from the key frame and the
 settle frame alone (2 frames sent), and the moving display runs at 30 frames a second one frame behind. Unit tests cover
 the flush, the settings fallback, the final stop, draw errors and the counters; `LiveSessionTests` the settle frame.
+
+## 17. Found on the iPad: Live's picture grew blocky after a few seconds (M2.2)
+
+**Report (owner, 2026-11-22, with a screen recording):** at 720p and 1080p alike, Live started sharp and became
+blurry and blocky over several seconds (icons, text, detailed backgrounds); switching 720p ↔ 1080p restored it, for a
+few seconds. Live kept running.
+
+**Investigated first (synthetic content only, nothing from the real screen):** the real encoder fed desktop-like frames
+in real time (fine strokes, a moving pointer-sized square, a large change, a still screen, a requested key frame,
+video-like motion), each slice's quantizer (QP) read from the bitstream:
+
+| Frames | Before the fix (peak-constrained VBR) |
+|---|---|
+| key frame, small changes | QP 26 to 27 |
+| a large change (a new "window", 260 KB) | QP 27 |
+| the next frames | QP 30, 33, 36, 39, 42, 45 … **51** (the coarsest H.264 has) |
+| 5 s of a mostly still screen | **still 51**: it never came back down |
+| a key frame asked for mid-session | **QP 51**: 28 KB instead of 211 KB, as coarse as the rest |
+| video-like motion | QP 51 within 20 frames, about 0.1 Mbit/s |
+
+So **the PC sent the degraded frames**: Windows' encoder, in its bit-rate modes, paid for any large change by raising
+the quantizer to the maximum and stayed there while the screen was quiet; everything repainted afterwards (the pointer's
+trail, icons, text, a playing video) came back coarse, more of the screen with every second. Switching quality made a
+**new encoder** (a new Live run: the PC disposes the stream and the encoder and opens new ones; the phone resets its
+decoder for the new size) whose rate control started over at QP 26: hence the few sharp seconds. A key frame alone
+(Refresh) didn't help: same encoder, same QP 51. The iPad's decoder, its flush and the settle frame (§16) were not
+involved: Chrome decoded the same decay from the same bitstream.
+
+**Fix:** the software encoder now codes at **constant quality** (`CODECAPI_AVEncCommonRateControlMode` Quality,
+`CODECAPI_AVEncCommonQuality` 68 ≈ QP 25: the look of the first sharp frames), for every frame of the session, key
+frames included. Options measured on the same content:
+
+| Option | QP over the session | 720p / 1080p, video-like motion |
+|---|---|---|
+| Bit-rate modes (before) | 26 → 51 and stuck | 0.1 / 0.2 Mbit/s (all at QP 51) |
+| Bit-rate + a QP cap of 28 | 28 after any large change | 27 / 60 Mbit/s after the change (110 KB frames: unusable) |
+| **Constant quality 68 (chosen)** | **25, always** | **4 / 8 to 10 Mbit/s** on deliberately hard synthetic motion |
+| Constant quality 60 | 27, always | 2 / 3 to 5 Mbit/s |
+| Fixed QP (`CODECAPI_AVEncVideoEncodeQP`) | not accepted (E_INVALIDARG) | |
+
+The bit rate now follows the content: a still screen sends almost nothing, a large change one big frame (about 200 to
+300 KB at 720p, 500 to 600 KB at 1080p), a playing video a few Mbit/s. When the Wi-Fi can't carry it, the flow control
+(at most 3 frames in flight) lowers the frame rate, never the quality.
+
+**Tests:** `LiveQualityTests` reads every slice's QP from the encoder at 720p and 1080p over 5 s paced in real time
+(changes, a large change, a still screen, a requested key frame, motion) and requires 20 to 28 and a spread of 2 at
+most; with the old setting it fails (QP 51). Opt-in: two minutes at each quality (QP 25 throughout; 1.4 and 3.2 Mbit/s
+on average with a large change every 5 s and bursts of motion). The browser check compares, on the decoded canvas, a
+band of fixed text that the moving square keeps uncovering with one left alone, across the dry run's layout switches
+every 5 s: 0.97 to 1.00 now; 0.73 to 0.78 and falling with the old setting.

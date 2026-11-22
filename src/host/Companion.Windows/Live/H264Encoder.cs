@@ -19,6 +19,9 @@ namespace Companion.Windows.Live;
 internal sealed unsafe class H264Encoder : IDisposable
 {
     private const long FrameDuration = 10_000_000 / 30;
+
+    /// <summary>CODECAPI_AVEncCommonQuality for the software encoder: 68 is about QP 25 (70: 24, 60: 27, measured).</summary>
+    internal const uint Quality = 68;
     private static readonly TimeSpan EventWait = TimeSpan.FromMilliseconds(250);
 
     private readonly int _width;
@@ -39,6 +42,10 @@ internal sealed unsafe class H264Encoder : IDisposable
     private bool _providesSamples;
     private uint _outputSize;
     private int _needInput;
+    private IReadOnlyList<(Guid Key, uint Value)>? _tuning;
+
+    /// <summary>The last tuning values' results (HRESULTs), for diagnostics and tests.</summary>
+    internal List<int> TuningResults { get; } = [];
     private long _lastStamp;
     private bool _started;
     private Thread? _pump;
@@ -76,7 +83,7 @@ internal sealed unsafe class H264Encoder : IDisposable
     /// <paramref name="preferHardware"/> (each one tried with a test frame), then software. Media Foundation must be
     /// started on this thread (<see cref="MediaFoundationScope"/>).
     /// </summary>
-    public static H264Encoder Create(int width, int height, int bitrate, bool preferHardware = false)
+    public static H264Encoder Create(int width, int height, int bitrate, bool preferHardware = false, IReadOnlyList<(Guid Key, uint Value)>? tuning = null)
     {
         if (preferHardware)
         {
@@ -86,6 +93,7 @@ internal sealed unsafe class H264Encoder : IDisposable
                 try
                 {
                     encoder = new H264Encoder(transform, width, height, isAsync: true, $"{name} (hardware)");
+                    encoder._tuning = tuning;
                     encoder.Configure(bitrate);
                     // A hardware encoder that can't encode is no use: one test frame, whose output is dropped here.
                     encoder.Encode(new byte[encoder.FrameBytes], key: true);
@@ -103,6 +111,7 @@ internal sealed unsafe class H264Encoder : IDisposable
         var fallback = new H264Encoder(software, width, height, isAsync: false, "Windows H.264 encoder (software)");
         try
         {
+            fallback._tuning = tuning;
             fallback.Configure(bitrate);
             return fallback;
         }
@@ -326,12 +335,30 @@ internal sealed unsafe class H264Encoder : IDisposable
 
         // Each is a request: an encoder that doesn't support one keeps its default.
         MF.SetCodecValue(_codecApi, MF.LowLatencyMode, MF.Variant.OfBool(true));
-        // Peak-constrained VBR: small frames when little changes, the mean rate when much does.
-        MF.SetCodecValue(_codecApi, MF.RateControlMode, MF.Variant.OfUInt(_async ? 0u : 1u));
+        // Constant quality (software): every frame at the same quantizer, about QP 25, for the whole session. Windows'
+        // encoder in its bit-rate modes paid for every large change (another window, a scene cut) by raising QP to 51,
+        // the coarsest, and never came back down on a mostly still screen: the picture grew blocky over seconds and
+        // even a requested key frame came out at QP 51 (docs/screen-preview.md §17). The bit rate now follows the
+        // content (small for still screens, a few Mbit/s for video), and the flow control drops frames, never quality,
+        // when the network can't keep up. Hardware encoders (experimental) keep CBR.
+        MF.SetCodecValue(_codecApi, MF.RateControlMode, MF.Variant.OfUInt(_async ? 0u : 3u));
+        if (!_async)
+        {
+            MF.SetCodecValue(_codecApi, MF.CommonQuality, MF.Variant.OfUInt(Quality));
+        }
+
         MF.SetCodecValue(_codecApi, MF.MeanBitRate, MF.Variant.OfUInt((uint)bitrate));
         MF.SetCodecValue(_codecApi, MF.BPictureCount, MF.Variant.OfUInt(0));
         MF.SetCodecValue(_codecApi, MF.GopSize, MF.Variant.OfUInt(30 * 60)); // Key frames when asked for, else once a minute.
         MF.SetCodecValue(_codecApi, MF.QualityVsSpeed, MF.Variant.OfUInt(33)); // Toward speed.
+        if (_tuning is not null)
+        {
+            TuningResults.Clear();
+            foreach (var (key, value) in _tuning)
+            {
+                TuningResults.Add(MF.SetCodecValue(_codecApi, key, MF.Variant.OfUInt(value)));
+            }
+        }
     }
 
     private nint MediaType(in Guid subtype)

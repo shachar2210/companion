@@ -111,6 +111,7 @@ internal static unsafe class MF
     public static readonly Guid ForceKeyFrame = new("398c1b98-8353-475a-9ef2-8f265d260345");
     public static readonly Guid BPictureCount = new("8d390aac-dc5c-4200-b57f-814d04babab2");
     public static readonly Guid QualityVsSpeed = new("98332df8-03cd-476b-89fa-3f9e442dec9f");
+    public static readonly Guid CommonQuality = new("fcbf57a3-7ea5-4b0c-9644-69b40c39c391"); // CODECAPI_AVEncCommonQuality
 
     [DllImport("mfplat.dll")]
     public static extern int MFStartup(uint version, uint flags);

@@ -104,33 +104,71 @@ internal sealed class DryRunLiveVideo : ILiveVideo
         /// <summary>A dark grid, a bright frame at the edges, and a square (sweeping across on display 1, still on display 2).</summary>
         private void Draw(int frame)
         {
-            Array.Fill(_pixels, 0xFF111318u);
+            // Display 1 switches its whole layout every 5 s (as switching windows does): background and grid move.
+            var layout = Display == 0 ? frame / 150 % 2 : 0;
+            Array.Fill(_pixels, layout == 0 ? 0xFF111318u : 0xFF1A1512u);
             var step = Math.Max(20, Width / 24);
+            var offset = layout * (step / 2);
             for (var y = 0; y < Height; y++)
             {
                 var row = y * Width;
-                for (var x = 0; x < Width; x += step)
+                for (var x = offset; x < Width; x += step)
                 {
-                    _pixels[row + x] = 0xFF2A2E37u;
+                    _pixels[row + x] = 0xFFB0B4BCu;
                 }
 
-                if (y % step == 0)
+                if ((y + offset) % step == 0)
                 {
-                    Array.Fill(_pixels, 0xFF2A2E37u, row, Width);
+                    Array.Fill(_pixels, 0xFFB0B4BCu, row, Width);
                 }
             }
+
+            // A "document" (fine text-like strokes) between the grid's top and the square's path: on display 1 it is redrawn
+            // in another place at each layout switch, a large, detailed change like a new window (expensive to encode).
+            for (var y = Height * 2 / 9; y < Height * 5 / 12; y++)
+            {
+                var row = y * Width;
+                for (var x = 0; x < Width; x++)
+                {
+                    if ((((x / 3) + (y / 7) + (layout * 2)) % 5) == 0 && (y % 12) < 9)
+                    {
+                        _pixels[row + x] = 0xFFE6E6E6u;
+                    }
+                }
+            }
+
+            // Fixed, non-repeating "text" in two bands: the top one (left alone) and the moving square's path (repainted as the
+            // square uncovers it). Unlike the grid, an encoder can't copy it from elsewhere: uncovered text must be coded
+            // again, at whatever quality the encoder is at by then (the browser check compares the two bands).
+            var size = Height / 8;
+            Texture(Height / 8, (Height / 8) + (Height / 12));
+            Texture((Height / 2) - (size / 2), (Height / 2) + (size / 2));
 
             for (var x = 0; x < Width; x++)
             {
                 _pixels[x] = _pixels[((Height - 1) * Width) + x] = 0xFF2CB67Du;
             }
 
-            var size = Height / 8;
             var left = Display == 0 ? (frame * 8) % Math.Max(1, Width - size) : (Width / 2) - (size / 2);
             var top = (Height / 2) - (size / 2);
             for (var y = top; y < top + size; y++)
             {
                 Array.Fill(_pixels, Display == 0 ? 0xFF3CD07Fu : 0xFF5B8CFFu, (y * Width) + left, size);
+            }
+        }
+
+        private void Texture(int fromRow, int toRow)
+        {
+            for (var y = fromRow; y < toRow; y++)
+            {
+                for (var x = 0; x < Width; x++)
+                {
+                    var hash = (uint)((x * 73856093) ^ (y * 19349663) ^ ((x / 4) * 83492791));
+                    if (((hash >> 7) & 0xFF) < 46)
+                    {
+                        _pixels[(y * Width) + x] = 0xFFE6E6E6u;
+                    }
+                }
             }
         }
 
