@@ -37,6 +37,7 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel
     private readonly HostClock _clock;
     private readonly HostStallMonitor _stalls;
     private readonly SemaphoreSlim _sendLock = new(1, 1);
+    private readonly SemaphoreSlim _binarySequence = new(1, 1); // M2.2: a picture's or a live frame's parts, never mixed.
     private readonly CancellationTokenSource _receiveDeadline = new();
     private readonly MessageGate _messageGate;
     private readonly TransferSession _transfers;
@@ -302,7 +303,8 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel
             case (Phase.Active, ClipboardGetMessage get):
                 await _transfers.OnClipboardGetAsync(get);
                 break;
-            case (Phase.Active, ScreenOpenMessage or ScreenCaptureMessage or ScreenCloseMessage or ScreenPointMessage) when _screen is null:
+            case (Phase.Active, ScreenOpenMessage or ScreenCaptureMessage or ScreenCloseMessage or ScreenPointMessage
+                or LiveStartMessage or LiveStopMessage or LiveAckMessage or LiveKeyMessage) when _screen is null:
                 // Never granted without a screen source; a backstop only.
                 RequestClose(CloseCodes.FeatureUnavailable, "this feature is not available on this connection");
                 return;
@@ -317,6 +319,18 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel
                 break;
             case (Phase.Active, ScreenPointMessage point):
                 await PointAsync(point);
+                break;
+            case (Phase.Active, LiveStartMessage start):
+                await _screen!.OnLiveStartAsync(start); // Returns at once: the stream runs on a thread of its own.
+                break;
+            case (Phase.Active, LiveStopMessage):
+                await _screen!.OnLiveStopAsync();
+                break;
+            case (Phase.Active, LiveAckMessage ack):
+                _screen!.OnLiveAck(ack);
+                break;
+            case (Phase.Active, LiveKeyMessage):
+                _screen!.OnLiveKey();
                 break;
             default:
                 RequestClose(CloseCodes.ProtocolError, "unexpected message in this state");
@@ -353,6 +367,16 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel
     Task IScreenChannel.SendPartAsync(ReadOnlyMemory<byte> part) => SendPayloadAsync(part, WebSocketMessageType.Binary);
 
     Task IScreenChannel.SendRefusedAsync(ScreenRefusedMessage refused) => SendAsync(refused, Json.ScreenRefusedMessage);
+
+    Task IScreenChannel.EnterBinaryAsync() => _binarySequence.WaitAsync();
+
+    void IScreenChannel.ExitBinary() => _binarySequence.Release();
+
+    Task IScreenChannel.SendLiveStateAsync(LiveStateMessage state) => SendAsync(state, Json.LiveStateMessage);
+
+    Task IScreenChannel.SendLiveFrameAsync(LiveFrameMessage frame) => SendAsync(frame, Json.LiveFrameMessage);
+
+    Task IScreenChannel.SendLiveStatsAsync(LiveStatsMessage stats) => SendAsync(stats, Json.LiveStatsMessage);
 
     /// <summary>
     /// Applies input in arrival order on the receive loop, keyboard included, so keys, text and clicks
@@ -452,7 +476,7 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel
             lease = _lease!;
         }
 
-        var error = _screen!.Point(point, lease.MoveTo);
+        var error = _screen!.Point(point, lease.MoveTo, lease.ClickAt);
         if (error is null)
         {
             await SendAsync(new ScreenPointedMessage(point.Id), Json.ScreenPointedMessage);

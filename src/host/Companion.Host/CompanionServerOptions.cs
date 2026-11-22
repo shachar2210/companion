@@ -94,6 +94,9 @@ public sealed record CompanionServerOptions
     /// </summary>
     public IScreenCapture? ScreenCapture { get; init; }
 
+    /// <summary>Live video (M2.2): the desktop or the dry run's pattern; null: no Live (pictures only).</summary>
+    public ILiveVideo? LiveVideo { get; init; }
+
     /// <summary>The owner's Screen Preview switch (off by default); null keeps Screen Preview off.</summary>
     public ScreenAccess? ScreenAccess { get; init; }
 

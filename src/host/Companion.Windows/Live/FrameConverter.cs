@@ -39,6 +39,16 @@ internal static unsafe class FrameConverter
         ParallelRows(h / 2, (from, to) => Nv12Rows((byte*)source, w, h, (byte*)target, from, to));
     }
 
+    /// <summary>The same, for managed buffers (the dry run's pattern).</summary>
+    public static void ToNv12(ReadOnlySpan<uint> bgra, int w, int h, Span<byte> nv12)
+    {
+        fixed (uint* source = bgra)
+        fixed (byte* target = nv12)
+        {
+            ToNv12((byte*)source, w, h, target);
+        }
+    }
+
     private static void ParallelRows(int rows, Action<int, int> work)
     {
         var band = (rows + Bands - 1) / Bands;

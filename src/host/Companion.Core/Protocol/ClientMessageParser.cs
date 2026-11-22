@@ -55,6 +55,35 @@ public static class ClientMessageParser
         ["full"] = ScreenQuality.Full,
     };
 
+    private static readonly Dictionary<string, LiveQuality> LiveQualities = new(StringComparer.Ordinal)
+    {
+        ["720p"] = LiveQuality.Hd720,
+        ["1080p"] = LiveQuality.Hd1080,
+    };
+
+    private static readonly Dictionary<string, PointAction> PointActions = new(StringComparer.Ordinal)
+    {
+        ["move"] = PointAction.Move,
+        ["click"] = PointAction.Click,
+    };
+
+    /// <summary>screen.point: exactly one of 'frame' (a still picture) and 'live' (a live frame); 'action' optional.</summary>
+    private static ScreenPointMessage ScreenPoint(FieldReader fields)
+    {
+        if (fields.Has("frame") == fields.Has("live"))
+        {
+            fields.Reject("exactly one of 'frame' and 'live' is required");
+        }
+
+        var id = fields.Integer("id", 1, ScreenProtocol.MaxCaptureId);
+        int? frame = fields.Has("frame") ? fields.Integer("frame", 1, ScreenProtocol.MaxCaptureId) : null;
+        int? live = fields.Has("live") ? fields.Integer("live", 1, int.MaxValue) : null;
+        var x = fields.Fraction("x");
+        var y = fields.Fraction("y");
+        var action = fields.Has("action") ? fields.Choice("action", PointActions) : PointAction.Move;
+        return new ScreenPointMessage(id, frame, live, x, y, action);
+    }
+
     private static readonly Dictionary<string, TransferDelivery> Deliveries = new(StringComparer.Ordinal)
     {
         ["clipboard"] = TransferDelivery.Clipboard,
@@ -132,11 +161,13 @@ public static class ClientMessageParser
                     fields.OptionalInteger("display", 0, 0, ScreenProtocol.MaxDisplays - 1),
                     fields.Has("quality") ? fields.Choice("quality", Qualities) : ScreenQuality.Preview),
                 "screen.close" => new ScreenCloseMessage(),
-                "screen.point" => new ScreenPointMessage(
-                    fields.Integer("id", 1, ScreenProtocol.MaxCaptureId),
-                    fields.Integer("frame", 1, ScreenProtocol.MaxCaptureId),
-                    fields.Fraction("x"),
-                    fields.Fraction("y")),
+                "screen.point" => ScreenPoint(fields),
+                "live.start" => new LiveStartMessage(
+                    fields.OptionalInteger("display", 0, 0, ScreenProtocol.MaxDisplays - 1),
+                    fields.Has("quality") ? fields.Choice("quality", LiveQualities) : LiveQuality.Hd720),
+                "live.stop" => new LiveStopMessage(),
+                "live.ack" => new LiveAckMessage(fields.Integer("seq", 1, int.MaxValue)),
+                "live.key" => new LiveKeyMessage(),
                 _ => null,
             };
 

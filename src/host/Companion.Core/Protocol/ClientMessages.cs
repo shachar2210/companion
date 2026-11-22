@@ -190,11 +190,37 @@ public sealed record ScreenCaptureMessage(int Id, int Display, ScreenQuality Qua
 /// <summary>M2.1: the phone closed Screen Preview (<c>screen.close</c>); a picture still on its way is stopped.</summary>
 public sealed record ScreenCloseMessage : ClientMessage;
 
+/// <summary>What a tap on the picture does (<c>screen.point</c> <c>action</c>).</summary>
+public enum PointAction
+{
+    /// <summary>Only moves the pointer there (a long press: hover).</summary>
+    Move,
+
+    /// <summary>Moves the pointer there and clicks the left button (a tap).</summary>
+    Click,
+}
+
 /// <summary>
-/// M2.1: put the PC's pointer where the owner tapped picture <paramref name="Frame"/> (<c>screen.point</c>): at
-/// (<paramref name="X"/>, <paramref name="Y"/>), fractions of the picture's width and height in [0, 1). Never clicks.
-/// The host checks the picture itself (sent whole by this session, fresh, the display unchanged, not locked) and maps the
-/// point to the display as it was captured. <paramref name="Id"/> is the phone's own counter, echoed in the answer
-/// (<c>screen.pointed</c> or <c>screen.point_refused</c>).
+/// M2.1/M2.2: act where the owner tapped a picture (<c>screen.point</c>): at (<paramref name="X"/>, <paramref name="Y"/>),
+/// fractions of the picture's width and height in [0, 1). The picture is either a still one (<paramref name="Frame"/>, a
+/// <c>screen.frame</c> id) or a Live frame (<paramref name="Live"/>, a <c>live.frame</c> seq): exactly one. The host
+/// checks the picture itself (sent by this session, fresh, the display unchanged, not locked; for a click also the window
+/// under the point unchanged) and maps the point to the display as it was captured. <paramref name="Id"/> is the phone's
+/// own counter, echoed in the answer (<c>screen.pointed</c> or <c>screen.point_refused</c>).
 /// </summary>
-public sealed record ScreenPointMessage(int Id, int Frame, double X, double Y) : ClientMessage;
+public sealed record ScreenPointMessage(int Id, int? Frame, int? Live, double X, double Y, PointAction Action = PointAction.Move) : ClientMessage;
+
+/// <summary>
+/// M2.2: start Live video of display <paramref name="Display"/> at <paramref name="Quality"/> (<c>live.start</c>), only
+/// while the preview is open and the owner allows it. Starting again changes the display or quality.
+/// </summary>
+public sealed record LiveStartMessage(int Display, LiveQuality Quality) : ClientMessage;
+
+/// <summary>M2.2: stop Live video (<c>live.stop</c>). Closing the preview or the session stops it too.</summary>
+public sealed record LiveStopMessage : ClientMessage;
+
+/// <summary>M2.2: the phone decoded every live frame up to <paramref name="Seq"/> (<c>live.ack</c>): the PC's flow control.</summary>
+public sealed record LiveAckMessage(int Seq) : ClientMessage;
+
+/// <summary>M2.2: the phone needs a key frame (<c>live.key</c>): its decoder started over or lost its place.</summary>
+public sealed record LiveKeyMessage : ClientMessage;

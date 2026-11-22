@@ -73,6 +73,18 @@ public sealed class ScreenPreviewSessionTests
             Interlocked.Increment(ref _sent);
         }
 
+        public Task EnterBinaryAsync() => Task.CompletedTask;
+
+        public void ExitBinary()
+        {
+        }
+
+        public Task SendLiveStateAsync(LiveStateMessage state) => Task.CompletedTask;
+
+        public Task SendLiveFrameAsync(LiveFrameMessage frame) => Task.CompletedTask;
+
+        public Task SendLiveStatsAsync(LiveStatsMessage stats) => Task.CompletedTask;
+
         public Task SendRefusedAsync(ScreenRefusedMessage refused)
         {
             lock (Refusals)

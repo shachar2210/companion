@@ -19,9 +19,10 @@ public sealed class ScreenPreviewService : IDisposable
     private readonly Lock _gate = new();
     private readonly List<ScreenPreviewSession> _sessions = [];
 
-    public ScreenPreviewService(IScreenCapture capture, ScreenAccess access, Func<ScreenQuality, ScreenCaptureLimits>? limits = null, TimeProvider? time = null)
+    public ScreenPreviewService(IScreenCapture capture, ScreenAccess access, Func<ScreenQuality, ScreenCaptureLimits>? limits = null, TimeProvider? time = null, ILiveVideo? live = null)
     {
         Capture = capture;
+        Live = live;
         Access = access;
         Limits = limits ?? ScreenCaptureLimits.For;
         Time = time ?? TimeProvider.System;
@@ -41,6 +42,12 @@ public sealed class ScreenPreviewService : IDisposable
 
     /// <summary>This PC's clock for the pictures' ages (pointing from the picture: <see cref="ScreenProtocol.MaxPointAge"/>).</summary>
     public TimeProvider Time { get; }
+
+    /// <summary>Live video (M2.2): the desktop, the dry run's pattern, or null where the host has none.</summary>
+    public ILiveVideo? Live { get; }
+
+    /// <summary>One live stream at a time on this PC, whoever asks (one desktop duplication, one encoder).</summary>
+    internal SemaphoreSlim LiveLock { get; } = new(1, 1);
 
     /// <summary>One capture at a time on this PC, whoever asks.</summary>
     internal SemaphoreSlim CaptureLock { get; } = new(1, 1);
@@ -96,6 +103,7 @@ public sealed class ScreenPreviewService : IDisposable
     {
         Access.Changed -= OnAccessChanged;
         CaptureLock.Dispose();
+        LiveLock.Dispose();
     }
 }
 
@@ -110,6 +118,21 @@ internal interface IScreenChannel
     Task SendPartAsync(ReadOnlyMemory<byte> part);
 
     Task SendRefusedAsync(ScreenRefusedMessage refused);
+
+    /// <summary>
+    /// Waits for the connection's binary sequence: a still picture's parts and a live frame's parts never interleave (text
+    /// messages may pass between parts). Paired with <see cref="ExitBinary"/>.
+    /// </summary>
+    Task EnterBinaryAsync();
+
+    void ExitBinary();
+
+    Task SendLiveStateAsync(LiveStateMessage state);
+
+    /// <summary>The header of a live frame; its parts follow through <see cref="SendPartAsync"/>.</summary>
+    Task SendLiveFrameAsync(LiveFrameMessage frame);
+
+    Task SendLiveStatsAsync(LiveStatsMessage stats);
 }
 
 /// <summary>
@@ -126,7 +149,7 @@ internal interface IScreenChannel
 /// <item>The picture lives only in this method's memory until its last part is sent: never on disk, in a log or kept.</item>
 /// </list>
 /// </remarks>
-internal sealed class ScreenPreviewSession(ScreenPreviewService service, IScreenChannel channel, Func<string?> deviceName)
+internal sealed partial class ScreenPreviewSession(ScreenPreviewService service, IScreenChannel channel, Func<string?> deviceName)
 {
     private readonly Lock _gate = new();
     private bool _open;
@@ -137,7 +160,7 @@ internal sealed class ScreenPreviewSession(ScreenPreviewService service, IScreen
     /// <summary>The last pictures sent whole (newest last), for pointing from them: which display, where it was, when.</summary>
     private readonly List<SentPicture> _pictures = [];
 
-    private sealed record SentPicture(int Id, int Display, DisplayArea Area, long CapturedAt);
+    private sealed record SentPicture(int Id, int Display, DisplayArea Area, long CapturedAt, IReadOnlyList<DesktopWindow> Windows);
 
     /// <summary>This phone has the preview open and the owner allows it: the PC shows that it is viewing the screen.</summary>
     public bool IsViewing
@@ -191,6 +214,7 @@ internal sealed class ScreenPreviewSession(ScreenPreviewService service, IScreen
             _pictures.Clear();
         }
 
+        StopLive(LiveProtocol.Reasons.Stopped);
         UpdateViewing();
         return Task.CompletedTask;
     }
@@ -248,6 +272,8 @@ internal sealed class ScreenPreviewSession(ScreenPreviewService service, IScreen
             _pictures.Clear();
         }
 
+        StopLive(null);
+
         UpdateViewing();
         service.Unregister(this);
     }
@@ -267,6 +293,11 @@ internal sealed class ScreenPreviewSession(ScreenPreviewService service, IScreen
                 _inFlight?.Cancel();
                 _pictures.Clear(); // Withdrawn: nothing seen before may be pointed at, even once it is on again.
             }
+        }
+
+        if (!service.Access.Enabled)
+        {
+            StopLive(LiveProtocol.Reasons.Disabled);
         }
 
         UpdateViewing();
@@ -333,7 +364,7 @@ internal sealed class ScreenPreviewSession(ScreenPreviewService service, IScreen
                 error = await SendPictureAsync(request.Id, result, image, token);
                 if (error is null)
                 {
-                    Remember(new SentPicture(request.Id, result.Display, result.Area, capturedAt));
+                    Remember(new SentPicture(request.Id, result.Display, result.Area, capturedAt, result.Windows));
                 }
             }
         }
@@ -377,9 +408,10 @@ internal sealed class ScreenPreviewSession(ScreenPreviewService service, IScreen
     /// <see cref="ScreenProtocol.MaxPointAge"/> old; the PC not locked; its display exactly where it was when captured.
     /// Then the fraction of the picture maps to that display's pixel. Never clicks. Null when moved, else the code to send.
     /// </summary>
-    public string? Point(ScreenPointMessage point, Func<int, int, PointOutcome> moveTo)
+    public string? Point(ScreenPointMessage point, Func<int, int, PointOutcome> moveTo, Func<int, int, PointOutcome>? clickAt = null)
     {
-        SentPicture? picture;
+        SentPicture? picture = null;
+        LiveFrameRecord? liveFrame = null;
         lock (_gate)
         {
             if (_ended || !_open)
@@ -387,7 +419,15 @@ internal sealed class ScreenPreviewSession(ScreenPreviewService service, IScreen
                 return ScreenProtocol.PointErrors.NotOpen;
             }
 
-            picture = _pictures.LastOrDefault(p => p.Id == point.Frame);
+            if (point.Frame is { } frame)
+            {
+                picture = _pictures.LastOrDefault(p => p.Id == frame);
+            }
+        }
+
+        if (point.Live is { } seq)
+        {
+            liveFrame = FindLiveFrame(seq);
         }
 
         if (!service.Access.Enabled)
@@ -395,7 +435,27 @@ internal sealed class ScreenPreviewSession(ScreenPreviewService service, IScreen
             return ScreenProtocol.PointErrors.Disabled;
         }
 
-        if (picture is null || !picture.Area.IsKnown || service.Time.GetElapsedTime(picture.CapturedAt) > ScreenProtocol.MaxPointAge)
+        var click = point.Action == PointAction.Click;
+        DisplayArea area;
+        int display;
+        IReadOnlyList<DesktopWindow> windows;
+        if (liveFrame is not null)
+        {
+            // A live frame shows the desktop until its image changes; then the newer frame is on its way or just shown,
+            // so a tap that left the finger a moment before still counts.
+            if (liveFrame.SupersededAt != 0 && service.Time.GetElapsedTime(liveFrame.SupersededAt) > LiveProtocol.SupersededGrace)
+            {
+                return ScreenProtocol.PointErrors.Stale;
+            }
+
+            (area, display, windows) = (liveFrame.Area, liveFrame.Display, liveFrame.Windows);
+        }
+        else if (picture is not null && picture.Area.IsKnown
+            && service.Time.GetElapsedTime(picture.CapturedAt) <= (click ? ScreenProtocol.MaxClickAge : ScreenProtocol.MaxPointAge))
+        {
+            (area, display, windows) = (picture.Area, picture.Display, picture.Windows);
+        }
+        else
         {
             return ScreenProtocol.PointErrors.Stale;
         }
@@ -415,13 +475,33 @@ internal sealed class ScreenPreviewSession(ScreenPreviewService service, IScreen
             return ScreenProtocol.PointErrors.Locked;
         }
 
-        if (picture.Display >= areas.Count || areas[picture.Display] != picture.Area)
+        if (display >= areas.Count || areas[display] != area)
         {
             return ScreenProtocol.PointErrors.DisplayChanged;
         }
 
-        var (x, y) = picture.Area.PixelAt(point.X, point.Y);
-        return moveTo(x, y) switch
+        var (x, y) = area.PixelAt(point.X, point.Y);
+        if (click)
+        {
+            // What the picture showed at that pixel must be what is there now: the same window, in the same place. A
+            // window opened, closed or moved since (a dialog, a menu, a notification) and nothing is clicked.
+            IReadOnlyList<DesktopWindow> now;
+            try
+            {
+                now = service.Capture.CurrentWindows();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                return ScreenProtocol.PointErrors.Failed;
+            }
+
+            if (DesktopWindow.At(windows, x, y) != DesktopWindow.At(now, x, y))
+            {
+                return ScreenProtocol.PointErrors.Changed;
+            }
+        }
+
+        return (click && clickAt is not null ? clickAt(x, y) : moveTo(x, y)) switch
         {
             PointOutcome.Moved => null,
             PointOutcome.ButtonHeld => ScreenProtocol.PointErrors.ButtonHeld,
@@ -450,16 +530,25 @@ internal sealed class ScreenPreviewSession(ScreenPreviewService service, IScreen
     private async Task<string?> SendPictureAsync(int id, ScreenCaptureResult result, byte[] image, CancellationToken token)
     {
         var parts = (image.Length + ScreenProtocol.PartBytes - 1) / ScreenProtocol.PartBytes;
-        await channel.SendFrameAsync(new ScreenFrameMessage(id, result.Display, result.Width, result.Height, "jpeg", image.Length, parts, result.Displays));
-        for (var part = 0; part < parts; part++)
+        // One binary sequence: a live frame's parts never come between this picture's (M2.2).
+        await channel.EnterBinaryAsync();
+        try
         {
-            if (token.IsCancellationRequested)
+            await channel.SendFrameAsync(new ScreenFrameMessage(id, result.Display, result.Width, result.Height, "jpeg", image.Length, parts, result.Displays));
+            for (var part = 0; part < parts; part++)
             {
-                return StopCode();
-            }
+                if (token.IsCancellationRequested)
+                {
+                    return StopCode();
+                }
 
-            var offset = part * ScreenProtocol.PartBytes;
-            await channel.SendPartAsync(image.AsMemory(offset, Math.Min(ScreenProtocol.PartBytes, image.Length - offset)));
+                var offset = part * ScreenProtocol.PartBytes;
+                await channel.SendPartAsync(image.AsMemory(offset, Math.Min(ScreenProtocol.PartBytes, image.Length - offset)));
+            }
+        }
+        finally
+        {
+            channel.ExitBinary();
         }
 
         return null;

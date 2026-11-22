@@ -35,8 +35,11 @@ public enum MessageBudget
     Keyboard,
     Transfer,
 
-    /// <summary>M2.1: Screen Preview's requests (open, capture, close).</summary>
+    /// <summary>M2.1: Screen Preview's requests (open, capture, close, point; M2.2 Live's start, stop, key).</summary>
     Screen,
+
+    /// <summary>M2.2: Live video's acknowledgements, one per decoded frame.</summary>
+    Live,
 }
 
 /// <summary>How the host treats one client message type.</summary>
@@ -66,6 +69,9 @@ public sealed record RateBudgets(BudgetSpec Motion, BudgetSpec Control, BudgetSp
         Keyboard: new(120, 60),
         Transfer: new(256, 128),
         Screen: new(20, 8));
+
+    /// <summary>M2.2: one <c>live.ack</c> per decoded frame, at most 30 a second; twice that with room for a burst.</summary>
+    public BudgetSpec Live { get; init; } = new(90, 60);
 }
 
 /// <summary>
@@ -81,6 +87,7 @@ public static class MessagePolicy
     private static readonly MessageRule TransferControl = new(MessageBudget.Transfer, ProtocolConstants.DefaultMessageBytes, Feature.Clipboard);
     private static readonly MessageRule KeyboardInput = new(MessageBudget.Keyboard, ProtocolConstants.DefaultMessageBytes, Feature.Keyboard);
     private static readonly MessageRule ScreenRequest = new(MessageBudget.Screen, ProtocolConstants.DefaultMessageBytes, Feature.Screen);
+    private static readonly MessageRule LiveAck = new(MessageBudget.Live, ProtocolConstants.DefaultMessageBytes, Feature.Screen);
 
     /// <summary>Rules by wire type name.</summary>
     public static IReadOnlyDictionary<string, MessageRule> ByType { get; } = new Dictionary<string, MessageRule>(StringComparer.Ordinal)
@@ -106,6 +113,10 @@ public static class MessagePolicy
         ["screen.capture"] = ScreenRequest,
         ["screen.close"] = ScreenRequest,
         ["screen.point"] = ScreenRequest,
+        ["live.start"] = ScreenRequest,
+        ["live.stop"] = ScreenRequest,
+        ["live.key"] = ScreenRequest,
+        ["live.ack"] = LiveAck,
     };
 
     public static string TypeOf(ClientMessage message) => message switch
@@ -131,6 +142,10 @@ public static class MessagePolicy
         ScreenCaptureMessage => "screen.capture",
         ScreenCloseMessage => "screen.close",
         ScreenPointMessage => "screen.point",
+        LiveStartMessage => "live.start",
+        LiveStopMessage => "live.stop",
+        LiveAckMessage => "live.ack",
+        LiveKeyMessage => "live.key",
         _ => throw new ArgumentOutOfRangeException(nameof(message), message.GetType().Name, "No rule for this message type."),
     };
 
@@ -171,6 +186,7 @@ public sealed class MessageGate(RateBudgets budgets, TimeProvider time)
     private readonly TokenBucket _keyboard = Bucket(budgets.Keyboard, time);
     private readonly TokenBucket _transfer = Bucket(budgets.Transfer, time);
     private readonly TokenBucket _screen = Bucket(budgets.Screen, time);
+    private readonly TokenBucket _live = Bucket(budgets.Live, time);
 
     public Admission Admit(ClientMessage message, int sizeBytes, IReadOnlySet<Feature> granted)
     {
@@ -201,6 +217,7 @@ public sealed class MessageGate(RateBudgets budgets, TimeProvider time)
             MessageBudget.Control => _control,
             MessageBudget.Keyboard => _keyboard,
             MessageBudget.Screen => _screen,
+            MessageBudget.Live => _live,
             _ => _transfer,
         };
         if (bucket.TryTake())

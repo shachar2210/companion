@@ -12,7 +12,8 @@
     "control": { "burst": 60, "perSecond": 30, "whenExceeded": "close" },
     "keyboard": { "burst": 120, "perSecond": 60, "whenExceeded": "close" },
     "transfer": { "burst": 256, "perSecond": 128, "whenExceeded": "close" },
-    "screen": { "burst": 20, "perSecond": 8, "whenExceeded": "close" }
+    "screen": { "burst": 20, "perSecond": 8, "whenExceeded": "close" },
+    "live": { "burst": 90, "perSecond": 60, "whenExceeded": "close" }
   },
   "features": {
     "$comment": "Feature names that session.ready may grant. The host grants them only over TLS, to a device paired over TLS, from this PC or an approved network. 'clipboard' (M1.1) covers text transfer both ways. 'keyboard' (M1.2) covers input.text, input.key, input.key_hold and action.run. 'context' (M1.5) covers context.app and action.run with 'app'; only a host that can tell which app is in front offers it.",
@@ -41,7 +42,11 @@
     "screen.open": { "budget": "screen", "maxBytes": 1024, "feature": "screen" },
     "screen.capture": { "budget": "screen", "maxBytes": 1024, "feature": "screen" },
     "screen.close": { "budget": "screen", "maxBytes": 1024, "feature": "screen" },
-    "screen.point": { "budget": "screen", "maxBytes": 1024, "feature": "screen" }
+    "screen.point": { "budget": "screen", "maxBytes": 1024, "feature": "screen" },
+    "live.start": { "budget": "screen", "maxBytes": 1024, "feature": "screen" },
+    "live.stop": { "budget": "screen", "maxBytes": 1024, "feature": "screen" },
+    "live.key": { "budget": "screen", "maxBytes": 1024, "feature": "screen" },
+    "live.ack": { "budget": "live", "maxBytes": 1024, "feature": "screen" }
   },
   "screen": {
     "$comment": "Screen Preview (M2.1). The 'screen' feature is granted like 'keyboard' (TLS, a device paired over TLS, an approved network), and only by hosts that can capture the screen. On top of it, the owner's Screen Preview switch on the PC decides every capture; no message can change it. The phone sends screen.open when the preview opens: the host answers screen.state {enabled, displays} (displays only while enabled) and shows on the PC that this phone is viewing its screen; it sends screen.state again whenever the owner turns the switch on or off while the preview is open, and never to a phone that didn't open it. screen.capture {id, display?, quality?} asks for one picture (display: an index into displays, default 0, the primary; a display that is gone falls back to 0; quality: 'preview' (the default, Auto Refresh: at most 1920 px on the long side, JPEG 80) or 'full' (a picture the owner asked for: native resolution up to 3840 px, JPEG 90; a full picture over maxImageBytes falls back to the preview settings). The answer carries the id: screen.refused {id, error}, or screen.frame {id, display, width, height, format, bytes, parts, displays} followed by exactly 'parts' binary WebSocket messages of at most partBytes bytes each, in order, together 'bytes' bytes of a JPEG. Text messages may arrive between the parts; a screen.refused with the frame's id ('stopped' or 'disabled') ends it early, and its parts are discarded. One capture at a time per session ('busy' otherwise); the phone asks for the next one only after the previous answer, and gives up after captureTimeoutMs. Auto Refresh asks for 'preview' pictures at one of autoRefreshRates a second (the owner's choice on the phone; autoRefreshMs, once a second, by default), only after the previous picture arrived and showed, and slows down by itself when pictures take long (the connection stays idle at least as long as a picture takes); the 'screen' budget allows twice the fastest rate. screen.close, the end of the session or the owner's switch stops a picture on its way. Pictures are never written to disk, logged or cached; binary messages are host-to-phone only (a phone's binary message still closes the session).",
@@ -54,9 +59,18 @@
     "autoRefreshMs": 1000,
     "autoRefreshRates": [1, 2, 4],
     "pointMaxAgeMs": 5000,
-    "pointErrors": ["disabled", "not_open", "stale", "display_changed", "locked", "button_held", "failed"],
+    "pointErrors": ["disabled", "not_open", "stale", "display_changed", "locked", "button_held", "changed", "failed"],
+    "clickMaxAgeMs": 3000,
     "$pointComment": "Pointing from the picture (M2.1): screen.point {id, frame, x, y} puts the PC's pointer where the owner tapped picture 'frame' (a screen.frame id this session received whole), at x, y: fractions of the picture's width and height, each from 0 up to (not including) 1. It never clicks. The host checks: the preview open, the owner's switch on, the picture one of the last few this session sent whole and at most pointMaxAgeMs old (from just before its capture, on the PC's clock), the PC not locked, the display still exactly where it was captured, no mouse button held (drag lock). Then it maps the fraction onto that display in physical desktop pixels and places the pointer there exactly. Answer: screen.pointed {id}, or screen.point_refused {id, error} with an error from pointErrors. Applied in order with the touchpad and keyboard.",
     "errors": ["disabled", "not_open", "busy", "locked", "no_display", "too_large", "failed", "stopped"]
+  },
+  "live": {
+    "$comment": "Live video (M2.2). live.start {display?, quality?: '720p' (default) | '1080p'} while the preview is open and the owner allows Screen Preview; the host answers live.state {state: 'running', display, width, height, quality, encoder} and then sends live.frame {seq, key, bytes, parts}, each followed by exactly 'parts' binary messages (at most screen.partBytes each) holding one H.264 access unit in Annex B form (Constrained Baseline: no reordering); a key frame carries SPS and PPS. Text messages may arrive between parts; a still picture's parts never do (and the reverse). seq increases for the whole session. The phone acknowledges every decoded frame (live.ack {seq}); the host never has more than maxInFlight frames unacknowledged and skips capturing meanwhile, so no frame waits in a queue. live.key asks for a key frame (the phone's decoder started over). live.state 'paused' (reason 'locked'): the PC is locked, nothing is captured, and Live resumes by itself with a key frame; 'stopped' carries a reason from reasons. live.stats every two seconds while frames flow (diagnostics). Live stops on live.stop, screen.close, the end of the session or the owner's switch. A tap on a live frame is screen.point with 'live': seq: the frame counts until the desktop's image changes, then for supersededGraceMs more.",
+    "maxFps": 30,
+    "maxInFlight": 3,
+    "supersededGraceMs": 1500,
+    "qualities": { "720p": [1280, 720], "1080p": [1920, 1080] },
+    "reasons": ["stopped", "disabled", "unavailable", "locked", "failed", "busy"]
   },
   "transfers": {
     "$comment": "Text transfer (M1.1). Senders split text so that each part's JSON-escaped text (escaped as JSON.stringify does) is at most partTextBytes UTF-8 bytes, and send the next part only after transfer.ack for the previous one. maxTextBytes is the UTF-8 size of the whole text; maxTypeChars counts UTF-16 units. A transfer that sees no part or acknowledgement for idleTimeoutMs is abandoned. Results carry error and warning codes, never text. The 'lab' delivery saves a keyboard-lab recording (development only, S2) on the PC when the host runs with --keyboard-lab; otherwise it fails with not_available. A warning on a successful Paste in PC app means the text is on the PC clipboard but Ctrl+V was not pressed.",
@@ -176,7 +190,15 @@
       { "name": "a light picture for Auto Refresh", "message": { "v": 1, "type": "screen.capture", "id": 4, "display": 0, "quality": "preview" } },
       { "name": "close screen preview", "message": { "v": 1, "type": "screen.close" } },
       { "name": "point at the middle of picture 7", "message": { "v": 1, "type": "screen.point", "id": 1, "frame": 7, "x": 0.5, "y": 0.5 } },
-      { "name": "point at the top-left corner of picture 8", "message": { "v": 1, "type": "screen.point", "id": 2, "frame": 8, "x": 0, "y": 0 } }
+      { "name": "point at the top-left corner of picture 8", "message": { "v": 1, "type": "screen.point", "id": 2, "frame": 8, "x": 0, "y": 0 } },
+      { "name": "click where the owner tapped picture 9", "message": { "v": 1, "type": "screen.point", "id": 3, "frame": 9, "x": 0.25, "y": 0.75, "action": "click" } },
+      { "name": "click on live frame 1204", "message": { "v": 1, "type": "screen.point", "id": 4, "live": 1204, "x": 0.5, "y": 0.125, "action": "click" } },
+      { "name": "hover from a live frame", "message": { "v": 1, "type": "screen.point", "id": 5, "live": 1205, "x": 0.5, "y": 0.5, "action": "move" } },
+      { "name": "start Live at 720p on the main display", "message": { "v": 1, "type": "live.start" } },
+      { "name": "start Live at 1080p on display 2", "message": { "v": 1, "type": "live.start", "display": 1, "quality": "1080p" } },
+      { "name": "stop Live", "message": { "v": 1, "type": "live.stop" } },
+      { "name": "decoded up to frame 31", "message": { "v": 1, "type": "live.ack", "seq": 31 } },
+      { "name": "a key frame, please", "message": { "v": 1, "type": "live.key" } }
     ],
     "invalid": [
       { "name": "malformed JSON", "raw": "{\"v\":1,\"type\":", "error": "malformed" },
@@ -299,7 +321,12 @@
       { "name": "a point in pixels rather than fractions", "raw": "{\"v\":1,\"type\":\"screen.point\",\"id\":1,\"frame\":1,\"x\":960,\"y\":540}", "error": "invalid_field" },
       { "name": "a point without a picture", "raw": "{\"v\":1,\"type\":\"screen.point\",\"id\":1,\"x\":0.5,\"y\":0.5}", "error": "invalid_field" },
       { "name": "a point with picture 0", "raw": "{\"v\":1,\"type\":\"screen.point\",\"id\":1,\"frame\":0,\"x\":0.5,\"y\":0.5}", "error": "invalid_field" },
-      { "name": "a point with a text coordinate", "raw": "{\"v\":1,\"type\":\"screen.point\",\"id\":1,\"frame\":1,\"x\":\"0.5\",\"y\":0.5}", "error": "invalid_field" }
+      { "name": "a point with a text coordinate", "raw": "{\"v\":1,\"type\":\"screen.point\",\"id\":1,\"frame\":1,\"x\":\"0.5\",\"y\":0.5}", "error": "invalid_field" },
+      { "name": "a point naming both a picture and a live frame", "raw": "{\"v\":1,\"type\":\"screen.point\",\"id\":1,\"frame\":1,\"live\":2,\"x\":0.5,\"y\":0.5}", "error": "invalid_field" },
+      { "name": "a point with an unknown action", "raw": "{\"v\":1,\"type\":\"screen.point\",\"id\":1,\"frame\":1,\"x\":0.5,\"y\":0.5,\"action\":\"double\"}", "error": "invalid_field" },
+      { "name": "Live at an unknown quality", "raw": "{\"v\":1,\"type\":\"live.start\",\"quality\":\"4k\"}", "error": "invalid_field" },
+      { "name": "Live of display 16", "raw": "{\"v\":1,\"type\":\"live.start\",\"display\":16}", "error": "invalid_field" },
+      { "name": "an acknowledgement of frame 0", "raw": "{\"v\":1,\"type\":\"live.ack\",\"seq\":0}", "error": "invalid_field" }
     ]
   },
   "hostToClient": {
@@ -329,7 +356,12 @@
       { "name": "a picture in eight parts", "message": { "v": 1, "type": "screen.frame", "id": 7, "display": 0, "width": 1920, "height": 1080, "format": "jpeg", "bytes": 250000, "parts": 8, "displays": [{ "width": 2560, "height": 1440, "primary": true }] } },
       { "name": "no picture: the PC is locked", "message": { "v": 1, "type": "screen.refused", "id": 8, "error": "locked" } },
       { "name": "the pointer is where the owner tapped", "message": { "v": 1, "type": "screen.pointed", "id": 3 } },
-      { "name": "not moved: the picture is too old", "message": { "v": 1, "type": "screen.point_refused", "id": 4, "error": "stale" } }
+      { "name": "not moved: the picture is too old", "message": { "v": 1, "type": "screen.point_refused", "id": 4, "error": "stale" } },
+      { "name": "not clicked: another window is there now", "message": { "v": 1, "type": "screen.point_refused", "id": 5, "error": "changed" } },
+      { "name": "Live running at 1280 x 720", "message": { "v": 1, "type": "live.state", "state": "running", "display": 0, "width": 1280, "height": 720, "quality": "720p", "encoder": "Windows H.264 encoder (software) · Desktop Duplication" } },
+      { "name": "Live paused: the PC is locked", "message": { "v": 1, "type": "live.state", "state": "paused", "display": 0, "width": 0, "height": 0, "quality": "720p", "reason": "locked" } },
+      { "name": "a key frame in three parts", "message": { "v": 1, "type": "live.frame", "seq": 1, "key": true, "bytes": 70000, "parts": 3 } },
+      { "name": "Live's numbers", "message": { "v": 1, "type": "live.stats", "fps": 29.5, "kbps": 2400, "captureMs": 4.2, "encodeMs": 3.1, "rttMs": 38.5, "skipped": 0 } }
     ],
     "invalid": [
       { "name": "malformed JSON", "raw": "{", "error": "malformed" },
@@ -366,7 +398,9 @@
       { "name": "a picture in another format", "raw": "{\"v\":1,\"type\":\"screen.frame\",\"id\":1,\"display\":0,\"width\":1920,\"height\":1080,\"format\":\"png\",\"bytes\":1000,\"parts\":1,\"displays\":[]}", "error": "invalid_field" },
       { "name": "a screen refusal without an id", "raw": "{\"v\":1,\"type\":\"screen.refused\",\"error\":\"busy\"}", "error": "invalid_field" },
       { "name": "a pointing answer without an id", "raw": "{\"v\":1,\"type\":\"screen.pointed\"}", "error": "invalid_field" },
-      { "name": "a pointing refusal without an error", "raw": "{\"v\":1,\"type\":\"screen.point_refused\",\"id\":1}", "error": "invalid_field" }
+      { "name": "a pointing refusal without an error", "raw": "{\"v\":1,\"type\":\"screen.point_refused\",\"id\":1}", "error": "invalid_field" },
+      { "name": "a live frame whose parts can't hold its bytes", "raw": "{\"v\":1,\"type\":\"live.frame\",\"seq\":1,\"key\":false,\"bytes\":100000,\"parts\":2}", "error": "invalid_field" },
+      { "name": "a live state that isn't one", "raw": "{\"v\":1,\"type\":\"live.state\",\"state\":\"playing\",\"display\":0,\"width\":0,\"height\":0,\"quality\":\"720p\"}", "error": "invalid_field" }
     ]
   }
 }

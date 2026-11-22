@@ -15,6 +15,7 @@ using Companion.Windows.Clipboard;
 using Companion.Windows.Context;
 using Companion.Windows.Input;
 using Companion.Windows.Networking;
+using Companion.Windows.Live;
 using Companion.Windows.Screen;
 using Companion.Windows.Storage;
 using Microsoft.Extensions.Logging;
@@ -123,6 +124,9 @@ internal sealed record HostPlatform
 
     /// <summary>Screen Preview's pictures (M2.1). Null: Windows' desktop, or the dry run's test pattern (tests: a fake).</summary>
     public Func<IScreenCapture>? ScreenCapture { get; init; }
+
+    /// <summary>Live video (M2.2). Null: Windows' desktop, or the dry run's pattern (tests: a fake).</summary>
+    public Func<ILiveVideo?>? LiveVideo { get; init; }
 
     public Action<ILoggingBuilder>? ConfigureLogging { get; init; }
 
@@ -491,9 +495,12 @@ internal sealed class HostRuntime : IAsyncDisposable
         // is no screen source at all; the dry run shows a test pattern, never the real desktop. Each capture still needs
         // the owner's switch (_options.ScreenAccess).
         IScreenCapture? screen = null;
+        ILiveVideo? live = null;
         if (_tls is not null)
         {
             screen = _platform.ScreenCapture?.Invoke() ?? (_options.DryRun ? new DryRunScreenCapture(_platform.Time) : new Win32ScreenCapture());
+            // M2.2: Live video is created lazily by nothing but a phone's live.start; this is only its factory.
+            live = _platform.LiveVideo is { } liveFactory ? liveFactory() : _options.DryRun ? new DryRunLiveVideo() : new Win32LiveVideo();
         }
 
         var options = new CompanionServerOptions
@@ -508,6 +515,7 @@ internal sealed class HostRuntime : IAsyncDisposable
             KeyboardLabDirectory = _options.KeyboardLab is { } lab ? Path.GetFullPath(lab) : null,
             Foreground = foreground,
             ScreenCapture = screen,
+            LiveVideo = live,
             ScreenAccess = _options.ScreenAccess,
         };
 

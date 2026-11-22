@@ -112,6 +112,35 @@ public sealed record ScreenPointedMessage(int Id) : HostMessage("screen.pointed"
 /// </summary>
 public sealed record ScreenPointRefusedMessage(int Id, string Error) : HostMessage("screen.point_refused");
 
+/// <summary>
+/// M2.2: Live video's state (<c>live.state</c>): <c>running</c> (frames follow, of <paramref name="Width"/> ×
+/// <paramref name="Height"/>), <c>paused</c> (the PC is locked; it resumes by itself) or <c>stopped</c>, with a
+/// <paramref name="Reason"/> from <see cref="LiveProtocol.Reasons"/> when paused or stopped. <paramref name="Encoder"/>:
+/// the encoder and capture in use, for diagnostics.
+/// </summary>
+public sealed record LiveStateMessage(
+    string State,
+    int Display,
+    int Width,
+    int Height,
+    string Quality,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Reason = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Encoder = null) : HostMessage("live.state");
+
+/// <summary>
+/// M2.2: one live frame follows (<c>live.frame</c>): exactly <paramref name="Parts"/> binary messages, together
+/// <paramref name="Bytes"/> bytes of one H.264 access unit (Annex B). <paramref name="Key"/>: an IDR frame with its SPS
+/// and PPS, where a decoder can start. Text messages may arrive between the parts; still pictures never do.
+/// </summary>
+public sealed record LiveFrameMessage(int Seq, bool Key, int Bytes, int Parts) : HostMessage("live.frame");
+
+/// <summary>
+/// M2.2: Live video's numbers over the last couple of seconds (<c>live.stats</c>), for the phone's diagnostics: frames a
+/// second sent, the bit rate, the PC's capture and encode time per frame, the round trip until the phone decoded a frame,
+/// and the frames skipped because the phone hadn't caught up.
+/// </summary>
+public sealed record LiveStatsMessage(double Fps, int Kbps, double CaptureMs, double EncodeMs, double RttMs, int Skipped) : HostMessage("live.stats");
+
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(PairPendingMessage))]
 [JsonSerializable(typeof(PairApprovedMessage))]
@@ -127,4 +156,7 @@ public sealed record ScreenPointRefusedMessage(int Id, string Error) : HostMessa
 [JsonSerializable(typeof(ScreenRefusedMessage))]
 [JsonSerializable(typeof(ScreenPointedMessage))]
 [JsonSerializable(typeof(ScreenPointRefusedMessage))]
+[JsonSerializable(typeof(LiveStateMessage))]
+[JsonSerializable(typeof(LiveFrameMessage))]
+[JsonSerializable(typeof(LiveStatsMessage))]
 public sealed partial class HostMessageJsonContext : JsonSerializerContext;

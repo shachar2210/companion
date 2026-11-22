@@ -185,6 +185,13 @@ public static class ScreenProtocol
     /// </summary>
     public static readonly TimeSpan MaxPointAge = TimeSpan.FromSeconds(5);
 
+    /// <summary>
+    /// A click from a still picture (M2.2) uses one at most this old: clicking is less forgiving than pointing. With Auto
+    /// Refresh at once a second a picture is never older than about 1.3 s when replaced, so this leaves time to aim; a
+    /// picture left on screen longer is refreshed instead. Live frames follow <see cref="LiveProtocol.SupersededGrace"/>.
+    /// </summary>
+    public static readonly TimeSpan MaxClickAge = TimeSpan.FromSeconds(3);
+
     /// <summary>The pictures a session remembers for pointing: the one on the phone's screen and the ones after it.</summary>
     public const int RememberedPictures = 3;
 
@@ -209,10 +216,16 @@ public static class ScreenProtocol
         /// <summary>A mouse button is held (drag lock): moving would drag.</summary>
         public const string ButtonHeld = "button_held";
 
+        /// <summary>
+        /// A click only (M2.2): the window under the point isn't the one the picture showed there (one opened, closed or
+        /// moved since). Nothing was clicked; a fresh picture shows what is there now.
+        /// </summary>
+        public const string Changed = "changed";
+
         /// <summary>Windows didn't put the pointer there (or this session no longer has the input).</summary>
         public const string Failed = Errors.Failed;
 
-        public static IReadOnlyList<string> All { get; } = [Disabled, NotOpen, Stale, DisplayChanged, Locked, ButtonHeld, Failed];
+        public static IReadOnlyList<string> All { get; } = [Disabled, NotOpen, Stale, DisplayChanged, Locked, ButtonHeld, Changed, Failed];
     }
 
     /// <summary>Why a capture wasn't sent (<c>screen.refused</c>). Codes only, never anything from the screen.</summary>

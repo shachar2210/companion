@@ -90,6 +90,9 @@ public sealed class ProtocolContractTests
                 "screen.refused" => HostMessageJsonContext.Default.ScreenRefusedMessage,
                 "screen.pointed" => HostMessageJsonContext.Default.ScreenPointedMessage,
                 "screen.point_refused" => HostMessageJsonContext.Default.ScreenPointRefusedMessage,
+                "live.state" => HostMessageJsonContext.Default.LiveStateMessage,
+                "live.frame" => HostMessageJsonContext.Default.LiveFrameMessage,
+                "live.stats" => HostMessageJsonContext.Default.LiveStatsMessage,
                 var other => throw new InvalidOperationException($"No C# type for '{other}'"),
             };
 
@@ -135,6 +138,7 @@ public sealed class ProtocolContractTests
             ["keyboard"] = (RateBudgets.Default.Keyboard, "close"),
             ["transfer"] = (RateBudgets.Default.Transfer, "close"),
             ["screen"] = (RateBudgets.Default.Screen, "close"),
+            ["live"] = (RateBudgets.Default.Live, "close"),
         };
 
         Assert.Equal(expected.Keys.Order(), budgets.EnumerateObject().Select(p => p.Name).Where(n => n != "$comment").Order());
@@ -177,7 +181,13 @@ public sealed class ProtocolContractTests
             Assert.Equal(Feature.Clipboard, MessagePolicy.For(parsed).Feature);
             Assert.Equal(MessageBudget.Transfer, MessagePolicy.For(parsed).Budget);
         }
-        else if (parsed is ScreenOpenMessage or ScreenCaptureMessage or ScreenCloseMessage or ScreenPointMessage)
+        else if (parsed is LiveAckMessage)
+        {
+            // M2.2: Live's acknowledgements need the screen feature and have a budget of their own (30 a second).
+            Assert.Equal(Feature.Screen, MessagePolicy.For(parsed).Feature);
+            Assert.Equal(MessageBudget.Live, MessagePolicy.For(parsed).Budget);
+        }
+        else if (parsed is ScreenOpenMessage or ScreenCaptureMessage or ScreenCloseMessage or ScreenPointMessage or LiveStartMessage or LiveStopMessage or LiveKeyMessage)
         {
             // M2.1: every Screen Preview request needs the screen feature and draws from its own budget.
             Assert.Equal(Feature.Screen, MessagePolicy.For(parsed).Feature);
@@ -220,6 +230,22 @@ public sealed class ProtocolContractTests
         Assert.Equal(ScreenProtocol.Errors.All, screen.GetProperty("errors").EnumerateArray().Select(e => e.GetString()));
         Assert.Equal(ScreenProtocol.PointErrors.All, screen.GetProperty("pointErrors").EnumerateArray().Select(e => e.GetString()));
         Assert.Equal(ScreenProtocol.MaxPointAge.TotalMilliseconds, screen.GetProperty("pointMaxAgeMs").GetDouble());
+        Assert.Equal(ScreenProtocol.MaxClickAge.TotalMilliseconds, screen.GetProperty("clickMaxAgeMs").GetDouble());
+
+        // M2.2: Live video.
+        var live = Fixtures.GetProperty("live");
+        Assert.Equal(LiveProtocol.MaxFps, live.GetProperty("maxFps").GetInt32());
+        Assert.Equal(LiveProtocol.MaxInFlight, live.GetProperty("maxInFlight").GetInt32());
+        Assert.Equal(LiveProtocol.SupersededGrace.TotalMilliseconds, live.GetProperty("supersededGraceMs").GetDouble());
+        Assert.Equal(LiveProtocol.Reasons.All, live.GetProperty("reasons").EnumerateArray().Select(e => e.GetString()));
+        foreach (var quality in new[] { LiveQuality.Hd720, LiveQuality.Hd1080 })
+        {
+            var box = live.GetProperty("qualities").GetProperty(LiveProtocol.Wire.Of(quality));
+            Assert.Equal(LiveProtocol.Box(quality), (box[0].GetInt32(), box[1].GetInt32()));
+        }
+
+        // Acknowledgements at the full frame rate stay well inside their budget.
+        Assert.True(RateBudgets.Default.Live.PerSecond >= LiveProtocol.MaxFps * 2);
 
         // A picture's part is a WebSocket message of its own, never larger than the largest frame the phone sends.
         Assert.True(ScreenProtocol.PartBytes <= ProtocolConstants.MaxFrameBytes);
@@ -458,9 +484,20 @@ public sealed class ProtocolContractTests
                 break;
             case ScreenPointMessage point:
                 Assert.Equal(expected.GetProperty("id").GetInt32(), point.Id);
-                Assert.Equal(expected.GetProperty("frame").GetInt32(), point.Frame);
+                Assert.Equal(expected.TryGetProperty("frame", out var frame) ? frame.GetInt32() : null, point.Frame);
+                Assert.Equal(expected.TryGetProperty("live", out var live) ? live.GetInt32() : null, point.Live);
                 Assert.Equal(expected.GetProperty("x").GetDouble(), point.X);
                 Assert.Equal(expected.GetProperty("y").GetDouble(), point.Y);
+                Assert.Equal(expected.TryGetProperty("action", out var pointAction) && pointAction.GetString() == "click" ? PointAction.Click : PointAction.Move, point.Action);
+                break;
+            case LiveStartMessage start:
+                Assert.Equal(expected.TryGetProperty("display", out var liveDisplay) ? liveDisplay.GetInt32() : 0, start.Display);
+                Assert.Equal(expected.TryGetProperty("quality", out var liveQuality) && liveQuality.GetString() == "1080p" ? LiveQuality.Hd1080 : LiveQuality.Hd720, start.Quality);
+                break;
+            case LiveAckMessage ack:
+                Assert.Equal(expected.GetProperty("seq").GetInt32(), ack.Seq);
+                break;
+            case LiveStopMessage or LiveKeyMessage:
                 break;
             case TextInputMessage text:
                 Assert.Equal(expected.GetProperty("seq").GetInt64(), text.Seq);

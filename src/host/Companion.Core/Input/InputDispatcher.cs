@@ -152,6 +152,48 @@ public sealed class InputDispatcher(IInputController controller, TimeProvider? t
         return outcome;
     }
 
+    /// <summary>
+    /// M2.2, a tap on Screen Preview's picture: the pointer to a desktop pixel, then a left click there, under one hold of
+    /// the input lock (nothing comes between). Refused while a mouse button is held. Closes the phone's edit context, like
+    /// any click.
+    /// </summary>
+    internal PointOutcome ClickAt(InputLease lease, int x, int y)
+    {
+        TimeSpan? slow = null;
+        var outcome = PointOutcome.Failed;
+        lock (_gate)
+        {
+            if (ReferenceEquals(_owner, lease))
+            {
+                _contextOpen = false;
+                if (_held.Contains(true))
+                {
+                    outcome = PointOutcome.ButtonHeld;
+                }
+                else
+                {
+                    _pointerX = _pointerY = 0;
+                    var start = _time.GetTimestamp();
+                    var left = (int)MouseButton.Left;
+                    if (controller.MoveTo(x, y) && controller.SetButton(MouseButton.Left, ButtonState.Down))
+                    {
+                        _held[left] = true;
+                        if (controller.SetButton(MouseButton.Left, ButtonState.Up))
+                        {
+                            _held[left] = false;
+                            outcome = PointOutcome.Moved;
+                        }
+                    }
+
+                    slow = Measure(start);
+                }
+            }
+        }
+
+        Report(slow);
+        return outcome;
+    }
+
     internal void Scroll(InputLease lease, double dx, double dy)
     {
         TimeSpan? slow = null;
@@ -559,6 +601,9 @@ public sealed class InputLease : IDisposable
 
     /// <summary>M2.1: the pointer to a desktop pixel (pointing from Screen Preview's picture); never clicks.</summary>
     public PointOutcome MoveTo(int x, int y) => _dispatcher.MoveTo(this, x, y);
+
+    /// <summary>M2.2: the pointer to a desktop pixel and a left click there (a tap on Screen Preview's picture).</summary>
+    public PointOutcome ClickAt(int x, int y) => _dispatcher.ClickAt(this, x, y);
 
     public void Scroll(double dx, double dy) => _dispatcher.Scroll(this, dx, dy);
 

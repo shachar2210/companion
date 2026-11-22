@@ -20,6 +20,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Companion.Host.Tests" />
     <InternalsVisibleTo Include="Companion" />
+    <InternalsVisibleTo Include="Companion.Host" />
   </ItemGroup>
 
 </Project>
