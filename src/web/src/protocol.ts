@@ -20,6 +20,25 @@ export const MAX_TYPE_CHARS = 2000
 export const MAX_TRANSFER_ID_LENGTH = 32
 export const TRANSFER_IDLE_TIMEOUT_MS = 30000
 
+/** Screen Preview (M2.1, fixtures `screen`): a picture is a JPEG of at most this many bytes, in binary parts. */
+export const SCREEN_MAX_IMAGE_BYTES = 4194304
+export const SCREEN_PART_BYTES = 32768
+export const SCREEN_MAX_PARTS = 128
+export const SCREEN_MAX_DISPLAYS = 16
+/** The phone gives up on a picture after this long (and may ask again). */
+export const SCREEN_CAPTURE_TIMEOUT_MS = 15000
+/** Auto Refresh asks for a picture at most this often, and only once the previous one arrived. */
+export const SCREEN_AUTO_REFRESH_MS = 1000
+export const SCREEN_ERRORS = ['disabled', 'not_open', 'busy', 'locked', 'no_display', 'too_large', 'failed', 'stopped'] as const
+export type ScreenError = (typeof SCREEN_ERRORS)[number]
+
+/** One display of the PC, in physical pixels (M2.1). */
+export interface ScreenDisplay {
+  width: number
+  height: number
+  primary: boolean
+}
+
 /** Pairing (fixtures, `pairing`): the code typed from the PC screen, and how many wrong ones withdraw it. */
 export const PAIRING_CODE_DIGITS = 8
 export const MAX_PAIRING_CODE_ATTEMPTS = 5
@@ -86,6 +105,10 @@ export type ClientMessage =
   | { type: 'input.key_hold'; seq: number; key: Modifier; state: ButtonState }
   /** `app` (M1.5): the PC presses it only while that app is in front (else input.refused 'wrong_app'). */
   | { type: 'action.run'; seq: number; action: ActionDefinition; app?: AppId }
+  /** Screen Preview (M2.1): open (the PC then shows this phone as viewing), one picture at a time, close. */
+  | { type: 'screen.open' }
+  | { type: 'screen.capture'; id: number; display: number }
+  | { type: 'screen.close' }
 
 /** What the PC does with text from the phone: put it on its clipboard, also press Ctrl+V, or type it. */
 export type TransferDelivery = 'clipboard' | 'paste' | 'type' | 'lab'
@@ -135,6 +158,12 @@ export type HostMessage =
    * it is kept as sent, and treated as no known app. `version`: Ableton Live's major version.
    */
   | { type: 'context.app'; app: string | null; version?: number }
+  /** M2.1: whether the owner allows Screen Preview on the PC, and its displays (only while allowed). */
+  | { type: 'screen.state'; enabled: boolean; displays: ScreenDisplay[] }
+  /** M2.1: a picture follows in exactly `parts` binary messages, together `bytes` bytes of JPEG. */
+  | { type: 'screen.frame'; id: number; display: number; width: number; height: number; format: 'jpeg'; bytes: number; parts: number; displays: ScreenDisplay[] }
+  /** M2.1: no picture for capture `id`; `error` is a code (a newer PC may send one this page doesn't know). */
+  | { type: 'screen.refused'; id: number; error: string }
 
 export type ParseError = 'malformed' | 'unsupported_version' | 'unknown_type' | 'invalid_field'
 
@@ -235,9 +264,48 @@ export function parseHostMessage(raw: string): ParseResult {
       if (version !== undefined && !isPositiveInteger(version)) return fail('invalid_field')
       return ok({ type: 'context.app', app, ...(version !== undefined && { version }) })
     }
+    case 'screen.state': {
+      const { enabled, displays } = value
+      return typeof enabled === 'boolean' && isDisplayList(displays) ? ok({ type: 'screen.state', enabled, displays: cleanDisplays(displays) }) : fail('invalid_field')
+    }
+    case 'screen.frame': {
+      const { id, display, width, height, format, bytes, parts, displays } = value
+      return isPositiveInteger(id) &&
+        isIndex(display) &&
+        display < SCREEN_MAX_DISPLAYS &&
+        isPositiveInteger(width) &&
+        isPositiveInteger(height) &&
+        format === 'jpeg' &&
+        isPositiveInteger(bytes) &&
+        bytes <= SCREEN_MAX_IMAGE_BYTES &&
+        isPositiveInteger(parts) &&
+        parts <= SCREEN_MAX_PARTS &&
+        // Exactly the parts the host splits into: every one full but the last.
+        Math.ceil(bytes / SCREEN_PART_BYTES) === parts &&
+        isDisplayList(displays)
+        ? ok({ type: 'screen.frame', id, display, width, height, format, bytes, parts, displays: cleanDisplays(displays) })
+        : fail('invalid_field')
+    }
+    case 'screen.refused': {
+      const { id, error } = value
+      return isPositiveInteger(id) && typeof error === 'string' && error.length <= 64 ? ok({ type: 'screen.refused', id, error }) : fail('invalid_field')
+    }
     default:
       return typeof value.type === 'string' ? fail('unknown_type') : fail('invalid_field')
   }
+}
+
+/** Only the fields this page knows, so nothing else a host sends is kept. */
+function cleanDisplays(displays: ScreenDisplay[]): ScreenDisplay[] {
+  return displays.map(({ width, height, primary }) => ({ width, height, primary }))
+}
+
+function isDisplayList(value: unknown): value is ScreenDisplay[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= SCREEN_MAX_DISPLAYS &&
+    value.every((d) => isRecord(d) && isPositiveInteger(d.width) && isPositiveInteger(d.height) && typeof d.primary === 'boolean')
+  )
 }
 
 function ok(message: HostMessage): ParseResult {

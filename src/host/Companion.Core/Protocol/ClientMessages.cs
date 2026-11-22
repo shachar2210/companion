@@ -170,3 +170,20 @@ public sealed record TransferCancelMessage(string Id) : ClientMessage;
 
 /// <summary>Asks for the PC clipboard's text (<c>clipboard.get</c>): only ever on an explicit tap on the phone.</summary>
 public sealed record ClipboardGetMessage(string Id) : ClientMessage;
+
+/// <summary>
+/// M2.1: the phone opened Screen Preview (<c>screen.open</c>). From now until <see cref="ScreenCloseMessage"/> or the
+/// session's end, the PC shows that this phone is viewing its screen (while the owner allows it). The host answers
+/// with <c>screen.state</c>.
+/// </summary>
+public sealed record ScreenOpenMessage : ClientMessage;
+
+/// <summary>
+/// M2.1: asks for one picture of display <paramref name="Display"/> (<c>screen.capture</c>), only while the preview is
+/// open. <paramref name="Id"/> is the phone's own counter: the answer (<c>screen.frame</c> or <c>screen.refused</c>)
+/// carries it, so a late answer to an older request is recognized and dropped.
+/// </summary>
+public sealed record ScreenCaptureMessage(int Id, int Display) : ClientMessage;
+
+/// <summary>M2.1: the phone closed Screen Preview (<c>screen.close</c>); a picture still on its way is stopped.</summary>
+public sealed record ScreenCloseMessage : ClientMessage;

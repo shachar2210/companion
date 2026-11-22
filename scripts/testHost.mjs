@@ -46,7 +46,7 @@ export function poll(check, what, timeoutMs = 8000, context = () => '') {
  * certificate, made in the throwaway state directory; otherwise the development transport. With
  * `keyboardLab`, keyboard-lab recordings are saved in a throwaway folder (`host.labDir`).
  */
-export async function startDryRunHost({ tls, local = false, keyboardLab = false } = {}) {
+export async function startDryRunHost({ tls, local = false, keyboardLab = false, screenPreview = false } = {}) {
   const { command, env } = resolveDotnet()
   const dll = isolated
     ? join(isolated, 'bin/Companion.Host/debug/Companion.Host.dll')
@@ -59,7 +59,9 @@ export async function startDryRunHost({ tls, local = false, keyboardLab = false 
   if (labDir) process.on('exit', () => rmSync(labDir, { recursive: true, force: true }))
   const lab = labDir ? ['--keyboard-lab', labDir] : []
   const webRoot = isolated ? ['--web-root', join(isolated, 'wwwroot')] : []
-  const args = [dll, ...transport, '--dry-run', '--address', '127.0.0.1', '--port', '0', '--state-dir', stateDir, ...lab, ...webRoot]
+  // M2.1: Screen Preview allowed for this run. A dry run shows the phone a test pattern, never this PC's screen.
+  const screen = screenPreview ? ['--screen-preview'] : []
+  const args = [dll, ...transport, '--dry-run', '--address', '127.0.0.1', '--port', '0', '--state-dir', stateDir, ...lab, ...screen, ...webRoot]
   const child = spawn(command, args, {
     cwd: root,
     env,

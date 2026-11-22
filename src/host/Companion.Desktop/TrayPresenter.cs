@@ -39,6 +39,10 @@ internal static class TrayPresenter
     public static TrayView Describe(HostStatus status)
     {
         var phone = status.ConnectedDevice is { } device ? $"Connected: {device}" : "No phone connected";
+        if (status.ScreenViewer is not null)
+        {
+            phone += " · viewing your screen"; // M2.1: Screen Preview is open on that phone.
+        }
         var (look, line) = status switch
         {
             { Phase: HostPhase.NotStarted or HostPhase.Starting } => (TrayLook.Idle, "Starting…"),

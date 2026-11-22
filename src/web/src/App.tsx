@@ -7,6 +7,7 @@ import { ContextRow } from './components/ContextRow'
 import { Dock, type PanelKind } from './components/Dock'
 import { KeyboardPanel } from './components/KeyboardPanel'
 import { RowSheet } from './components/RowSheet'
+import { ScreenPreview } from './components/ScreenPreview'
 import { SettingsSheet } from './components/SettingsSheet'
 import { StatusBar } from './components/StatusBar'
 import { Touchpad, type TouchpadActions } from './components/Touchpad'
@@ -58,6 +59,9 @@ export function App({ connection, diagnostics, lab }: { connection: HostConnecti
   const [padArea, setPadArea] = useState<HTMLElement | null>(null)
   // Keyboard mode's palette takes the top of the pad area while it is open; the touchpad keeps the rest.
   const [paletteOpen, setPaletteOpen] = useState(false)
+  // Screen Preview (M2.1): over the whole app while open; the touchpad and panels stay as they were underneath.
+  const [screenOpen, setScreenOpen] = useState(false)
+  const screenOffered = snapshot.status.kind === 'ready' && snapshot.status.features.includes('screen')
   const keyboard = useMemo(() => new KeyboardController(connection, KEYBOARD_TIMERS), [connection])
 
   useEffect(() => {
@@ -142,6 +146,20 @@ export function App({ connection, diagnostics, lab }: { connection: HostConnecti
     [connection, changeDragLock, keyboard],
   )
 
+  // Screen Preview never asks for pictures while the app is in the background: Auto Refresh stops at once.
+  useEffect(() => {
+    const onHidden = () => {
+      if (document.visibilityState === 'hidden') connection.screen.pageHidden()
+    }
+    const onPageHide = () => connection.screen.pageHidden()
+    document.addEventListener('visibilitychange', onHidden)
+    window.addEventListener('pagehide', onPageHide)
+    return () => {
+      document.removeEventListener('visibilitychange', onHidden)
+      window.removeEventListener('pagehide', onPageHide)
+    }
+  }, [connection])
+
   // Losing focus (incoming call, Control Center, app switch) ends any held button.
   useEffect(() => {
     const onBlur = () => {
@@ -185,6 +203,22 @@ export function App({ connection, diagnostics, lab }: { connection: HostConnecti
     composeField.current?.focus()
   }
 
+  /** Opens Screen Preview. Like a panel, it ends a drag lock and leaves keyboard mode first: nothing stays held under it. */
+  const openScreen = () => {
+    if (dragLockedRef.current) changeDragLock(false)
+    if (panel === 'keyboard') {
+      leaveKeyboard()
+      setPanel(null)
+    }
+    connection.screen.open()
+    setScreenOpen(true)
+  }
+
+  const closeScreen = () => {
+    connection.screen.close()
+    setScreenOpen(false)
+  }
+
   const changeSettings = (next: Settings) => {
     setSettings(next)
     saveSettings(next)
@@ -197,6 +231,7 @@ export function App({ connection, diagnostics, lab }: { connection: HostConnecti
         showLatency={settings.latencyInStatusBar}
         diagnosticEvents={settings.diagnostics ? diagnosticsSnapshot.total : null}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenScreen={screenOffered && !lab ? openScreen : null}
       />
       <main className="pad-area" ref={setPadArea} data-palette={paletteOpen ? 'open' : undefined}>
         <Touchpad connection={connection} diagnostics={diagnostics} settings={settings} actions={touchpadActions} />
@@ -249,6 +284,7 @@ export function App({ connection, diagnostics, lab }: { connection: HostConnecti
           }}
         />
       )}
+      {screenOpen && <ScreenPreview connection={connection} snapshot={snapshot} onClose={closeScreen} />}
       {rowSheet && <RowSheet prefs={workspace} foreground={snapshot.foreground} focus={rowSheet.focus} onChange={changeWorkspace} onClose={() => setRowSheet(null)} />}
     </div>
   )

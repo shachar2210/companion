@@ -11,12 +11,13 @@
     "motion": { "burst": 250, "perSecond": 250, "whenExceeded": "drop" },
     "control": { "burst": 60, "perSecond": 30, "whenExceeded": "close" },
     "keyboard": { "burst": 120, "perSecond": 60, "whenExceeded": "close" },
-    "transfer": { "burst": 256, "perSecond": 128, "whenExceeded": "close" }
+    "transfer": { "burst": 256, "perSecond": 128, "whenExceeded": "close" },
+    "screen": { "burst": 10, "perSecond": 4, "whenExceeded": "close" }
   },
   "features": {
     "$comment": "Feature names that session.ready may grant. The host grants them only over TLS, to a device paired over TLS, from this PC or an approved network. 'clipboard' (M1.1) covers text transfer both ways. 'keyboard' (M1.2) covers input.text, input.key, input.key_hold and action.run. 'context' (M1.5) covers context.app and action.run with 'app'; only a host that can tell which app is in front offers it.",
-    "known": ["keyboard", "clipboard", "context"],
-    "implemented": ["keyboard", "clipboard", "context"]
+    "known": ["keyboard", "clipboard", "context", "screen"],
+    "implemented": ["keyboard", "clipboard", "context", "screen"]
   },
   "clientMessageTypes": {
     "$comment": "Every client-to-host type: its rate budget, largest size in UTF-8 bytes, and the feature a session needs to send it (null = always allowed once authenticated). Messages needing a feature the session lacks close it with 4009.",
@@ -36,7 +37,21 @@
     "input.text": { "budget": "keyboard", "maxBytes": 1024, "feature": "keyboard" },
     "input.key": { "budget": "keyboard", "maxBytes": 1024, "feature": "keyboard" },
     "input.key_hold": { "budget": "keyboard", "maxBytes": 1024, "feature": "keyboard" },
-    "action.run": { "budget": "keyboard", "maxBytes": 1024, "feature": "keyboard" }
+    "action.run": { "budget": "keyboard", "maxBytes": 1024, "feature": "keyboard" },
+    "screen.open": { "budget": "screen", "maxBytes": 1024, "feature": "screen" },
+    "screen.capture": { "budget": "screen", "maxBytes": 1024, "feature": "screen" },
+    "screen.close": { "budget": "screen", "maxBytes": 1024, "feature": "screen" }
+  },
+  "screen": {
+    "$comment": "Screen Preview (M2.1). The 'screen' feature is granted like 'keyboard' (TLS, a device paired over TLS, an approved network), and only by hosts that can capture the screen. On top of it, the owner's Screen Preview switch on the PC decides every capture; no message can change it. The phone sends screen.open when the preview opens: the host answers screen.state {enabled, displays} (displays only while enabled) and shows on the PC that this phone is viewing its screen; it sends screen.state again whenever the owner turns the switch on or off while the preview is open, and never to a phone that didn't open it. screen.capture {id, display?} asks for one picture (display: an index into displays, default 0, the primary; a display that is gone falls back to 0). The answer carries the id: screen.refused {id, error}, or screen.frame {id, display, width, height, format, bytes, parts, displays} followed by exactly 'parts' binary WebSocket messages of at most partBytes bytes each, in order, together 'bytes' bytes of a JPEG. Text messages may arrive between the parts; a screen.refused with the frame's id ('stopped' or 'disabled') ends it early, and its parts are discarded. One capture at a time per session ('busy' otherwise); the phone asks for the next one only after the previous answer, and gives up after captureTimeoutMs. screen.close, the end of the session or the owner's switch stops a picture on its way. Pictures are never written to disk, logged or cached; binary messages are host-to-phone only (a phone's binary message still closes the session).",
+    "maxImageBytes": 4194304,
+    "partBytes": 32768,
+    "maxParts": 128,
+    "maxDisplays": 16,
+    "format": "jpeg",
+    "captureTimeoutMs": 15000,
+    "autoRefreshMs": 1000,
+    "errors": ["disabled", "not_open", "busy", "locked", "no_display", "too_large", "failed", "stopped"]
   },
   "transfers": {
     "$comment": "Text transfer (M1.1). Senders split text so that each part's JSON-escaped text (escaped as JSON.stringify does) is at most partTextBytes UTF-8 bytes, and send the next part only after transfer.ack for the previous one. maxTextBytes is the UTF-8 size of the whole text; maxTypeChars counts UTF-16 units. A transfer that sees no part or acknowledgement for idleTimeoutMs is abandoned. Results carry error and warning codes, never text. The 'lab' delivery saves a keyboard-lab recording (development only, S2) on the PC when the host runs with --keyboard-lab; otherwise it fails with not_available. A warning on a successful Paste in PC app means the text is on the PC clipboard but Ctrl+V was not pressed.",
@@ -148,7 +163,11 @@
       { "name": "a keys action of a modifier alone (Start)", "message": { "v": 1, "type": "action.run", "seq": 151, "action": { "kind": "keys", "chords": [["win"]] } } },
       { "name": "a keys action of a key alone, at the chord limit", "message": { "v": 1, "type": "action.run", "seq": 152, "action": { "kind": "keys", "chords": [["Escape"], ["ctrl", "shift", "Escape"], ["AudioVolumeUp"], ["alt", "Tab"]] } } },
       { "name": "a keys action meant for one app", "message": { "v": 1, "type": "action.run", "seq": 153, "action": { "kind": "keys", "chords": [["ctrl", "Backquote"]] }, "app": "vscode" } },
-      { "name": "a keys action for Ableton Live", "message": { "v": 1, "type": "action.run", "seq": 154, "action": { "kind": "keys", "chords": [["Space"]] }, "app": "ableton" } }
+      { "name": "a keys action for Ableton Live", "message": { "v": 1, "type": "action.run", "seq": 154, "action": { "kind": "keys", "chords": [["Space"]] }, "app": "ableton" } },
+      { "name": "open screen preview", "message": { "v": 1, "type": "screen.open" } },
+      { "name": "a picture of the primary display", "message": { "v": 1, "type": "screen.capture", "id": 1, "display": 0 } },
+      { "name": "a picture of the second display", "message": { "v": 1, "type": "screen.capture", "id": 2, "display": 1 } },
+      { "name": "close screen preview", "message": { "v": 1, "type": "screen.close" } }
     ],
     "invalid": [
       { "name": "malformed JSON", "raw": "{\"v\":1,\"type\":", "error": "malformed" },
@@ -258,7 +277,12 @@
       { "name": "an action for an unknown app", "raw": "{\"v\":1,\"type\":\"action.run\",\"seq\":1,\"action\":{\"kind\":\"keys\",\"chords\":[[\"ctrl\",\"KeyT\"]]},\"app\":\"notepad\"}", "error": "invalid_field" },
       { "name": "an action whose app is null", "raw": "{\"v\":1,\"type\":\"action.run\",\"seq\":1,\"action\":{\"kind\":\"keys\",\"chords\":[[\"ctrl\",\"KeyT\"]]},\"app\":null}", "error": "invalid_field" },
       { "name": "an action whose app is a number", "raw": "{\"v\":1,\"type\":\"action.run\",\"seq\":1,\"action\":{\"kind\":\"keys\",\"chords\":[[\"ctrl\",\"KeyT\"]]},\"app\":3}", "error": "invalid_field" },
-      { "name": "an action whose app differs in case", "raw": "{\"v\":1,\"type\":\"action.run\",\"seq\":1,\"action\":{\"kind\":\"keys\",\"chords\":[[\"ctrl\",\"KeyT\"]]},\"app\":\"Chrome\"}", "error": "invalid_field" }
+      { "name": "an action whose app differs in case", "raw": "{\"v\":1,\"type\":\"action.run\",\"seq\":1,\"action\":{\"kind\":\"keys\",\"chords\":[[\"ctrl\",\"KeyT\"]]},\"app\":\"Chrome\"}", "error": "invalid_field" },
+      { "name": "a screen capture without an id", "raw": "{\"v\":1,\"type\":\"screen.capture\",\"display\":0}", "error": "invalid_field" },
+      { "name": "a screen capture with id 0", "raw": "{\"v\":1,\"type\":\"screen.capture\",\"id\":0}", "error": "invalid_field" },
+      { "name": "a screen capture with a fractional id", "raw": "{\"v\":1,\"type\":\"screen.capture\",\"id\":1.5}", "error": "invalid_field" },
+      { "name": "a screen capture of display 16", "raw": "{\"v\":1,\"type\":\"screen.capture\",\"id\":1,\"display\":16}", "error": "invalid_field" },
+      { "name": "a screen capture of a negative display", "raw": "{\"v\":1,\"type\":\"screen.capture\",\"id\":1,\"display\":-1}", "error": "invalid_field" }
     ]
   },
   "hostToClient": {
@@ -282,7 +306,11 @@
       { "name": "Ableton Live 12 in front", "message": { "v": 1, "type": "context.app", "app": "ableton", "version": 12 } },
       { "name": "no known app in front", "message": { "v": 1, "type": "context.app", "app": null } },
       { "name": "an app this page does not know yet", "message": { "v": 1, "type": "context.app", "app": "figma" } },
-      { "name": "an action refused because its app is not in front", "message": { "v": 1, "type": "input.refused", "seq": 153, "error": "wrong_app" } }
+      { "name": "an action refused because its app is not in front", "message": { "v": 1, "type": "input.refused", "seq": 153, "error": "wrong_app" } },
+      { "name": "screen preview allowed, two displays", "message": { "v": 1, "type": "screen.state", "enabled": true, "displays": [{ "width": 2560, "height": 1440, "primary": true }, { "width": 1920, "height": 1080, "primary": false }] } },
+      { "name": "screen preview off on the PC", "message": { "v": 1, "type": "screen.state", "enabled": false, "displays": [] } },
+      { "name": "a picture in eight parts", "message": { "v": 1, "type": "screen.frame", "id": 7, "display": 0, "width": 1920, "height": 1080, "format": "jpeg", "bytes": 250000, "parts": 8, "displays": [{ "width": 2560, "height": 1440, "primary": true }] } },
+      { "name": "no picture: the PC is locked", "message": { "v": 1, "type": "screen.refused", "id": 8, "error": "locked" } }
     ],
     "invalid": [
       { "name": "malformed JSON", "raw": "{", "error": "malformed" },
@@ -311,7 +339,13 @@
       { "name": "app context without app", "raw": "{\"v\":1,\"type\":\"context.app\"}", "error": "invalid_field" },
       { "name": "app context with a numeric app", "raw": "{\"v\":1,\"type\":\"context.app\",\"app\":7}", "error": "invalid_field" },
       { "name": "app context with a fractional version", "raw": "{\"v\":1,\"type\":\"context.app\",\"app\":\"ableton\",\"version\":12.5}", "error": "invalid_field" },
-      { "name": "app context with a string version", "raw": "{\"v\":1,\"type\":\"context.app\",\"app\":\"ableton\",\"version\":\"12\"}", "error": "invalid_field" }
+      { "name": "app context with a string version", "raw": "{\"v\":1,\"type\":\"context.app\",\"app\":\"ableton\",\"version\":\"12\"}", "error": "invalid_field" },
+      { "name": "screen state without enabled", "raw": "{\"v\":1,\"type\":\"screen.state\",\"displays\":[]}", "error": "invalid_field" },
+      { "name": "screen state with a display of zero width", "raw": "{\"v\":1,\"type\":\"screen.state\",\"enabled\":true,\"displays\":[{\"width\":0,\"height\":1080,\"primary\":true}]}", "error": "invalid_field" },
+      { "name": "a picture larger than the limit", "raw": "{\"v\":1,\"type\":\"screen.frame\",\"id\":1,\"display\":0,\"width\":1920,\"height\":1080,\"format\":\"jpeg\",\"bytes\":4194305,\"parts\":129,\"displays\":[]}", "error": "invalid_field" },
+      { "name": "a picture whose parts can't hold its bytes", "raw": "{\"v\":1,\"type\":\"screen.frame\",\"id\":1,\"display\":0,\"width\":1920,\"height\":1080,\"format\":\"jpeg\",\"bytes\":100000,\"parts\":2,\"displays\":[]}", "error": "invalid_field" },
+      { "name": "a picture in another format", "raw": "{\"v\":1,\"type\":\"screen.frame\",\"id\":1,\"display\":0,\"width\":1920,\"height\":1080,\"format\":\"png\",\"bytes\":1000,\"parts\":1,\"displays\":[]}", "error": "invalid_field" },
+      { "name": "a screen refusal without an id", "raw": "{\"v\":1,\"type\":\"screen.refused\",\"error\":\"busy\"}", "error": "invalid_field" }
     ]
   }
 }

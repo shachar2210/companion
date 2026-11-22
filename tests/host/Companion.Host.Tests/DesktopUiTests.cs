@@ -78,6 +78,14 @@ internal sealed class FakeDesktopHost : IDesktopHost
 
     public void SetStartWithWindows(bool on) => Calls.Add($"StartWithWindows {on}");
 
+    public bool ScreenPreview { get; set; }
+
+    public void SetScreenPreview(bool on)
+    {
+        Calls.Add($"ScreenPreview {on}");
+        ScreenPreview = on;
+    }
+
     public string ForgetNetworks() => "Forgot.";
 
     public void OpenDataFolder() => Calls.Add("OpenDataFolder");
@@ -298,6 +306,36 @@ public sealed class DesktopUiTests
     }
 
     [Fact]
+    public void Screen_preview_is_off_until_the_owner_ticks_it_and_says_who_is_viewing()
+    {
+        OnSta(() =>
+        {
+            var host = HostWithDevices();
+            using var window = Build(host);
+            window.Navigate(PageKind.Settings);
+            var box = Descendants(window).OfType<CheckBox>().Single(c => c.Text == "Let paired iPhones see this PC's screen");
+            Assert.False(box.Checked);
+            Assert.Contains(AllText(window), t => t.StartsWith("Off: iPhones can't see this PC's screen", StringComparison.Ordinal));
+
+            box.Checked = true; // The owner's click.
+            Assert.Equal(["ScreenPreview True"], host.Calls.Where(c => c.StartsWith("ScreenPreview", StringComparison.Ordinal)));
+
+            host.Status = host.Status with { ScreenPreviewEnabled = true, ScreenViewer = "iPhone · Home Screen" };
+            window.Navigate(PageKind.Settings); // A page refreshes when it shows (ShowStatus does it only for a visible window).
+            Assert.True(box.Checked);
+            Assert.Contains(AllText(window), t => t == "iPhone · Home Screen is viewing your screen now. Untick the box to stop it at once.");
+            window.Navigate(PageKind.Overview);
+            Assert.Contains(
+                new OverviewRow("Screen Preview", "iPhone · Home Screen is viewing your screen", Tone.Warning),
+                Descendants(window).OfType<InfoTable>().SelectMany(t => t.Rows));
+
+            // Refreshing the page never clicks the box by itself.
+            window.Navigate(PageKind.Settings);
+            Assert.Single(host.Calls, c => c.StartsWith("ScreenPreview", StringComparison.Ordinal));
+        });
+    }
+
+    [Fact]
     public void Devices_show_names_and_state_but_no_ids()
     {
         OnSta(() =>
@@ -443,6 +481,14 @@ public sealed class DesktopUiTests
             window.Navigate(PageKind.InstallCertificate);
             Click(window, "What does full trust mean?");
             Save(window, Path.Combine(folder!, "7b-install-local.png"));
+
+            // M2.1: Screen Preview on, with an iPhone viewing the screen.
+            host.ScreenPreview = true;
+            host.Status = Running("iPhone · Home Screen") with { ScreenPreviewEnabled = true, ScreenViewer = "iPhone · Home Screen" };
+            window.Navigate(PageKind.Overview);
+            Save(window, Path.Combine(folder!, "1d-overview-screen-preview.png"));
+            window.Navigate(PageKind.Settings);
+            Save(window, Path.Combine(folder!, "4d-settings-screen-preview.png"));
         });
     }
 

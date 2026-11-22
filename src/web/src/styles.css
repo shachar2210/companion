@@ -2229,3 +2229,187 @@ button {
     padding: 12px;
   }
 }
+
+/* Screen Preview (M2.1): the PC's screen over the whole app, above the pad's notices and the sheets' backdrop (the
+   status bar is covered, so the header repeats the connection in a word). Touches here never reach the touchpad. */
+.status-bar .screen-button {
+  margin-right: -4px;
+}
+
+.screen-preview {
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  gap: 8px;
+  padding: max(8px, env(safe-area-inset-top)) max(var(--gutter), env(safe-area-inset-right))
+    max(10px, env(safe-area-inset-bottom)) max(var(--gutter), env(safe-area-inset-left));
+  background: var(--bg);
+  animation: panel-in 160ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .screen-preview {
+    animation: none;
+  }
+}
+
+.screen-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+
+.screen-header .screen-close {
+  margin: 0 0 0 -8px;
+  color: var(--text);
+}
+
+.screen-title {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+
+.screen-title h2 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.screen-connection {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.screen-connection .status-dot {
+  width: 7px;
+  height: 7px;
+}
+
+.screen-auto {
+  flex: none;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.screen-auto[aria-pressed='true'] {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.screen-header button:disabled {
+  opacity: 0.4;
+}
+
+.screen-header .screen-refresh {
+  color: var(--text);
+}
+
+.screen-header .screen-refresh:disabled {
+  opacity: 1;
+}
+
+.screen-spinner {
+  width: 18px;
+  height: 18px;
+  border: 2.5px solid color-mix(in srgb, var(--muted) 25%, transparent);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: overlay-spin 0.9s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .screen-spinner {
+    animation-duration: 2.4s;
+  }
+}
+
+.screen-displays {
+  justify-self: start;
+}
+
+/* The picture's box: it owns every touch (zoom, pan), so Safari never scrolls or zooms the page instead. */
+.screen-viewport {
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: #000;
+  touch-action: none;
+}
+
+.screen-image {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  transform-origin: 0 0;
+  will-change: transform;
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+
+.screen-message {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 24px;
+  background: var(--pad);
+  color: var(--muted);
+  font-size: 14px;
+  text-align: center;
+}
+
+.screen-message strong {
+  color: var(--text);
+  font-size: 16px;
+}
+
+.screen-message .overlay-spinner,
+.screen-message .overlay-mark {
+  margin-bottom: 8px;
+}
+
+/* Over an older picture: says what is wrong, so it never passes for a new one. */
+.screen-notice {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  left: 10px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  color: var(--text);
+  font-size: 13px;
+  pointer-events: none;
+}
+
+.screen-footer {
+  min-height: 18px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}

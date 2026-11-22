@@ -2,7 +2,7 @@ using Companion.Core.RateLimiting;
 
 namespace Companion.Core.Protocol;
 
-/// <summary>Optional capabilities a session may be granted. Wire names: <c>keyboard</c>, <c>clipboard</c>, <c>context</c>.</summary>
+/// <summary>Optional capabilities a session may be granted. Wire names: <c>keyboard</c>, <c>clipboard</c>, <c>context</c>, <c>screen</c>.</summary>
 public enum Feature
 {
     Keyboard,
@@ -13,6 +13,13 @@ public enum Feature
     /// meant for one app (<c>action.run</c> with <c>app</c>) only while it is.
     /// </summary>
     Context,
+
+    /// <summary>
+    /// M2.1: Screen Preview, pictures of the PC's screen on the phone. Offered only by hosts that can capture the screen;
+    /// on top of the feature, the owner's switch on the PC (<see cref="Companion.Core.Screen.ScreenAccess"/>) decides
+    /// every capture.
+    /// </summary>
+    Screen,
 }
 
 /// <summary>
@@ -27,6 +34,9 @@ public enum MessageBudget
     Control,
     Keyboard,
     Transfer,
+
+    /// <summary>M2.1: Screen Preview's requests (open, capture, close).</summary>
+    Screen,
 }
 
 /// <summary>How the host treats one client message type.</summary>
@@ -39,20 +49,22 @@ public sealed record MessageRule(MessageBudget Budget, int MaxBytes, Feature? Fe
 public sealed record BudgetSpec(double Burst, double PerSecond);
 
 /// <summary>The per-connection budget sizes. <see cref="Default"/> matches the protocol fixtures.</summary>
-public sealed record RateBudgets(BudgetSpec Motion, BudgetSpec Control, BudgetSpec Keyboard, BudgetSpec Transfer)
+public sealed record RateBudgets(BudgetSpec Motion, BudgetSpec Control, BudgetSpec Keyboard, BudgetSpec Transfer, BudgetSpec Screen)
 {
     /// <summary>
     /// Motion: a 120 Hz client uses about half the sustained rate. Control: buttons, release, pings,
     /// hello. Transfer: every transfer message (parts, acknowledgements, cancels, clipboard requests);
     /// the burst covers the largest transfer (at most 128 parts), and parts are paced one at a time by
     /// acknowledgements anyway. Keyboard (M1.2): typed text, keys, holds and actions; a fast typist sends
-    /// about 10 messages a second, and iOS key repeat about 20.
+    /// about 10 messages a second, and iOS key repeat about 20. Screen (M2.1): the phone asks for one picture at a time,
+    /// at most about once a second with Auto Refresh; the burst leaves room for quick taps on Refresh.
     /// </summary>
     public static RateBudgets Default { get; } = new(
         Motion: new(250, 250),
         Control: new(60, 30),
         Keyboard: new(120, 60),
-        Transfer: new(256, 128));
+        Transfer: new(256, 128),
+        Screen: new(10, 4));
 }
 
 /// <summary>
@@ -67,6 +79,7 @@ public static class MessagePolicy
     private static readonly MessageRule TransferPart = new(MessageBudget.Transfer, ProtocolConstants.MaxFrameBytes, Feature.Clipboard);
     private static readonly MessageRule TransferControl = new(MessageBudget.Transfer, ProtocolConstants.DefaultMessageBytes, Feature.Clipboard);
     private static readonly MessageRule KeyboardInput = new(MessageBudget.Keyboard, ProtocolConstants.DefaultMessageBytes, Feature.Keyboard);
+    private static readonly MessageRule ScreenRequest = new(MessageBudget.Screen, ProtocolConstants.DefaultMessageBytes, Feature.Screen);
 
     /// <summary>Rules by wire type name.</summary>
     public static IReadOnlyDictionary<string, MessageRule> ByType { get; } = new Dictionary<string, MessageRule>(StringComparer.Ordinal)
@@ -88,6 +101,9 @@ public static class MessagePolicy
         ["transfer.ack"] = TransferControl,
         ["transfer.cancel"] = TransferControl,
         ["clipboard.get"] = TransferControl,
+        ["screen.open"] = ScreenRequest,
+        ["screen.capture"] = ScreenRequest,
+        ["screen.close"] = ScreenRequest,
     };
 
     public static string TypeOf(ClientMessage message) => message switch
@@ -109,6 +125,9 @@ public static class MessagePolicy
         TransferAckMessage => "transfer.ack",
         TransferCancelMessage => "transfer.cancel",
         ClipboardGetMessage => "clipboard.get",
+        ScreenOpenMessage => "screen.open",
+        ScreenCaptureMessage => "screen.capture",
+        ScreenCloseMessage => "screen.close",
         _ => throw new ArgumentOutOfRangeException(nameof(message), message.GetType().Name, "No rule for this message type."),
     };
 
@@ -148,6 +167,7 @@ public sealed class MessageGate(RateBudgets budgets, TimeProvider time)
     private readonly TokenBucket _control = Bucket(budgets.Control, time);
     private readonly TokenBucket _keyboard = Bucket(budgets.Keyboard, time);
     private readonly TokenBucket _transfer = Bucket(budgets.Transfer, time);
+    private readonly TokenBucket _screen = Bucket(budgets.Screen, time);
 
     public Admission Admit(ClientMessage message, int sizeBytes, IReadOnlySet<Feature> granted)
     {
@@ -177,6 +197,7 @@ public sealed class MessageGate(RateBudgets budgets, TimeProvider time)
             MessageBudget.Motion => _motion,
             MessageBudget.Control => _control,
             MessageBudget.Keyboard => _keyboard,
+            MessageBudget.Screen => _screen,
             _ => _transfer,
         };
         if (bucket.TryTake())

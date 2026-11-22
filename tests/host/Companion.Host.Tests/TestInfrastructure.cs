@@ -488,6 +488,36 @@ internal sealed class PhoneClient : IAsyncDisposable
         return document.RootElement.Clone();
     }
 
+    /// <summary>
+    /// The next message, text or binary (M2.1: a Screen Preview picture's parts are binary). Fails the test if the host
+    /// closes instead.
+    /// </summary>
+    public async Task<(JsonElement? Message, byte[]? Binary)> ReceiveAnyAsync()
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        var buffer = new byte[64 * 1024];
+        using var message = new MemoryStream();
+        while (true)
+        {
+            var result = await _socket.ReceiveAsync(buffer, timeout.Token);
+            Assert.True(result.MessageType != WebSocketMessageType.Close, $"expected a message but the host closed the connection with {result.CloseStatus}");
+            message.Write(buffer, 0, result.Count);
+            if (!result.EndOfMessage)
+            {
+                continue;
+            }
+
+            if (result.MessageType == WebSocketMessageType.Binary)
+            {
+                return (null, message.ToArray());
+            }
+
+            using var document = JsonDocument.Parse(message.ToArray());
+            return (document.RootElement.Clone(), null);
+        }
+    }
+
     /// <summary>Reads until the host closes. Returns the close code, or null if the connection was dropped without one.</summary>
     public async Task<int?> ReceiveCloseAsync()
     {

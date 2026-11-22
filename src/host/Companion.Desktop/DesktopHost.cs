@@ -91,6 +91,12 @@ internal interface IDesktopHost
 
     void SetStartWithWindows(bool on);
 
+    /// <summary>M2.1: the owner's Screen Preview switch (off by default). Only the window changes it, never a phone.</summary>
+    bool ScreenPreview { get; }
+
+    /// <summary>Turns Screen Preview on or off (the owner's click); off stops every preview at once.</summary>
+    void SetScreenPreview(bool on);
+
     /// <summary>Forgets allowed networks (after confirmation); the words for the outcome.</summary>
     string ForgetNetworks();
 

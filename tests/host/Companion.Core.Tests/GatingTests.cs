@@ -30,10 +30,10 @@ public sealed class FeaturePolicyTests
     }
 
     [Fact]
-    public void The_keyboard_clipboard_and_context_are_implemented_and_only_a_fully_secure_session_gets_them()
+    public void The_keyboard_clipboard_context_and_screen_are_implemented_and_only_a_fully_secure_session_gets_them()
     {
-        Assert.Equal([Feature.Keyboard, Feature.Clipboard, Feature.Context], FeaturePolicy.Implemented);
-        Assert.Equal(new HashSet<Feature> { Feature.Keyboard, Feature.Clipboard, Feature.Context }, FeaturePolicy.Grant(new SessionSecurity(true, true, true)));
+        Assert.Equal([Feature.Keyboard, Feature.Clipboard, Feature.Context, Feature.Screen], FeaturePolicy.Implemented);
+        Assert.Equal(new HashSet<Feature> { Feature.Keyboard, Feature.Clipboard, Feature.Context, Feature.Screen }, FeaturePolicy.Grant(new SessionSecurity(true, true, true)));
         Assert.Empty(FeaturePolicy.Grant(new SessionSecurity(EncryptedTransport: false, DevicePairedSecurely: true, NetworkApproved: true)));
         Assert.Empty(FeaturePolicy.Grant(new SessionSecurity(EncryptedTransport: true, DevicePairedSecurely: false, NetworkApproved: true)));
         Assert.Empty(FeaturePolicy.Grant(new SessionSecurity(EncryptedTransport: true, DevicePairedSecurely: true, NetworkApproved: false)));
@@ -47,6 +47,32 @@ public sealed class MessageGateTests
     private static readonly MessageRule TransferRule = new(MessageBudget.Transfer, ProtocolConstants.MaxFrameBytes, Feature.Clipboard);
 
     private readonly ManualTimeProvider _time = new();
+
+    [Fact]
+    public void Screen_preview_requests_need_the_screen_feature_and_flooding_them_closes_the_session()
+    {
+        var gate = new MessageGate(RateBudgets.Default, _time);
+        var screen = new HashSet<Feature> { Feature.Screen };
+        var everythingElse = new HashSet<Feature> { Feature.Keyboard, Feature.Clipboard, Feature.Context };
+
+        Assert.Equal(Admission.FeatureUnavailable, gate.Admit(new ScreenOpenMessage(), 40, None));
+        Assert.Equal(Admission.FeatureUnavailable, gate.Admit(new ScreenCaptureMessage(1, 0), 60, everythingElse));
+        Assert.Equal(Admission.FeatureUnavailable, gate.Admit(new ScreenCloseMessage(), 40, everythingElse));
+        Assert.Equal(Admission.TooLarge, gate.Admit(new ScreenCaptureMessage(1, 0), 1025, screen));
+
+        // The burst allows quick taps on Refresh; past it, a reliable request is never dropped: the session closes.
+        for (var i = 0; i < RateBudgets.Default.Screen.Burst; i++)
+        {
+            Assert.Equal(Admission.Accept, gate.Admit(new ScreenCaptureMessage(i + 1, 0), 60, screen));
+        }
+
+        Assert.Equal(Admission.RateLimited, gate.Admit(new ScreenCaptureMessage(99, 0), 60, screen));
+
+        // Its own budget: Screen Preview never uses up what the touchpad's buttons and pings need.
+        Assert.Equal(Admission.Accept, gate.Admit(new PingMessage(1), 30, screen));
+        _time.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(Admission.Accept, gate.Admit(new ScreenCaptureMessage(100, 0), 60, screen));
+    }
 
     [Fact]
     public void A_message_larger_than_its_type_allows_is_rejected()

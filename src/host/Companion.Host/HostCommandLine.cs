@@ -17,7 +17,8 @@ internal sealed record HostCommandLine(
     string? StateDirectory = null,
     string? KeyboardLab = null,
     bool NoDnsUpdate = false,
-    bool LocalHttps = false)
+    bool LocalHttps = false,
+    bool ScreenPreview = false)
 {
     public const string Usage = """
         Usage: Companion.Host (--tls-cert <file> --tls-key <file> | --local-https | --insecure-dev-http) [options]
@@ -43,6 +44,9 @@ internal sealed record HostCommandLine(
           --no-dns-update      Don't point the HTTPS hostname's dynv6 A record at this PC's LAN address
                                (done by default with HTTPS on an approved network, with the token saved
                                by Save-Dynv6Token.ps1; see docs/s1-https.md).
+          --screen-preview     Console host: allow Screen Preview (M2.1) for this run, which Companion.exe
+                               leaves to its own switch in Settings. Needs HTTPS; with --dry-run the
+                               phone sees a test pattern, never this PC's screen.
           -h, --help           Show this help.
         """;
 
@@ -60,7 +64,7 @@ internal sealed record HostCommandLine(
 
     public static bool TryParse(IReadOnlyList<string> args, out HostCommandLine result, out string? error)
     {
-        bool insecure = false, dryRun = false, help = false, diagnostics = false, noDnsUpdate = false, localHttps = false;
+        bool insecure = false, dryRun = false, help = false, diagnostics = false, noDnsUpdate = false, localHttps = false, screenPreview = false;
         IPAddress? address = null;
         var port = CompanionServerOptions.DefaultPort;
         string? webRoot = null, tlsCertificate = null, tlsKey = null, stateDirectory = null, keyboardLab = null;
@@ -85,6 +89,9 @@ internal sealed record HostCommandLine(
                     break;
                 case "--local-https":
                     localHttps = true;
+                    break;
+                case "--screen-preview":
+                    screenPreview = true;
                     break;
                 case "-h" or "--help" or "/?":
                     help = true;
@@ -177,7 +184,7 @@ internal sealed record HostCommandLine(
             return false;
         }
 
-        result = new HostCommandLine(insecure, dryRun, help, address, port, webRoot, diagnostics, tlsCertificate, tlsKey, stateDirectory, keyboardLab, noDnsUpdate, localHttps);
+        result = new HostCommandLine(insecure, dryRun, help, address, port, webRoot, diagnostics, tlsCertificate, tlsKey, stateDirectory, keyboardLab, noDnsUpdate, localHttps, screenPreview);
         return true;
     }
 

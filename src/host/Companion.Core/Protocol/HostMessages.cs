@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Companion.Core.Screen;
 
 namespace Companion.Core.Protocol;
 
@@ -83,6 +84,25 @@ public sealed record ContextAppMessage(
     string? App,
     [property: JsonPropertyName("version"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? AppVersion = null) : HostMessage("context.app");
 
+/// <summary>
+/// M2.1: whether the owner allows Screen Preview on the PC right now (<c>screen.state</c>), and the PC's displays (only
+/// while allowed). Sent in answer to <c>screen.open</c>, then whenever the owner turns the switch on or off while the
+/// preview is open. Phones that never opened the preview never get it.
+/// </summary>
+public sealed record ScreenStateMessage(bool Enabled, IReadOnlyList<DisplayInfo> Displays) : HostMessage("screen.state");
+
+/// <summary>
+/// M2.1: a picture follows (<c>screen.frame</c>): exactly <paramref name="Parts"/> binary WebSocket messages, in order,
+/// together <paramref name="Bytes"/> bytes of <paramref name="Format"/> (JPEG). Other text messages may arrive between
+/// the parts; a <c>screen.refused</c> with the same id ends the picture early (its parts are discarded).
+/// </summary>
+/// <param name="Width">The picture's width in pixels (the display's, or less when it was scaled down).</param>
+public sealed record ScreenFrameMessage(int Id, int Display, int Width, int Height, string Format, int Bytes, int Parts, IReadOnlyList<DisplayInfo> Displays)
+    : HostMessage("screen.frame");
+
+/// <summary>M2.1: no picture for capture <paramref name="Id"/> (<c>screen.refused</c>); <paramref name="Error"/> is a code from <see cref="ScreenProtocol.Errors"/>.</summary>
+public sealed record ScreenRefusedMessage(int Id, string Error) : HostMessage("screen.refused");
+
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(PairPendingMessage))]
 [JsonSerializable(typeof(PairApprovedMessage))]
@@ -93,4 +113,7 @@ public sealed record ContextAppMessage(
 [JsonSerializable(typeof(InputRefusedMessage))]
 [JsonSerializable(typeof(InputAckMessage))]
 [JsonSerializable(typeof(ContextAppMessage))]
+[JsonSerializable(typeof(ScreenStateMessage))]
+[JsonSerializable(typeof(ScreenFrameMessage))]
+[JsonSerializable(typeof(ScreenRefusedMessage))]
 public sealed partial class HostMessageJsonContext : JsonSerializerContext;

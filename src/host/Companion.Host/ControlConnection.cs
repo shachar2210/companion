@@ -18,9 +18,9 @@ namespace Companion.Host;
 /// (awaiting approval) -> active -> closing.
 /// Whatever ends the connection (close, error, idle timeout, replacement, revocation, shutdown),
 /// the input lease is disposed, which releases every button this session pressed, and any transfer
-/// is abandoned before it can reach the clipboard or the keyboard.
+/// is abandoned before it can reach the clipboard or the keyboard, and Screen Preview (M2.1) stops.
 /// </summary>
-public sealed class ControlConnection : ITransferChannel
+public sealed class ControlConnection : ITransferChannel, IScreenChannel
 {
     private static readonly HostMessageJsonContext Json = HostMessageJsonContext.Default;
 
@@ -43,6 +43,7 @@ public sealed class ControlConnection : ITransferChannel
     private readonly Action? _keysInjecting;
     private readonly AppContextMonitor? _apps;
     private readonly SemaphoreSlim _contextLock = new(1, 1);
+    private readonly ScreenPreviewSession? _screen;
     private readonly byte[] _discard = new byte[1024];
 
     // The receive buffer: 1 KB until the session is active, then 32 KB (see ReceiveMessageAsync).
@@ -81,7 +82,8 @@ public sealed class ControlConnection : ITransferChannel
         Action<TransferReport>? transferReport,
         Action? textInjecting = null,
         KeyboardLabArchive? lab = null,
-        AppContextMonitor? apps = null)
+        AppContextMonitor? apps = null,
+        ScreenPreviewService? screen = null)
     {
         _socket = socket;
         RemoteAddress = remoteAddress;
@@ -98,6 +100,7 @@ public sealed class ControlConnection : ITransferChannel
         _keysInjecting = textInjecting;
         _apps = apps;
         _transfers = new TransferSession(clipboard, time, this, () => Device?.Name, transferReport, textInjecting, lab);
+        _screen = screen is null ? null : new ScreenPreviewSession(screen, this, () => Device?.Name);
     }
 
     private enum Phase
@@ -204,6 +207,7 @@ public sealed class ControlConnection : ITransferChannel
 
         EndReason = reason;
         _transfers.Abort();
+        _screen?.Abort();
         lease?.Dispose();
         attempt?.Cancel();
         _ = SendCloseAsync((WebSocketCloseStatus)closeCode, reason);
@@ -298,6 +302,19 @@ public sealed class ControlConnection : ITransferChannel
             case (Phase.Active, ClipboardGetMessage get):
                 await _transfers.OnClipboardGetAsync(get);
                 break;
+            case (Phase.Active, ScreenOpenMessage or ScreenCaptureMessage or ScreenCloseMessage) when _screen is null:
+                // Never granted without a screen source; a backstop only.
+                RequestClose(CloseCodes.FeatureUnavailable, "this feature is not available on this connection");
+                return;
+            case (Phase.Active, ScreenOpenMessage):
+                await _screen!.OnOpenAsync();
+                break;
+            case (Phase.Active, ScreenCaptureMessage capture):
+                await _screen!.OnCaptureAsync(capture); // Returns at once: the picture is made and sent from a worker.
+                break;
+            case (Phase.Active, ScreenCloseMessage):
+                await _screen!.OnCloseAsync();
+                break;
             default:
                 RequestClose(CloseCodes.ProtocolError, "unexpected message in this state");
                 return;
@@ -325,6 +342,14 @@ public sealed class ControlConnection : ITransferChannel
 
     Task ITransferChannel.SendPartAsync(string id, int part, int parts, string text) =>
         SendPayloadAsync(TransferText.PartMessage(id, part, parts, text));
+
+    Task IScreenChannel.SendStateAsync(ScreenStateMessage state) => SendAsync(state, Json.ScreenStateMessage);
+
+    Task IScreenChannel.SendFrameAsync(ScreenFrameMessage frame) => SendAsync(frame, Json.ScreenFrameMessage);
+
+    Task IScreenChannel.SendPartAsync(ReadOnlyMemory<byte> part) => SendPayloadAsync(part, WebSocketMessageType.Binary);
+
+    Task IScreenChannel.SendRefusedAsync(ScreenRefusedMessage refused) => SendAsync(refused, Json.ScreenRefusedMessage);
 
     /// <summary>
     /// Applies input in arrival order on the receive loop, keyboard included, so keys, text and clicks
@@ -714,6 +739,7 @@ public sealed class ControlConnection : ITransferChannel
         }
 
         _transfers.Abort();
+        _screen?.Abort();
         lease?.Dispose();
         attempt?.Cancel();
         _sessions.Untrack(this);
@@ -770,10 +796,11 @@ public sealed class ControlConnection : ITransferChannel
         where T : HostMessage => SendPayloadAsync(JsonSerializer.SerializeToUtf8Bytes(message, typeInfo));
 
     /// <summary>
-    /// Sends one complete text frame. Frames never interleave: each send holds the lock for one frame,
-    /// so a transfer part (at most ~16 KB) is the most a pong or result ever waits behind.
+    /// Sends one complete frame (text, or a binary part of a Screen Preview picture). Frames never interleave: each
+    /// send holds the lock for one frame, so a transfer part (at most ~16 KB) or a picture's part (at most 32 KB) is the
+    /// most a pong or result ever waits behind.
     /// </summary>
-    private async Task SendPayloadAsync(byte[] payload)
+    private async Task SendPayloadAsync(ReadOnlyMemory<byte> payload, WebSocketMessageType type = WebSocketMessageType.Text)
     {
         await _sendLock.WaitAsync();
         try
@@ -784,7 +811,7 @@ public sealed class ControlConnection : ITransferChannel
             }
 
             using var timeout = new CancellationTokenSource(_options.SendTimeout);
-            await _socket.SendAsync(payload, WebSocketMessageType.Text, endOfMessage: true, timeout.Token);
+            await _socket.SendAsync(payload, type, endOfMessage: true, timeout.Token);
         }
         finally
         {

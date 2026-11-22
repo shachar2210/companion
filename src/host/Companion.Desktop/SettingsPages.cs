@@ -23,6 +23,10 @@ internal sealed class SettingsPage : Page
     private readonly CheckBox _startWithWindows = new() { Text = "Start Companion when I sign in to Windows", AutoSize = true, Font = Theme.Body, ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 6) };
     private readonly Label _startNote = Ui.Muted();
 
+    // Screen Preview (M2.1)
+    private readonly CheckBox _screenPreview = new() { Text = "Let paired iPhones see this PC's screen", AutoSize = true, Font = Theme.Body, ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 6) };
+    private readonly DotLabel _screenNote = new() { Font = Theme.Small, ForeColor = Theme.Muted };
+
     // Connection
     private readonly DotLabel _connection = new() { Font = Theme.Strong, Margin = new Padding(0, 0, 0, 4) };
     private readonly Label _method = Ui.Muted();
@@ -64,6 +68,15 @@ internal sealed class SettingsPage : Page
             }
         };
         Add(Section("General", _startWithWindows, _startNote));
+
+        _screenPreview.CheckedChanged += (_, _) =>
+        {
+            if (!_updating)
+            {
+                _host.SetScreenPreview(_screenPreview.Checked);
+            }
+        };
+        Add(Section("Screen Preview", _screenPreview, _screenNote));
 
         var manage = new FlatButton("Manage connection…");
         manage.Click += (_, _) => _navigator.Navigate(PageKind.Connection);
@@ -127,6 +140,7 @@ internal sealed class SettingsPage : Page
         _updating = true;
         _startWithWindows.Checked = host.StartupChangeable && host.Startup == StartupState.On;
         _startWithWindows.Enabled = host.StartupChangeable;
+        _screenPreview.Checked = host.ScreenPreview;
         _updating = false;
         _startNote.Text = !host.StartupChangeable ? StartupLockedNote : host.Startup switch
         {
@@ -134,6 +148,9 @@ internal sealed class SettingsPage : Page
             StartupState.OtherLocation => $"Start with Windows is set for another copy of Companion ({host.StartupOtherPath}). Tick the box to use this one.",
             _ => "Off: start Companion yourself when you need it.",
         };
+
+        // Screen Preview
+        (_screenNote.Text, _screenNote.Tone) = ScreenPreviewWords.Describe(host.ScreenPreview, host.Status.ScreenViewer);
 
         // Connection: one line, the method, and only what needs attention; the rest on request.
         var summary = ConnectionPresenter.Summarize(host.Status, host.Connection, DateTimeOffset.UtcNow);

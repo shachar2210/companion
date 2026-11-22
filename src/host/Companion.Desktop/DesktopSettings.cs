@@ -50,6 +50,12 @@ internal sealed record DesktopSettings
     /// <summary>M1.7: the first-run setup's progress; absent for installations set up before it existed.</summary>
     public SetupProgress? Setup { get; init; }
 
+    /// <summary>
+    /// M2.1: Screen Preview, whether paired iPhones may show this PC's screen. Off unless the owner turns it on in
+    /// Settings; no phone can change it. A test copy (<c>--state-dir</c>) keeps its own.
+    /// </summary>
+    public bool ScreenPreview { get; init; }
+
     public const string ManagedHttps = "managed";
 
     public const string LocalHttps = "local";

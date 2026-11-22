@@ -116,6 +116,14 @@ internal static class OverviewPresenter
             rows.Add(new OverviewRow("Secure connection", "Off (development mode)", Tone.Warning));
         }
 
+        // Screen Preview (M2.1): only once the owner turned it on, and loud while a phone is viewing.
+        if (status.Phase == HostPhase.Running && (status.ScreenPreviewEnabled || status.ScreenViewer is not null))
+        {
+            rows.Add(status.ScreenViewer is { } viewer
+                ? new OverviewRow("Screen Preview", $"{viewer} is viewing your screen", Tone.Warning)
+                : new OverviewRow("Screen Preview", "On · nobody is viewing", Tone.Neutral));
+        }
+
         rows.Add(new OverviewRow("Start with Windows", startup switch
         {
             StartupState.On => "On",
@@ -343,5 +351,16 @@ internal static class SetupFlow
         Host.Https.IssueStep.Validating => "Let's Encrypt is checking the proof",
         Host.Https.IssueStep.Issuing => "Receiving the certificate",
         _ => "Saving it, encrypted for your Windows account",
+    };
+}
+
+/// <summary>Screen Preview's line in Settings (M2.1): what the switch means, and who is viewing right now.</summary>
+internal static class ScreenPreviewWords
+{
+    public static (string Text, Tone Tone) Describe(bool on, string? viewer) => (on, viewer) switch
+    {
+        (true, { } phone) => ($"{phone} is viewing your screen now. Untick the box to stop it at once.", Tone.Warning),
+        (true, null) => ("On: a paired iPhone shows this PC's screen while Screen Preview is open on it. Companion shows it here, on the Overview and in the notification area. Nothing is recorded or saved.", Tone.Neutral),
+        _ => ("Off: iPhones can't see this PC's screen. Turn it on to check the screen from your iPhone; nothing is recorded or saved.", Tone.Neutral),
     };
 }

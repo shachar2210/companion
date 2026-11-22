@@ -8,6 +8,7 @@ using Companion.Core.Input;
 using Companion.Core.Keyboard;
 using Companion.Core.Pairing;
 using Companion.Core.Protocol;
+using Companion.Core.Screen;
 using Companion.Core.Transfers;
 
 namespace Companion.Core.Tests;
@@ -84,6 +85,9 @@ public sealed class ProtocolContractTests
                 "input.refused" => HostMessageJsonContext.Default.InputRefusedMessage,
                 "input.ack" => HostMessageJsonContext.Default.InputAckMessage,
                 "context.app" => HostMessageJsonContext.Default.ContextAppMessage,
+                "screen.state" => HostMessageJsonContext.Default.ScreenStateMessage,
+                "screen.frame" => HostMessageJsonContext.Default.ScreenFrameMessage,
+                "screen.refused" => HostMessageJsonContext.Default.ScreenRefusedMessage,
                 var other => throw new InvalidOperationException($"No C# type for '{other}'"),
             };
 
@@ -128,6 +132,7 @@ public sealed class ProtocolContractTests
             ["control"] = (RateBudgets.Default.Control, "close"),
             ["keyboard"] = (RateBudgets.Default.Keyboard, "close"),
             ["transfer"] = (RateBudgets.Default.Transfer, "close"),
+            ["screen"] = (RateBudgets.Default.Screen, "close"),
         };
 
         Assert.Equal(expected.Keys.Order(), budgets.EnumerateObject().Select(p => p.Name).Where(n => n != "$comment").Order());
@@ -170,6 +175,12 @@ public sealed class ProtocolContractTests
             Assert.Equal(Feature.Clipboard, MessagePolicy.For(parsed).Feature);
             Assert.Equal(MessageBudget.Transfer, MessagePolicy.For(parsed).Budget);
         }
+        else if (parsed is ScreenOpenMessage or ScreenCaptureMessage or ScreenCloseMessage)
+        {
+            // M2.1: every Screen Preview request needs the screen feature and draws from its own budget.
+            Assert.Equal(Feature.Screen, MessagePolicy.For(parsed).Feature);
+            Assert.Equal(MessageBudget.Screen, MessagePolicy.For(parsed).Budget);
+        }
         else if (parsed is TextInputMessage or KeyMessage or KeyHoldMessage or ActionRunMessage)
         {
             // Every keyboard message needs the keyboard feature and draws from the keyboard budget.
@@ -185,13 +196,30 @@ public sealed class ProtocolContractTests
     }
 
     [Fact]
-    public void Features_match_the_contract_and_the_keyboard_clipboard_and_context_are_implemented()
+    public void Features_match_the_contract_and_the_keyboard_clipboard_context_and_screen_are_implemented()
     {
         var features = Fixtures.GetProperty("features");
 
         Assert.Equal(Enum.GetValues<Feature>().Select(FeaturePolicy.WireName), features.GetProperty("known").EnumerateArray().Select(e => e.GetString()));
         Assert.Equal(FeaturePolicy.Implemented.Select(FeaturePolicy.WireName), features.GetProperty("implemented").EnumerateArray().Select(e => e.GetString()));
-        Assert.Equal([Feature.Keyboard, Feature.Clipboard, Feature.Context], FeaturePolicy.Implemented);
+        Assert.Equal([Feature.Keyboard, Feature.Clipboard, Feature.Context, Feature.Screen], FeaturePolicy.Implemented);
+    }
+
+    [Fact]
+    public void Screen_preview_limits_and_codes_match_the_contract()
+    {
+        var screen = Fixtures.GetProperty("screen");
+
+        Assert.Equal(ScreenProtocol.MaxImageBytes, screen.GetProperty("maxImageBytes").GetInt32());
+        Assert.Equal(ScreenProtocol.PartBytes, screen.GetProperty("partBytes").GetInt32());
+        Assert.Equal(ScreenProtocol.MaxParts, screen.GetProperty("maxParts").GetInt32());
+        Assert.Equal(ScreenProtocol.MaxDisplays, screen.GetProperty("maxDisplays").GetInt32());
+        Assert.Equal("jpeg", screen.GetProperty("format").GetString());
+        Assert.Equal(ScreenProtocol.Errors.All, screen.GetProperty("errors").EnumerateArray().Select(e => e.GetString()));
+
+        // A picture's part is a WebSocket message of its own, never larger than the largest frame the phone sends.
+        Assert.True(ScreenProtocol.PartBytes <= ProtocolConstants.MaxFrameBytes);
+        Assert.True(ScreenCaptureLimits.Default.MaxBytes <= ScreenProtocol.MaxImageBytes);
     }
 
     [Fact]
@@ -416,6 +444,12 @@ public sealed class ProtocolContractTests
                 break;
             case ClipboardGetMessage get:
                 Assert.Equal(expected.GetProperty("id").GetString(), get.Id);
+                break;
+            case ScreenOpenMessage or ScreenCloseMessage:
+                break;
+            case ScreenCaptureMessage capture:
+                Assert.Equal(expected.GetProperty("id").GetInt32(), capture.Id);
+                Assert.Equal(expected.TryGetProperty("display", out var display) ? display.GetInt32() : 0, capture.Display);
                 break;
             case TextInputMessage text:
                 Assert.Equal(expected.GetProperty("seq").GetInt64(), text.Seq);

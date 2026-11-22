@@ -2,6 +2,7 @@ import type { Foreground } from './apps'
 import type { CredentialStore } from './credentials'
 import { DIAGNOSTIC_PING_MS, type Diagnostics } from './diagnostics'
 import { LatencyTracker, type LatencySummary } from './latency'
+import { ScreenPreviewClient, type ScreenEnvironment } from './screenPreview'
 import { isAction, isKeyName, isModifier, orderModifiers, planEdit, MAX_CONTEXT, MAX_KEY_REPEAT, type ActionDefinition, type KeyName, type Modifier } from './keys'
 import { TransferClient } from './transfer'
 import {
@@ -123,6 +124,8 @@ export interface ConnectionOptions {
   diagnostics?: Diagnostics
   /** M1.9: guide an unpaired page to the Home Screen app before pairing (an iPhone or iPad in a browser, over HTTPS). */
   homeScreenFirst?: boolean
+  /** M2.1: timers and blob URLs for Screen Preview (tests substitute fakes). */
+  screenEnvironment?: ScreenEnvironment
 }
 
 const OPEN = 1
@@ -143,6 +146,8 @@ const MAX_BUFFERED_BYTES = 8 * 1024
 
 const browserSocket: SocketFactory = (url, events) => {
   const socket = new WebSocket(url)
+  // Screen Preview's pictures (M2.1) arrive as binary parts: whole buffers, never streams kept around.
+  socket.binaryType = 'arraybuffer'
   socket.onopen = () => events.open()
   socket.onmessage = (event) => events.message(event.data)
   socket.onclose = (event) => events.close(event.code, event.reason)
@@ -186,6 +191,8 @@ export class HostConnection {
   private readonly listeners = new Set<() => void>()
   private readonly keyboardListeners = new Set<(answer: KeyboardAnswer) => void>()
   private readonly latency = new LatencyTracker()
+  /** Screen Preview (M2.1): pictures of the PC's screen, on this same authenticated socket. */
+  readonly screen: ScreenPreviewClient
 
   /** Text transfer to and from the PC over this connection (only while the host grants the clipboard feature). */
   readonly transfers: TransferClient
@@ -226,6 +233,7 @@ export class HostConnection {
     this.random = options.random ?? Math.random
     const stored = options.credentials.load()
     this.snapshot = { status: { kind: 'connecting' }, paired: stored !== null, knownHost: stored?.hostName ?? null, latency: null, keyboardRefusal: null, pairing: null, stops: 0, foreground: null, heldPairing: false }
+    this.screen = new ScreenPreviewClient((message) => this.send(message), options.screenEnvironment)
     this.transfers = new TransferClient(
       { send: (message) => this.send(message), bufferedAmount: () => this.socket?.bufferedAmount ?? 0 },
       {
@@ -350,6 +358,8 @@ export class HostConnection {
       this.pairingInterrupted = true
     }
     this.releaseAll()
+    // The app went to the background: Screen Preview's Auto Refresh stops, and says why (M2.1).
+    this.screen.pageHidden()
     this.teardown()
     this.setStatus({ kind: 'suspended' })
   }
@@ -598,6 +608,11 @@ export class HostConnection {
 
   private onMessage(data: unknown): void {
     this.lastHeard = this.now()
+    if (data instanceof ArrayBuffer) {
+      // Only Screen Preview sends binary (a picture's parts), and only to a session that asked for a picture.
+      if (this.ready && this.features.includes('screen')) this.screen.binary(data)
+      return
+    }
     if (typeof data !== 'string') return
     const result = parseHostMessage(data)
     if (!result.ok) {
@@ -640,6 +655,7 @@ export class HostConnection {
         this.hostHeartbeatMs = message.heartbeatIntervalMs
         this.startHeartbeat()
         this.setStatus({ kind: 'ready', hostName: message.hostName, secure: message.secure, features: message.features })
+        this.screen.sessionStarted(message.features)
         break
       }
       case 'input.refused':
@@ -648,6 +664,11 @@ export class HostConnection {
         break
       case 'input.ack':
         for (const listener of this.keyboardListeners) listener({ seq: message.seq, error: null })
+        break
+      case 'screen.state':
+      case 'screen.frame':
+      case 'screen.refused':
+        if (this.ready && this.features.includes('screen')) this.screen.handle(message)
         break
       case 'context.app':
         // Only a session granted the context feature hears this; anything else is ignored.
@@ -789,6 +810,8 @@ export class HostConnection {
     this.ready = false
     this.features = []
     this.transfers.sessionEnded()
+    // A picture on its way belonged to that session; Auto Refresh stops with it.
+    this.screen.sessionEnded()
     // What was in front belonged to that session: never act on it after a reconnection.
     if (this.snapshot.foreground !== null) this.update({ foreground: null })
     this.pending = { dx: 0, dy: 0, sx: 0, sy: 0 }

@@ -1,0 +1,412 @@
+using System.Net.WebSockets;
+using Companion.Core.Protocol;
+using Companion.Core.Screen;
+
+namespace Companion.Host;
+
+/// <summary>
+/// Screen Preview on this PC (M2.1), shared by every connection: the screen source, the owner's switch, one capture at a
+/// time, and who is viewing. Each connection has its own <see cref="ScreenPreviewSession"/>.
+/// </summary>
+/// <remarks>
+/// Who may see the screen: a session granted the <c>screen</c> feature (HTTPS, a device paired over HTTPS, an approved
+/// network: <see cref="FeaturePolicy"/>), that opened the preview, while the owner's switch (<see cref="Access"/>) is on.
+/// Turning the switch off stops every preview at once, including a picture already on its way.
+/// </remarks>
+public sealed class ScreenPreviewService : IDisposable
+{
+    private readonly Lock _gate = new();
+    private readonly List<ScreenPreviewSession> _sessions = [];
+
+    public ScreenPreviewService(IScreenCapture capture, ScreenAccess access, ScreenCaptureLimits limits)
+    {
+        Capture = capture;
+        Access = access;
+        Limits = limits;
+        Access.Changed += OnAccessChanged;
+    }
+
+    /// <summary>A session started or stopped viewing the screen: the device's name, and whether it views it now.</summary>
+    public event Action<string?, bool>? ViewingChanged;
+
+    public IScreenCapture Capture { get; }
+
+    /// <summary>The owner's switch on the PC. Only the PC changes it.</summary>
+    public ScreenAccess Access { get; }
+
+    public ScreenCaptureLimits Limits { get; }
+
+    /// <summary>One capture at a time on this PC, whoever asks.</summary>
+    internal SemaphoreSlim CaptureLock { get; } = new(1, 1);
+
+    /// <summary>The device viewing the screen right now (the one in control; at most one in practice), or null.</summary>
+    public string? Viewer
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _sessions.FirstOrDefault(s => s.IsViewing)?.DeviceName;
+            }
+        }
+    }
+
+    internal void Register(ScreenPreviewSession session)
+    {
+        lock (_gate)
+        {
+            if (!_sessions.Contains(session))
+            {
+                _sessions.Add(session);
+            }
+        }
+    }
+
+    internal void Unregister(ScreenPreviewSession session)
+    {
+        lock (_gate)
+        {
+            _sessions.Remove(session);
+        }
+    }
+
+    internal void RaiseViewing(string? device, bool viewing) => ViewingChanged?.Invoke(device, viewing);
+
+    private void OnAccessChanged()
+    {
+        ScreenPreviewSession[] sessions;
+        lock (_gate)
+        {
+            sessions = [.. _sessions];
+        }
+
+        foreach (var session in sessions)
+        {
+            _ = session.AccessChangedAsync();
+        }
+    }
+
+    public void Dispose()
+    {
+        Access.Changed -= OnAccessChanged;
+        CaptureLock.Dispose();
+    }
+}
+
+/// <summary>How a connection sends Screen Preview's answers. Each call sends one complete WebSocket message.</summary>
+internal interface IScreenChannel
+{
+    Task SendStateAsync(ScreenStateMessage state);
+
+    Task SendFrameAsync(ScreenFrameMessage frame);
+
+    /// <summary>One binary message: a part of the picture announced by the last <c>screen.frame</c>.</summary>
+    Task SendPartAsync(ReadOnlyMemory<byte> part);
+
+    Task SendRefusedAsync(ScreenRefusedMessage refused);
+}
+
+/// <summary>
+/// Screen Preview for one connection (M2.1): open, one capture at a time, close. The receive loop calls the
+/// <c>On…</c> methods and never waits for a capture: the picture is made on a worker thread and sent in parts of
+/// <see cref="ScreenProtocol.PartBytes"/>, so the touchpad, the keyboard and pongs keep flowing meanwhile.
+/// </summary>
+/// <remarks>
+/// <list type="bullet">
+/// <item>A capture needs the preview open (<c>screen.open</c>, which is what shows on the PC as "viewing") and the
+/// owner's switch on; a second one while the first is on its way is refused (<c>busy</c>), never queued.</item>
+/// <item><c>screen.close</c>, the session's end (<see cref="Abort"/>) and the switch turning off stop a picture between
+/// any two parts. The phone hears <c>screen.refused</c> for it (unless the session is gone), and discards the parts.</item>
+/// <item>The picture lives only in this method's memory until its last part is sent: never on disk, in a log or kept.</item>
+/// </list>
+/// </remarks>
+internal sealed class ScreenPreviewSession(ScreenPreviewService service, IScreenChannel channel, Func<string?> deviceName)
+{
+    private readonly Lock _gate = new();
+    private bool _open;
+    private bool _ended;
+    private bool _viewing;
+    private CancellationTokenSource? _inFlight;
+
+    /// <summary>This phone has the preview open and the owner allows it: the PC shows that it is viewing the screen.</summary>
+    public bool IsViewing
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _viewing;
+            }
+        }
+    }
+
+    public string? DeviceName => deviceName();
+
+    /// <summary>The capture now being made or sent, for tests.</summary>
+    internal bool Busy
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _inFlight is not null;
+            }
+        }
+    }
+
+    public async Task OnOpenAsync()
+    {
+        lock (_gate)
+        {
+            if (_ended)
+            {
+                return;
+            }
+
+            _open = true;
+        }
+
+        service.Register(this);
+        UpdateViewing();
+        await SendStateAsync();
+    }
+
+    public Task OnCloseAsync()
+    {
+        lock (_gate)
+        {
+            _open = false;
+            _inFlight?.Cancel();
+        }
+
+        UpdateViewing();
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Starts one capture and returns at once; the answer follows from a worker. Refusals that need no capture are
+    /// answered right away.
+    /// </summary>
+    public Task OnCaptureAsync(ScreenCaptureMessage request)
+    {
+        string? refusal = null;
+        CancellationTokenSource? capture = null;
+        lock (_gate)
+        {
+            if (_ended)
+            {
+                return Task.CompletedTask;
+            }
+
+            if (!_open)
+            {
+                refusal = ScreenProtocol.Errors.NotOpen;
+            }
+            else if (!service.Access.Enabled)
+            {
+                refusal = ScreenProtocol.Errors.Disabled;
+            }
+            else if (_inFlight is not null)
+            {
+                refusal = ScreenProtocol.Errors.Busy;
+            }
+            else
+            {
+                capture = _inFlight = new CancellationTokenSource();
+            }
+        }
+
+        if (refusal is not null)
+        {
+            return channel.SendRefusedAsync(new ScreenRefusedMessage(request.Id, refusal));
+        }
+
+        _ = RunAsync(request, capture!);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>The session ended (any reason): stop everything, send nothing more, and stop showing it as viewing.</summary>
+    public void Abort()
+    {
+        lock (_gate)
+        {
+            _ended = true;
+            _open = false;
+            _inFlight?.Cancel();
+        }
+
+        UpdateViewing();
+        service.Unregister(this);
+    }
+
+    /// <summary>The owner turned the switch on or off: an open preview hears it at once, and off stops a picture on its way.</summary>
+    internal async Task AccessChangedAsync()
+    {
+        lock (_gate)
+        {
+            if (_ended || !_open)
+            {
+                return;
+            }
+
+            if (!service.Access.Enabled)
+            {
+                _inFlight?.Cancel();
+            }
+        }
+
+        UpdateViewing();
+        try
+        {
+            await SendStateAsync();
+        }
+        catch (Exception ex) when (IsConnectionGone(ex))
+        {
+            // The connection went away meanwhile; its end path stopped everything.
+        }
+    }
+
+    private async Task RunAsync(ScreenCaptureMessage request, CancellationTokenSource capture)
+    {
+        var token = capture.Token;
+        string? error = null;
+        try
+        {
+            ScreenCaptureResult result;
+            await service.CaptureLock.WaitAsync(token);
+            try
+            {
+                // GDI work and JPEG compression on a worker thread, never on the receive loop.
+                result = await Task.Run(() => service.Capture.Capture(request.Display, service.Limits), CancellationToken.None);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                result = ScreenCaptureResult.Of(ScreenCaptureStatus.Failed);
+            }
+            finally
+            {
+                service.CaptureLock.Release();
+            }
+
+            if (token.IsCancellationRequested)
+            {
+                error = StopCode();
+            }
+            else if (result.Status != ScreenCaptureStatus.Captured || result.Jpeg is not { Length: > 0 } jpeg)
+            {
+                error = ScreenProtocol.Errors.Of(result.Status);
+            }
+            else if (jpeg.Length > ScreenProtocol.MaxImageBytes)
+            {
+                error = ScreenProtocol.Errors.TooLarge;
+            }
+            else
+            {
+                error = await SendPictureAsync(request.Id, result, jpeg, token);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            error = StopCode();
+        }
+        catch (Exception ex) when (IsConnectionGone(ex))
+        {
+            error = null; // Nobody to tell.
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                if (ReferenceEquals(_inFlight, capture))
+                {
+                    _inFlight = null;
+                }
+            }
+
+            capture.Dispose();
+        }
+
+        if (error is not null && !Ended)
+        {
+            try
+            {
+                await channel.SendRefusedAsync(new ScreenRefusedMessage(request.Id, error));
+            }
+            catch (Exception ex) when (IsConnectionGone(ex))
+            {
+            }
+        }
+    }
+
+    /// <summary>The header, then the parts in order; stops between parts when asked. Null when sent, else the code to send.</summary>
+    private async Task<string?> SendPictureAsync(int id, ScreenCaptureResult result, byte[] jpeg, CancellationToken token)
+    {
+        var parts = (jpeg.Length + ScreenProtocol.PartBytes - 1) / ScreenProtocol.PartBytes;
+        await channel.SendFrameAsync(new ScreenFrameMessage(id, result.Display, result.Width, result.Height, "jpeg", jpeg.Length, parts, result.Displays));
+        for (var part = 0; part < parts; part++)
+        {
+            if (token.IsCancellationRequested)
+            {
+                return StopCode();
+            }
+
+            var offset = part * ScreenProtocol.PartBytes;
+            await channel.SendPartAsync(jpeg.AsMemory(offset, Math.Min(ScreenProtocol.PartBytes, jpeg.Length - offset)));
+        }
+
+        return null;
+    }
+
+    private bool Ended
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _ended;
+            }
+        }
+    }
+
+    /// <summary>Why a picture was stopped: the owner's switch, or the phone closing the preview.</summary>
+    private string StopCode() => service.Access.Enabled ? ScreenProtocol.Errors.Stopped : ScreenProtocol.Errors.Disabled;
+
+    private Task SendStateAsync()
+    {
+        var enabled = service.Access.Enabled;
+        IReadOnlyList<DisplayInfo> displays = [];
+        if (enabled)
+        {
+            try
+            {
+                displays = service.Capture.ListDisplays();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                displays = []; // The phone shows the primary display; a capture says what is wrong.
+            }
+        }
+
+        return channel.SendStateAsync(new ScreenStateMessage(enabled, displays));
+    }
+
+    /// <summary>Recomputes whether this phone views the screen, and tells the service when that changed.</summary>
+    private void UpdateViewing()
+    {
+        bool viewing;
+        bool changed;
+        lock (_gate)
+        {
+            viewing = _open && !_ended && service.Access.Enabled;
+            changed = viewing != _viewing;
+            _viewing = viewing;
+        }
+
+        if (changed)
+        {
+            service.RaiseViewing(DeviceName, viewing);
+        }
+    }
+
+    private static bool IsConnectionGone(Exception ex) => ex is WebSocketException or ObjectDisposedException or IOException or OperationCanceledException;
+}

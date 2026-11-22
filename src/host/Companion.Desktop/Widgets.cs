@@ -99,6 +99,9 @@ internal sealed class InfoTable : Control, IReflow
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public Font? ValueFont { get; set; }
 
+    /// <summary>The rows shown (they are painted, not labels), for tests.</summary>
+    internal IReadOnlyList<OverviewRow> Rows => _rows;
+
     public void SetRows(IReadOnlyList<OverviewRow> rows)
     {
         _rows = rows;

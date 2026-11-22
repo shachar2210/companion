@@ -7,6 +7,7 @@ using Companion.Core.Context;
 using Companion.Core.Input;
 using Companion.Core.Networking;
 using Companion.Core.Pairing;
+using Companion.Core.Screen;
 using Companion.Core.Transfers;
 using Companion.Host.Https;
 using Companion.Host.LocalHttps;
@@ -14,6 +15,7 @@ using Companion.Windows.Clipboard;
 using Companion.Windows.Context;
 using Companion.Windows.Input;
 using Companion.Windows.Networking;
+using Companion.Windows.Screen;
 using Companion.Windows.Storage;
 using Microsoft.Extensions.Logging;
 
@@ -61,6 +63,12 @@ internal sealed record HostRuntimeOptions
     /// </summary>
     public LocalHttpsOptions? Local { get; init; }
 
+    /// <summary>
+    /// M2.1: the owner's Screen Preview switch. The desktop app keeps one for its lifetime (from its settings, changed
+    /// only in its window); the console host's comes from <c>--screen-preview</c>. Null keeps Screen Preview off.
+    /// </summary>
+    public ScreenAccess? ScreenAccess { get; init; }
+
     public bool UsesTls => CertificatePath is not null || Managed is not null || Local is not null;
 
     public static HostRuntimeOptions From(HostCommandLine commandLine) => new()
@@ -77,6 +85,7 @@ internal sealed record HostRuntimeOptions
         KeyboardLab = commandLine.KeyboardLab,
         NoDnsUpdate = commandLine.NoDnsUpdate,
         Local = commandLine.LocalHttps ? new LocalHttpsOptions(LocalHttpsOptions.DefaultDirectory(commandLine.ResolvedStateDirectory)) : null,
+        ScreenAccess = new ScreenAccess(commandLine.ScreenPreview),
     };
 }
 
@@ -111,6 +120,9 @@ internal sealed record HostPlatform
 
     /// <summary>The app in front (M1.5). Null: the real Windows watcher, or the dry run's fake.</summary>
     public Func<IForegroundApps?>? Foreground { get; init; }
+
+    /// <summary>Screen Preview's pictures (M2.1). Null: Windows' desktop, or the dry run's test pattern (tests: a fake).</summary>
+    public Func<IScreenCapture>? ScreenCapture { get; init; }
 
     public Action<ILoggingBuilder>? ConfigureLogging { get; init; }
 
@@ -210,7 +222,9 @@ internal sealed record HostStatus(
     bool PairingPaused,
     bool DryRun,
     HttpsHealth? Https = null,
-    bool NetworkUnidentified = false)
+    bool NetworkUnidentified = false,
+    bool ScreenPreviewEnabled = false,
+    string? ScreenViewer = null)
 {
     /// <summary>
     /// The host wanted the LAN but listens on this PC only, because the network wasn't allowed or Windows
@@ -473,6 +487,15 @@ internal sealed class HostRuntime : IAsyncDisposable
             }
         }
 
+        // M2.1: Screen Preview's pictures. Only HTTPS sessions can get the screen feature, so without a certificate there
+        // is no screen source at all; the dry run shows a test pattern, never the real desktop. Each capture still needs
+        // the owner's switch (_options.ScreenAccess).
+        IScreenCapture? screen = null;
+        if (_tls is not null)
+        {
+            screen = _platform.ScreenCapture?.Invoke() ?? (_options.DryRun ? new DryRunScreenCapture(_platform.Time) : new Win32ScreenCapture());
+        }
+
         var options = new CompanionServerOptions
         {
             Endpoint = endpoint.IsLoopback ? endpoint : _platform.Listen?.Invoke(endpoint) ?? endpoint,
@@ -484,6 +507,8 @@ internal sealed class HostRuntime : IAsyncDisposable
             Clipboard = clipboard,
             KeyboardLabDirectory = _options.KeyboardLab is { } lab ? Path.GetFullPath(lab) : null,
             Foreground = foreground,
+            ScreenCapture = screen,
+            ScreenAccess = _options.ScreenAccess,
         };
 
         var server = CompanionServer.Create(options, input, configureLogging: _platform.ConfigureLogging);
@@ -990,6 +1015,16 @@ internal sealed class HostRuntime : IAsyncDisposable
             SessionEnded?.Invoke(c);
             RaiseStatus();
         };
+        if (server.ScreenPreview is { } preview)
+        {
+            preview.ViewingChanged += (device, viewing) =>
+            {
+                Raise(NoticeLevel.Info, viewing
+                    ? $"Screen Preview: “{device}” is viewing this PC's screen."
+                    : $"Screen Preview: “{device}” stopped viewing this PC's screen.");
+                RaiseStatus();
+            };
+        }
     }
 
     private DnsSyncReport? _dnsFirst;
@@ -1181,7 +1216,9 @@ internal sealed class HostRuntime : IAsyncDisposable
                 : _localInfo is { } local ? new HttpsHealth(local.HostName, expires, Managed: false, Problem: _localNameProblem, Local: local)
                 : certificateName is not null ? new HttpsHealth(certificateName, expires, Managed: false)
                 : null,
-            _networkUnidentified);
+            _networkUnidentified,
+            ScreenPreviewEnabled: _options.ScreenAccess?.Enabled == true && server?.ScreenPreview is not null,
+            ScreenViewer: server?.ScreenPreview?.Viewer);
     }
 
     // ---- Pairing (the owner decides every request; nothing here approves one)

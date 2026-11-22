@@ -269,7 +269,7 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
     the certificate, switching methods and expiry are unverified until the owner has run the rest of
     `docs/local-https.md` §9. Trusted HTTPS stays the preselected, recommended choice unless the owner decides
     otherwise. Don't call Local HTTPS safer or easier in general.
-- Settings (M1.9): General, Connection, Network, Advanced. Each shows one line when all is well; details, paths and
+- Settings (M1.9; Screen Preview added in M2.1): General, Screen Preview, Connection, Network, Advanced. Each shows one line when all is well; details, paths and
   certificate data only on request (or when something needs the owner). Manage connection and Install on your iPhone
   are pages of Settings (not in the rail). Allowed networks are listed and forgotten one at a time (confirmed).
 - Onboarding order (M1.9 polish, `docs/reports/m1.9-report.md` §12): Safari and the Home Screen app keep separate storage on
@@ -286,6 +286,23 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
     (`BusyAnimation`) and says what it waits for beside the button; nothing turns when the owner has to act (a red row,
     a pairing request). The ring's timer only repaints, runs only while busy and on screen, and stands still when
     Windows' animations are off.
+- Screen Preview (M2.1, `docs/screen-preview.md`): pictures of the PC's screen on the phone, not a stream or a remote
+  desktop.
+  - **Who:** the `screen` feature is granted like `keyboard`, only by hosts with a screen source, and every capture also
+    needs the owner's switch (`ScreenAccess`, Settings › Screen Preview, `desktop.json` `screenPreview`), off by
+    default. Never add a message or a path that lets a phone turn it on; turning it off stops everything at once.
+  - **Visible:** a capture needs `screen.open` first, and the PC shows who is viewing (Overview, Settings, tray, Activity).
+    Keep that true for any new way to get a picture.
+  - **Transport:** binary parts (≤ 32 KB) after a `screen.frame` header, on the session's own WebSocket; no HTTP endpoint
+    for pictures. Captures run on a worker, never on the receive loop; one at a time, never queued; every session end
+    path stops them (`ScreenPreviewSession.Abort`).
+  - **Privacy:** pictures live in memory only: never on disk, in a log, a cache or the service worker. Never log anything
+    about a picture beyond who started or stopped viewing.
+  - **Tests:** fakes (`FakeScreenCapture`) and the dry run's test pattern (`DryRunScreenCapture`). No regular test, check
+    or measurement copies the owner's real screen; the opt-in `RealScreenCaptureTests` (`COMPANION_SCREEN_CAPTURE_TESTS=1`)
+    does, in memory only, and runs only when the owner asks.
+  - **Windows' boundaries:** a locked PC or a secure desktop is `locked`, never captured; never try to capture protected
+    content or other sessions.
 - Test copies (`--state-dir`, `--port`: `DesktopLaunch.MayChangeStartup` false) use only their own folder's
   certificate files and token, and show Start with Windows as unavailable; they never write or delete the Run entry.
   Each `--state-dir` is its own single instance (`SingleInstance.NameFor`, M2.0), so a second test copy or a

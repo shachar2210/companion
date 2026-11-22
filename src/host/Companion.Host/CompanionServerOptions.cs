@@ -3,6 +3,7 @@ using Companion.Core.Context;
 using Companion.Core.Networking;
 using Companion.Core.Pairing;
 using Companion.Core.Protocol;
+using Companion.Core.Screen;
 
 namespace Companion.Host;
 
@@ -86,6 +87,18 @@ public sealed record CompanionServerOptions
     /// tests. Null means the host can't tell, and then it never grants the <c>context</c> feature.
     /// </summary>
     public IForegroundApps? Foreground { get; init; }
+
+    /// <summary>
+    /// Screen Preview (M2.1): pictures of the PC's screen (Windows' desktop, or a test pattern for <c>--dry-run</c> and
+    /// tests). Null means the host can't capture, and then it never grants the <c>screen</c> feature.
+    /// </summary>
+    public IScreenCapture? ScreenCapture { get; init; }
+
+    /// <summary>The owner's Screen Preview switch (off by default); null keeps Screen Preview off.</summary>
+    public ScreenAccess? ScreenAccess { get; init; }
+
+    /// <summary>How large and how compressed Screen Preview's pictures are.</summary>
+    public ScreenCaptureLimits ScreenLimits { get; init; } = ScreenCaptureLimits.Default;
 
     /// <summary>How long an app must stay in front before the phone hears of it (Alt+Tab passes through several).</summary>
     public TimeSpan ContextDebounce { get; init; } = TimeSpan.FromMilliseconds(350);

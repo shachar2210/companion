@@ -22,8 +22,10 @@ public static class FeaturePolicy
     /// <remarks>
     /// <see cref="Feature.Context"/> (M1.5) is offered only by hosts that can tell which app is in front
     /// (Windows, <see cref="Companion.Core.Context.IForegroundApps"/>); the rule of who gets it is the same.
+    /// <see cref="Feature.Screen"/> (M2.1) likewise only by hosts that can capture the screen; each capture also needs
+    /// the owner's switch on the PC (<see cref="Companion.Core.Screen.ScreenAccess"/>), which no phone can change.
     /// </remarks>
-    public static IReadOnlyList<Feature> Implemented { get; } = [Feature.Keyboard, Feature.Clipboard, Feature.Context];
+    public static IReadOnlyList<Feature> Implemented { get; } = [Feature.Keyboard, Feature.Clipboard, Feature.Context, Feature.Screen];
 
     private static readonly IReadOnlySet<Feature> None = new HashSet<Feature>();
 
@@ -39,6 +41,7 @@ public static class FeaturePolicy
         Feature.Keyboard => "keyboard",
         Feature.Clipboard => "clipboard",
         Feature.Context => "context",
+        Feature.Screen => "screen",
         _ => throw new ArgumentOutOfRangeException(nameof(feature)),
     };
 }

@@ -9,6 +9,8 @@ interface StatusBarProps {
   /** Diagnostic events recorded so far, or null when diagnostics are off. */
   diagnosticEvents: number | null
   onOpenSettings: () => void
+  /** M2.1: opens Screen Preview; null when the PC doesn't offer it on this connection (the button is then hidden). */
+  onOpenScreen: (() => void) | null
 }
 
 /**
@@ -16,7 +18,7 @@ interface StatusBarProps {
  * details (latency, diagnostics) appear only when turned on in Settings. The development transport
  * always shows its DEV · HTTP label; HTTPS, the normal case, is a small lock.
  */
-export function StatusBar({ snapshot, showLatency, diagnosticEvents, onOpenSettings }: StatusBarProps) {
+export function StatusBar({ snapshot, showLatency, diagnosticEvents, onOpenSettings, onOpenScreen }: StatusBarProps) {
   const { status, latency } = snapshot
   const link = transport(location.protocol)
   return (
@@ -49,6 +51,16 @@ export function StatusBar({ snapshot, showLatency, diagnosticEvents, onOpenSetti
         <span className="dev-badge" title={link.description}>
           {link.badge}
         </span>
+      )}
+      {onOpenScreen && (
+        <button type="button" className="icon-button screen-button" aria-label="Screen Preview" onClick={onOpenScreen}>
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-6v1.5h3a1 1 0 1 1 0 2H7a1 1 0 1 1 0-2h3V18H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm0 2v10h16V6H4z"
+            />
+          </svg>
+        </button>
       )}
       <button type="button" className="icon-button" aria-label="Settings" onClick={onOpenSettings}>
         <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">

@@ -5,6 +5,7 @@ using Companion.Core.Actions;
 using Companion.Core.Context;
 using Companion.Core.Input;
 using Companion.Core.Keyboard;
+using Companion.Core.Screen;
 
 namespace Companion.Core.Protocol;
 
@@ -119,6 +120,10 @@ public static class ClientMessageParser
                 "transfer.ack" => new TransferAckMessage(fields.TransferId(), fields.Integer("part", 0, ProtocolConstants.MaxTransferParts - 1)),
                 "transfer.cancel" => new TransferCancelMessage(fields.TransferId()),
                 "clipboard.get" => new ClipboardGetMessage(fields.TransferId()),
+                "screen.open" => new ScreenOpenMessage(),
+                "screen.capture" => new ScreenCaptureMessage(
+                    fields.Integer("id", 1, ScreenProtocol.MaxCaptureId), fields.OptionalInteger("display", 0, 0, ScreenProtocol.MaxDisplays - 1)),
+                "screen.close" => new ScreenCloseMessage(),
                 _ => null,
             };
 

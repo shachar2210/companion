@@ -37,6 +37,11 @@ class FakeSocket implements SocketLike {
     this.events.message(JSON.stringify({ v: 1, ...message }))
   }
 
+  /** A binary message, as the browser hands it over with binaryType 'arraybuffer' (M2.1: a picture's part). */
+  receiveBinary(bytes: number): void {
+    this.events.message(new Uint8Array(bytes).fill(7).buffer)
+  }
+
   serverClose(code: number, reason?: string): void {
     this.readyState = 3
     this.events.close(code, reason)
@@ -669,7 +674,7 @@ describe('input path', () => {
     t.connection.start(TOKEN)
     t.socket().open()
     t.socket().receive({ type: 'pair.approved', deviceId: CREDENTIAL.deviceId, secret: CREDENTIAL.secret })
-    t.socket().receive({ type: 'session.ready', sessionId: 's1', hostName: 'PC', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000, secure: true, features: ['clipboard', 'keyboard'] })
+    t.socket().receive({ type: 'session.ready', sessionId: 's1', hostName: 'PC', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000, secure: true, features: ['clipboard', 'keyboard', 'screen'] })
     t.connection.move(1, 1)
     t.connection.scroll(0, 10)
     t.runFrames()
@@ -686,6 +691,9 @@ describe('input path', () => {
     t.connection.transfers.requestClipboard()
     const request = t.socket().sent.find((m) => m.type === 'clipboard.get')!
     t.socket().receive({ type: 'transfer.text', id: request.id, source: 'clipboard', part: 0, parts: 1, text: 'from the PC' })
+    t.connection.screen.open()
+    t.socket().receive({ type: 'screen.state', enabled: true, displays: [{ width: 1920, height: 1080, primary: true }] })
+    t.connection.screen.close()
     vi.advanceTimersByTime(2000)
     t.socket().serverClose(1006)
     vi.advanceTimersByTime(250)
@@ -967,5 +975,69 @@ describe('keyboard (M1.2)', () => {
     const t = keyboardReady()
     t.socket().serverClose(1006)
     expect(t.connection.keyboardEnabled).toBe(false)
+  })
+})
+
+describe('Screen Preview on the session (M2.1)', () => {
+  const DISPLAYS = [{ width: 1920, height: 1080, primary: true }]
+
+  function screenReady(features = ['clipboard', 'keyboard', 'screen']) {
+    const t = setup({ paired: true })
+    t.connection.start()
+    t.socket().open()
+    t.socket().receive({ type: 'session.ready', sessionId: 's1', hostName: 'PC', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000, secure: true, features })
+    t.socket().sent.length = 0
+    return t
+  }
+
+  it('assembles a picture from its header and binary parts on the same socket', () => {
+    const t = screenReady()
+    expect(t.connection.screen.isAvailable).toBe(true)
+    t.connection.screen.open()
+    expect(t.socket().types()).toEqual(['screen.open'])
+    t.socket().receive({ type: 'screen.state', enabled: true, displays: DISPLAYS })
+    const capture = t.socket().sent.find((m) => m.type === 'screen.capture')!
+    expect(capture).toEqual({ v: 1, type: 'screen.capture', id: 1, display: 0 })
+
+    t.socket().receive({ type: 'screen.frame', id: 1, display: 0, width: 1920, height: 1080, format: 'jpeg', bytes: 40000, parts: 2, displays: DISPLAYS })
+    t.socket().receiveBinary(32768)
+    t.socket().receive(pong(1)) // Other messages may arrive between the parts.
+    t.socket().receiveBinary(40000 - 32768)
+    const screen = t.connection.screen.getSnapshot()
+    expect(screen.loading).toBe(false)
+    expect(screen.image).toMatchObject({ width: 1920, height: 1080, display: 0 })
+    expect(screen.image!.url.startsWith('blob:')).toBe(true)
+    t.connection.screen.close()
+  })
+
+  it('ignores binary messages and screen answers on a session without the screen feature', () => {
+    const t = screenReady(['clipboard', 'keyboard'])
+    expect(t.connection.screen.isAvailable).toBe(false)
+    t.connection.screen.open()
+    expect(t.socket().sent).toEqual([]) // Nothing to ask a PC that doesn't offer it.
+    t.socket().receiveBinary(100)
+    t.socket().receive({ type: 'screen.state', enabled: true, displays: DISPLAYS })
+    expect(t.connection.screen.getSnapshot()).toMatchObject({ enabled: null, problem: 'disconnected', image: null })
+    expect(t.status().kind).toBe('ready')
+  })
+
+  it('stops with the session and opens again on the next one, without Auto Refresh', () => {
+    const t = screenReady()
+    t.connection.screen.open()
+    t.socket().receive({ type: 'screen.state', enabled: true, displays: DISPLAYS })
+    t.connection.screen.setAuto(true)
+    const old = t.socket()
+    old.serverClose(1006) // Wi-Fi drops while a picture is on its way.
+    expect(t.connection.screen.getSnapshot()).toMatchObject({ open: true, loading: false, auto: false, problem: 'disconnected' })
+
+    vi.advanceTimersByTime(5000)
+    expect(old.sent.filter((m) => m.type === 'screen.capture')).toHaveLength(1) // Auto Refresh asked nothing more.
+    expect(t.socket()).not.toBe(old)
+    t.socket().open()
+    t.socket().receive({ type: 'session.ready', sessionId: 's2', hostName: 'PC', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000, secure: true, features: ['screen'] })
+    expect(t.socket().types()).toContain('screen.open') // The new session hears it again; the PC forgot with the old one.
+    t.socket().receive({ type: 'screen.state', enabled: true, displays: DISPLAYS })
+    expect(t.socket().sent.filter((m) => m.type === 'screen.capture')).toHaveLength(1)
+    expect(t.connection.screen.getSnapshot()).toMatchObject({ auto: false, problem: null, loading: true })
   })
 })

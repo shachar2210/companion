@@ -175,6 +175,21 @@ public sealed class DesktopSettingsTests : IDisposable
         Assert.DoesNotContain("BEGIN", json, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Screen_preview_is_off_without_a_choice_and_an_older_file_keeps_it_off()
+    {
+        Assert.False(DesktopSettings.Load(_dir, out _).ScreenPreview);
+
+        // A desktop.json from before M2.1 (no field) reads as off; the owner's choice comes back after a save.
+        File.WriteAllText(Path.Combine(_dir, DesktopSettings.FileName), "{\"port\": 47615, \"https\": \"managed\", \"hostName\": \"pc-k7m2x9qa4t.dynv6.net\"}");
+        var older = DesktopSettings.Load(_dir, out var problem);
+        Assert.Null(problem);
+        Assert.False(older.ScreenPreview);
+        Assert.Null((older with { ScreenPreview = true }).Save(_dir));
+        Assert.True(DesktopSettings.Load(_dir, out _).ScreenPreview);
+        Assert.True(DesktopSettings.Load(_dir, out _).UsesManagedHttps); // Nothing else changed.
+    }
+
     [Theory]
     [InlineData("{not json")]
     [InlineData("{\"port\": 99999, \"address\": \"not an address\"}")]
@@ -273,6 +288,24 @@ public sealed class TrayPresenterTests
         Assert.Equal((TrayLook.Waiting, "Waiting: Windows can't identify the network"), Look(unidentified));
         Assert.Equal(Look(Status() with { Lan = LanAccessState.NetworkUnidentified }), Look(unidentified));
         Assert.Equal((TrayLook.Waiting, "Running on this PC only"), Look(unidentified with { NetworkUnidentified = false })); // Asked to (a developer's --address 127.0.0.1).
+    }
+
+    [Fact]
+    public void Screen_preview_shows_in_the_tray_and_on_the_overview_only_once_turned_on()
+    {
+        var viewing = Status() with { ConnectedDevice = "iPhone", ScreenPreviewEnabled = true, ScreenViewer = "iPhone" };
+        Assert.Equal("Connected: iPhone · viewing your screen", TrayPresenter.Describe(viewing).PhoneLine);
+        Assert.Contains("viewing your screen", TrayPresenter.Describe(viewing).Tooltip, StringComparison.Ordinal);
+        Assert.Equal("Connected: iPhone", TrayPresenter.Describe(viewing with { ScreenViewer = null }).PhoneLine);
+
+        OverviewRow? Row(HostStatus status) =>
+            OverviewPresenter.Describe(status, StartupState.Off, DateTimeOffset.UtcNow).Rows.SingleOrDefault(r => r.Label == "Screen Preview");
+        Assert.Null(Row(Status())); // Off, the default: no row.
+        Assert.Equal(new OverviewRow("Screen Preview", "On · nobody is viewing", Tone.Neutral), Row(Status() with { ScreenPreviewEnabled = true }));
+        Assert.Equal(new OverviewRow("Screen Preview", "iPhone is viewing your screen", Tone.Warning), Row(viewing));
+
+        Assert.Equal(Tone.Warning, ScreenPreviewWords.Describe(true, "iPhone").Tone);
+        Assert.StartsWith("Off:", ScreenPreviewWords.Describe(false, null).Text, StringComparison.Ordinal);
     }
 
     [Fact]

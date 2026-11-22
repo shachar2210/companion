@@ -1,0 +1,360 @@
+// Screen Preview (M2.1): the phone's side. One picture at a time over the session's own WebSocket: a JSON
+// screen.frame header, then its binary parts. See docs/screen-preview.md and the fixtures' `screen` section.
+
+import {
+  SCREEN_AUTO_REFRESH_MS,
+  SCREEN_CAPTURE_TIMEOUT_MS,
+  SCREEN_PART_BYTES,
+  type ClientMessage,
+  type HostMessage,
+  type ScreenDisplay,
+} from './protocol'
+
+/** The latest picture: a blob: URL that lives only in this page's memory (never stored, cached or sent anywhere). */
+export interface ScreenImage {
+  url: string
+  width: number
+  height: number
+  display: number
+  /** When it arrived (Date.now()). */
+  receivedAt: number
+}
+
+/**
+ * Why there is no new picture. The PC's codes (locked, failed…), plus this page's own: the PC didn't answer in time,
+ * or the connection is gone.
+ */
+export type ScreenProblem = 'disabled' | 'locked' | 'no_display' | 'too_large' | 'failed' | 'timeout' | 'disconnected'
+
+export interface ScreenSnapshot {
+  /** The preview is open on this phone. */
+  open: boolean
+  /** The PC's answer to opening: whether the owner allows Screen Preview there; null until it answered. */
+  enabled: boolean | null
+  displays: readonly ScreenDisplay[]
+  /** The display asked for (an index into displays). */
+  display: number
+  image: ScreenImage | null
+  /** A picture was asked for and hasn't arrived yet. */
+  loading: boolean
+  problem: ScreenProblem | null
+  auto: boolean
+  /** Auto Refresh was turned off because the app went to the background, so the preview can say why. */
+  autoPaused: boolean
+}
+
+export interface ScreenEnvironment {
+  setTimeout(callback: () => void, ms: number): unknown
+  clearTimeout(handle: unknown): void
+  now(): number
+  createUrl(blob: Blob): string
+  revokeUrl(url: string): void
+}
+
+const browserEnvironment: ScreenEnvironment = {
+  setTimeout: (callback, ms) => setTimeout(callback, ms),
+  clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+  now: () => Date.now(),
+  createUrl: (blob) => URL.createObjectURL(blob),
+  revokeUrl: (url) => URL.revokeObjectURL(url),
+}
+
+const PC_PROBLEMS = ['disabled', 'locked', 'no_display', 'too_large', 'failed'] as const satisfies readonly ScreenProblem[]
+
+/** A busy answer (rare: the previous picture's last part had just left) is retried once, after this. */
+const BUSY_RETRY_MS = 500
+
+/** The picture whose parts are arriving: kept only until it is complete. A stale one is counted off and dropped. */
+interface Assembly {
+  id: number
+  parts: number
+  bytes: number
+  received: number
+  chunks: ArrayBuffer[] | null
+  frame: { width: number; height: number; display: number } | null
+}
+
+/**
+ * Screen Preview's state on the phone. It never stacks requests: there is at most one capture in flight, and Auto
+ * Refresh asks for the next picture only after the previous answer, at least {@link SCREEN_AUTO_REFRESH_MS} after the
+ * previous request started. Closing the preview, a disconnection or the app going to the background stops Auto
+ * Refresh at once. React reads it through subscribe/getSnapshot (useSyncExternalStore).
+ */
+export class ScreenPreviewClient {
+  private readonly listeners = new Set<() => void>()
+  private snapshot: ScreenSnapshot = { open: false, enabled: null, displays: [], display: 0, image: null, loading: false, problem: null, auto: false, autoPaused: false }
+  private connected = false
+  private available = false
+  private nextId = 0
+  private pending: { id: number; startedAt: number; busyRetried: boolean } | null = null
+  private assembly: Assembly | null = null
+  private timeout: unknown = null
+  private nextTimer: unknown = null
+  private lastStartedAt = -Infinity
+  /** Another display was chosen while a picture was on its way: ask again once it is answered. */
+  private again = false
+
+  private readonly send: (message: ClientMessage) => void
+  private readonly env: ScreenEnvironment
+
+  constructor(send: (message: ClientMessage) => void, env: ScreenEnvironment = browserEnvironment) {
+    this.send = send
+    this.env = env
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  getSnapshot = (): ScreenSnapshot => this.snapshot
+
+  /** The session in control has the screen feature (HTTPS, paired over HTTPS, an approved network). */
+  get isAvailable(): boolean {
+    return this.connected && this.available
+  }
+
+  // ---- The connection
+
+  sessionStarted(features: readonly string[]): void {
+    this.connected = true
+    this.available = features.includes('screen')
+    if (this.snapshot.open && this.available) {
+      // Reopened after a reconnection: the PC hears it again (it forgot with the old session), then a fresh picture follows.
+      this.update({ enabled: null, problem: null })
+      this.send({ type: 'screen.open' })
+    }
+  }
+
+  /** The session ended: nothing in flight survives it, and Auto Refresh stops (the owner turns it on again). */
+  sessionEnded(): void {
+    const wasConnected = this.connected
+    this.connected = false
+    this.available = false
+    this.dropPending()
+    this.assembly = null
+    this.clearNext()
+    if (this.snapshot.open && wasConnected) this.update({ loading: false, auto: false, problem: 'disconnected' })
+    else if (this.snapshot.loading || this.snapshot.auto) this.update({ loading: false, auto: false })
+  }
+
+  // ---- The owner's taps
+
+  open(): void {
+    if (this.snapshot.open) return
+    this.again = false
+    this.update({ open: true, enabled: null, problem: this.isAvailable ? null : 'disconnected', auto: false, autoPaused: false })
+    if (this.isAvailable) this.send({ type: 'screen.open' })
+  }
+
+  /** Closes the preview: the PC stops showing this phone as viewing, and the picture is let go. */
+  close(): void {
+    if (!this.snapshot.open) return
+    if (this.isAvailable) this.send({ type: 'screen.close' })
+    this.dropPending()
+    this.clearNext()
+    this.again = false
+    // Parts of a picture still on its way are counted off and dropped (or the PC's refusal ends it).
+    if (this.assembly) this.assembly = { ...this.assembly, chunks: null, frame: null }
+    if (this.snapshot.image) this.env.revokeUrl(this.snapshot.image.url)
+    this.update({ open: false, enabled: null, image: null, loading: false, problem: null, auto: false, autoPaused: false })
+  }
+
+  refresh(): void {
+    if (!this.canAsk() || this.pending) return
+    this.request()
+  }
+
+  setAuto(on: boolean): void {
+    if (on === this.snapshot.auto) return
+    this.clearNext()
+    this.update({ auto: on && this.canAsk(), autoPaused: false })
+    if (this.snapshot.auto && !this.pending) this.scheduleNext()
+  }
+
+  selectDisplay(display: number): void {
+    if (display === this.snapshot.display || display < 0 || display >= Math.max(1, this.snapshot.displays.length)) return
+    this.update({ display })
+    if (this.pending) this.again = true
+    else this.refresh()
+  }
+
+  /** The app went to the background (or the screen locked): stop asking at once. */
+  pageHidden(): void {
+    if (!this.snapshot.auto) return
+    this.clearNext()
+    this.update({ auto: false, autoPaused: true })
+  }
+
+  // ---- The PC's answers
+
+  handle(message: Extract<HostMessage, { type: 'screen.state' | 'screen.frame' | 'screen.refused' }>): void {
+    switch (message.type) {
+      case 'screen.state':
+        this.onState(message.enabled, message.displays)
+        break
+      case 'screen.frame':
+        this.onFrame(message)
+        break
+      case 'screen.refused':
+        this.onRefused(message.id, message.error)
+        break
+    }
+  }
+
+  /** A binary message: the next part of the picture announced by the last screen.frame. Anything else is ignored. */
+  binary(data: ArrayBuffer): void {
+    const assembly = this.assembly
+    if (!assembly) return
+    if (data.byteLength === 0 || data.byteLength > SCREEN_PART_BYTES) {
+      this.failPicture(assembly.id)
+      return
+    }
+    assembly.received += 1
+    assembly.chunks?.push(data)
+    if (assembly.received < assembly.parts) return
+    this.assembly = null
+    if (!assembly.chunks || !assembly.frame || this.pending?.id !== assembly.id) return
+    const blob = new Blob(assembly.chunks, { type: 'image/jpeg' })
+    if (blob.size !== assembly.bytes) {
+      this.failPicture(assembly.id)
+      return
+    }
+    const previous = this.snapshot.image
+    const image: ScreenImage = { url: this.env.createUrl(blob), ...assembly.frame, receivedAt: this.env.now() }
+    this.finishPending()
+    this.update({ image, loading: false, problem: null })
+    if (previous) this.env.revokeUrl(previous.url)
+    this.afterAnswer()
+  }
+
+  // ---- Internals
+
+  private onState(enabled: boolean, displays: ScreenDisplay[]): void {
+    if (!this.snapshot.open) return
+    const display = this.snapshot.display < displays.length ? this.snapshot.display : 0
+    if (!enabled) {
+      // Off on the PC: nothing more is asked for; a picture on its way is refused by the PC too.
+      this.clearNext()
+      this.dropPending()
+      this.update({ enabled: false, displays: [], display: 0, loading: false, auto: false, problem: 'disabled' })
+      return
+    }
+    const first = this.snapshot.enabled !== true
+    this.update({ enabled: true, displays, display, problem: this.snapshot.problem === 'disabled' || this.snapshot.problem === 'disconnected' ? null : this.snapshot.problem })
+    if (first && !this.pending) this.request()
+  }
+
+  private onFrame(frame: Extract<HostMessage, { type: 'screen.frame' }>): void {
+    const current = this.pending?.id === frame.id && this.snapshot.open
+    this.assembly = {
+      id: frame.id,
+      parts: frame.parts,
+      bytes: frame.bytes,
+      received: 0,
+      chunks: current ? [] : null,
+      frame: current ? { width: frame.width, height: frame.height, display: frame.display } : null,
+    }
+    // The displays as they were at this capture (one may have been added or unplugged since the preview opened).
+    if (current && frame.displays.length > 0) {
+      this.update({ displays: frame.displays, display: this.snapshot.display < frame.displays.length ? this.snapshot.display : 0 })
+    }
+  }
+
+  private onRefused(id: number, error: string): void {
+    if (this.assembly?.id === id) this.assembly = null
+    const pending = this.pending
+    if (pending?.id !== id) return
+    if (error === 'busy' && !pending.busyRetried) {
+      // The PC was still finishing the previous picture: try once more, a little later.
+      this.clearTimeout()
+      this.clearNext()
+      this.nextTimer = this.env.setTimeout(() => {
+        this.nextTimer = null
+        if (this.pending?.id !== id || !this.canAsk()) return
+        this.pending = null
+        this.request(true)
+      }, BUSY_RETRY_MS)
+      return
+    }
+    this.finishPending()
+    // The PC's own words where this page has them; anything else (a newer PC's code included) reads as a failure.
+    const problem: ScreenProblem = PC_PROBLEMS.find((p) => p === error) ?? 'failed'
+    this.update({ loading: false, problem, ...(problem === 'disabled' && { enabled: false, auto: false }) })
+    this.afterAnswer()
+  }
+
+  private request(busyRetried = false): void {
+    this.clearNext()
+    const id = ++this.nextId
+    this.lastStartedAt = this.env.now()
+    this.pending = { id, startedAt: this.lastStartedAt, busyRetried }
+    this.timeout = this.env.setTimeout(() => {
+      this.timeout = null
+      if (this.pending?.id !== id) return
+      // No answer in time: give up on it; its parts, should they still come, are dropped.
+      this.pending = null
+      this.update({ loading: false, problem: 'timeout' })
+      this.afterAnswer()
+    }, SCREEN_CAPTURE_TIMEOUT_MS)
+    this.update({ loading: true })
+    this.send({ type: 'screen.capture', id, display: this.snapshot.display })
+  }
+
+  /** After any answer: another display was chosen meanwhile, or Auto Refresh asks for the next one. */
+  private afterAnswer(): void {
+    if (this.again) {
+      this.again = false
+      this.refresh()
+      return
+    }
+    if (this.snapshot.auto) this.scheduleNext()
+  }
+
+  private scheduleNext(): void {
+    this.clearNext()
+    if (!this.snapshot.auto || !this.canAsk()) return
+    const wait = Math.max(0, SCREEN_AUTO_REFRESH_MS - (this.env.now() - this.lastStartedAt))
+    this.nextTimer = this.env.setTimeout(() => {
+      this.nextTimer = null
+      if (this.snapshot.auto && !this.pending) this.refresh()
+    }, wait)
+  }
+
+  private canAsk(): boolean {
+    return this.snapshot.open && this.isAvailable && this.snapshot.enabled === true
+  }
+
+  private failPicture(id: number): void {
+    this.assembly = null
+    if (this.pending?.id !== id) return
+    this.finishPending()
+    this.update({ loading: false, problem: 'failed' })
+    this.afterAnswer()
+  }
+
+  private finishPending(): void {
+    this.pending = null
+    this.clearTimeout()
+  }
+
+  private dropPending(): void {
+    this.finishPending()
+    if (this.snapshot.loading) this.update({ loading: false })
+  }
+
+  private clearTimeout(): void {
+    if (this.timeout !== null) this.env.clearTimeout(this.timeout)
+    this.timeout = null
+  }
+
+  private clearNext(): void {
+    if (this.nextTimer !== null) this.env.clearTimeout(this.nextTimer)
+    this.nextTimer = null
+  }
+
+  private update(partial: Partial<ScreenSnapshot>): void {
+    this.snapshot = { ...this.snapshot, ...partial }
+    for (const listener of this.listeners) listener()
+  }
+}

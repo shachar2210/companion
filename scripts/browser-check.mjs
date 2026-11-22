@@ -81,7 +81,7 @@ async function launchBrowser(extraArgs = []) {
 
 step('Building web client and host')
 buildAll()
-const host = await startDryRunHost({ tls, local, keyboardLab: true })
+const host = await startDryRunHost({ tls, local, keyboardLab: true, screenPreview: true })
 const browser = await launchBrowser(
   tls ? [`--host-resolver-rules=MAP ${host.hostName} 127.0.0.1`]
   : local ? [`--host-resolver-rules=MAP ${host.hostName} 127.0.0.1`, `--ignore-certificate-errors-spki-list=${await verifyLocalCertificate()}`]
@@ -881,6 +881,107 @@ try {
       await appInFront('no known app')
       await until(`${chip} === 'GeneralAuto'`, 'General again')
       pass('Settings › Controls › Actions row hides the row and brings it back')
+    }
+  }
+
+  step('M2.1: Screen Preview (dry run: a test pattern of two pretend displays, never this PC\'s screen)')
+  {
+    await cdp('Page.navigate', { url: `${host.baseUrl}/` })
+    await until(`${statusText}.startsWith('Connected')`, 'the page connected')
+    const button = "document.querySelector('.status-bar .screen-button')"
+    if (!secure) {
+      if (await evaluate(`${button} !== null`)) throw new Error('over HTTP there is no Screen Preview (it needs HTTPS)')
+      pass('over HTTP the Screen Preview button stays hidden: the PC grants the screen only over HTTPS')
+    } else {
+      const image = "document.querySelector('.screen-preview .screen-image')"
+      const source = `(${image}?.getAttribute('src') ?? '')`
+      const tap = async (expression) => {
+        const point = await evaluate(`(() => { const r = (${expression}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+        await touch('touchStart', [[point.x, point.y]])
+        await touch('touchEnd', [])
+      }
+      const mark = host.output().length
+      await tap(button)
+      await until(`${image}?.complete && ${image}.naturalWidth === 1920 && ${source}.startsWith('blob:')`, 'the first picture (display 1, 1920 × 1080)')
+      await host.waitFor((o) => o.slice(mark).includes('Screen Preview: “') && o.slice(mark).includes('” is viewing this PC\'s screen.'), 'the PC to say the phone is viewing its screen')
+      const footer = await evaluate("document.querySelector('.screen-footer').textContent")
+      if (!/^Display 1 · 1920 × 1080 · /.test(footer)) throw new Error(`unexpected footer: ${footer}`)
+      const layout = await evaluate(`(() => { const v = document.querySelector('.screen-viewport').getBoundingClientRect(); const i = ${image}.getBoundingClientRect(); return { vw: v.width, iw: i.width, ih: i.height, top: i.top - v.top, bottom: v.bottom - i.bottom } })()`)
+      if (Math.abs(layout.iw - layout.vw + 2) > 1.5 || Math.abs(layout.iw / layout.ih - 1920 / 1080) > 0.01 || Math.abs(layout.top - layout.bottom) > 1.5) {
+        throw new Error(`the picture should fit the width, keep 16:9 and sit centered: ${JSON.stringify(layout)}`)
+      }
+      await screenshot('14b-screen-preview.png')
+      await colorScheme('dark')
+      await screenshot('14c-screen-preview-dark.png')
+      await colorScheme('light')
+      pass('the monitor button opens Screen Preview: a 1920 × 1080 picture, fitted 16:9 and centered, from a blob: URL; the PC says the phone is viewing')
+
+      // Pinch and pan: touches zoom the picture and never reach the PC.
+      const inputMark = host.output().length
+      const box = await evaluate("(() => { const r = document.querySelector('.screen-viewport').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()")
+      await touch('touchStart', [[box.x - 40, box.y], [box.x + 40, box.y]])
+      for (let i = 1; i <= 6; i++) await touch('touchMove', [[box.x - 40 - i * 15, box.y], [box.x + 40 + i * 15, box.y]])
+      await touch('touchEnd', [])
+      await until("document.querySelector('.screen-viewport').dataset.zoomed === 'true'", 'the pinch to zoom in')
+      const scale = await evaluate(`Number(/scale\\(([0-9.]+)\\)/.exec(${image}.style.transform)[1])`)
+      if (!(scale > 2 && scale < 3.5)) throw new Error(`a pinch from 80 to 260 px should zoom about 3.25×, got ${scale}`)
+      await touch('touchStart', [[box.x, box.y]])
+      for (let i = 1; i <= 5; i++) await touch('touchMove', [[box.x + i * 20, box.y + i * 4]])
+      await touch('touchEnd', [])
+      await sleep(400)
+      if (/\[dry-run\] (left|right|middle|zoom|[1-9]\d* move)/.test(host.output().slice(inputMark))) throw new Error('touches in Screen Preview must not reach the PC')
+      await screenshot('14d-screen-preview-zoomed.png')
+      pass(`pinching zooms the picture (${scale.toFixed(2)}×) and a finger pans it; nothing reaches the PC`)
+
+      // Refresh: a new picture, the zoom kept (same display).
+      const first = await evaluate(source)
+      // Buttons from here on are clicked: after a two-finger gesture, Chrome's touch emulation stops turning taps into
+      // clicks (a real iPhone doesn't).
+      const press = (expression) => evaluate(`(${expression}).click()`)
+      await press("document.querySelector('.screen-refresh')")
+      await until(`${source} !== ${JSON.stringify(first)} && ${image}.complete`, 'a new picture after Refresh')
+      if (!(await evaluate("document.querySelector('.screen-viewport').dataset.zoomed === 'true'"))) throw new Error('a new picture of the same display must keep the zoom')
+      pass('Refresh brings a new picture and keeps the zoom')
+
+      // Auto Refresh: about one picture a second, one at a time.
+      const sources = new Set()
+      await press("document.querySelector('.screen-auto')")
+      await until("document.querySelector('.screen-auto').getAttribute('aria-pressed') === 'true'", 'Auto Refresh on')
+      const autoStart = Date.now()
+      while (Date.now() - autoStart < 3600) {
+        sources.add(await evaluate(source))
+        await sleep(100)
+      }
+      if (sources.size < 3 || sources.size > 5) throw new Error(`Auto Refresh should bring about one picture a second (3 to 5 in 3.6 s), got ${sources.size}`)
+      // The app going to the background stops it at once.
+      await evaluate("Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }); document.dispatchEvent(new Event('visibilitychange'))")
+      await until("document.querySelector('.screen-auto').getAttribute('aria-pressed') === 'false'", 'Auto Refresh to stop in the background')
+      const paused = await evaluate(source)
+      await sleep(2200)
+      if ((await evaluate(source)) !== paused) throw new Error('no picture may be asked for after the app went to the background')
+      const pausedText = await evaluate("document.querySelector('.screen-footer').textContent")
+      if (!pausedText.includes('stopped while Companion was in the background')) throw new Error(`the footer should say why Auto Refresh stopped: ${pausedText}`)
+      // Back in front: the app reconnects, the preview opens again with one fresh picture, and Auto Refresh stays off.
+      await evaluate("delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange'))")
+      await until(`${statusText}.startsWith('Connected') && ${source} !== ${JSON.stringify(paused)} && ${image}.complete`, 'a fresh picture after coming back')
+      await sleep(2200)
+      if ((await evaluate("document.querySelector('.screen-auto').getAttribute('aria-pressed')")) !== 'false') throw new Error('Auto Refresh must stay off until the owner turns it on again')
+      pass(`Auto Refresh brought ${sources.size} pictures in 3.6 s, stopped at once (and said so) when the app went to the background, and stayed off on return (one fresh picture)`)
+
+      // The second display: its own size, shown whole.
+      await press("[...document.querySelectorAll('.screen-displays button')].find((b) => b.textContent.startsWith('2'))")
+      await until(`${image}?.complete && ${image}.naturalWidth === 1280`, 'display 2 (1280 × 1024)')
+      if (await evaluate("document.querySelector('.screen-viewport').dataset.zoomed === 'true'")) throw new Error('another display should be shown whole')
+      await screenshot('14e-screen-preview-display-2.png')
+      pass('the display selector shows display 2 (1280 × 1024), whole')
+
+      // Close: the touchpad is back, and the PC no longer shows the phone as viewing.
+      const closeMark = host.output().length
+      await tap("document.querySelector('.screen-close')") // A real tap again: a new touch sequence after a click works.
+      await until("document.querySelector('.screen-preview') === null && document.querySelector('.touchpad') !== null", 'the touchpad back')
+      await host.waitFor((o) => o.slice(closeMark).includes('stopped viewing this PC\'s screen.'), 'the PC to say the phone stopped viewing')
+      if (await evaluate("[...document.querySelectorAll('img')].some((i) => i.src.startsWith('blob:'))")) throw new Error('closing must let go of the picture')
+      pass('Close returns to the touchpad, lets go of the picture, and the PC stops showing the phone as viewing')
     }
   }
 

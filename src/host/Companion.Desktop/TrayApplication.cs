@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Windows.Forms;
 using Companion.Core.Networking;
 using Companion.Core.Pairing;
+using Companion.Core.Screen;
 using Companion.Host;
 using Companion.Host.Https;
 using Companion.Host.LocalHttps;
@@ -24,6 +25,9 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
     private readonly string _stateDirectory;
     private readonly string _exePath;
     private readonly StartupRegistration _startup = new();
+
+    // M2.1: the owner's Screen Preview switch, one for the app's lifetime, so a host restart keeps it as it is.
+    private readonly ScreenAccess _screenAccess;
     private readonly Control _ui = new();
     private readonly TrayIcons _icons = new();
     private readonly Icon _windowIcon;
@@ -50,6 +54,7 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
         _stateDirectory = launch.Overrides?.StateDirectory is not null ? launch.Overrides.ResolvedStateDirectory : DesktopSettings.DefaultStateDirectory;
         _errors = new ErrorLog(Path.Combine(_stateDirectory, "desktop-errors.log"));
         _settings = DesktopSettings.Load(_stateDirectory, out var settingsProblem);
+        _screenAccess = new ScreenAccess(_settings.ScreenPreview);
         _windowIcon = TrayIcons.LoadMark(new Size(32, 32));
         _http = new Lazy<HttpClient>(() =>
         {
@@ -67,7 +72,7 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
                 File.Exists(_settings.CertificatePath) && File.Exists(_settings.KeyPath),
                 File.Exists(Path.Combine(_stateDirectory, "trusted-devices.dpapi")));
 
-        _controller = new HostController(() => _launch.RuntimeOptions(_settings, _stateDirectory), AskAboutNetworkAsync);
+        _controller = new HostController(CurrentOptions, AskAboutNetworkAsync);
         _controller.Changed += () => Post(UpdateStatus);
         _controller.RuntimeCreated += Subscribe;
         _controller.Faulted += ReportError; // An unexpected error in a start, also one nobody asked for (a network change).
@@ -430,6 +435,29 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
         _window?.ShowStatus();
     }
 
+    public bool ScreenPreview => _screenAccess.Enabled;
+
+    public void SetScreenPreview(bool on)
+    {
+        if (on == _screenAccess.Enabled)
+        {
+            return;
+        }
+
+        _settings = _settings with { ScreenPreview = on };
+        if (_settings.Save(_stateDirectory) is { } problem)
+        {
+            Log(Tone.Warning, $"Screen Preview: {problem}; the choice holds until Companion quits.");
+        }
+
+        // Takes effect at once: off stops a preview in progress, including a picture on its way.
+        _screenAccess.Enabled = on;
+        Log(Tone.Neutral, on
+            ? "Screen Preview: on. A paired iPhone can now show this PC's screen when you open Screen Preview on it."
+            : "Screen Preview: off. iPhones can't see this PC's screen.");
+        UpdateStatus();
+    }
+
     public string ForgetNetworks()
     {
         if (_controller.Runtime is not { } runtime)
@@ -550,7 +578,7 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
 
     // ---- IDesktopHost: first-run setup
 
-    private HostRuntimeOptions CurrentOptions() => _launch.RuntimeOptions(_settings, _stateDirectory);
+    private HostRuntimeOptions CurrentOptions() => _launch.RuntimeOptions(_settings, _stateDirectory) with { ScreenAccess = _screenAccess };
 
     private ManagedHttpsOptions ManagedOptions(string hostName) =>
         new(ManagedHttpsOptions.DefaultDirectory(_stateDirectory), hostName)

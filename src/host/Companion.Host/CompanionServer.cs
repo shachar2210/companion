@@ -7,6 +7,7 @@ using Companion.Core.Context;
 using Companion.Core.Input;
 using Companion.Core.Pairing;
 using Companion.Core.Protocol;
+using Companion.Core.Screen;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Hosting;
@@ -46,8 +47,12 @@ public sealed class CompanionServer : IAsyncDisposable
     private CompanionServer(WebApplication app, CompanionServerOptions options, IInputController input, TimeProvider time)
     {
         _app = app;
-        // A host that can't tell which app is in front never offers the context feature (M1.5).
-        _options = options.Foreground is null ? options with { Features = [.. options.Features.Where(f => f != Feature.Context)] } : options;
+        // A host that can't tell which app is in front never offers the context feature (M1.5), and one that can't
+        // capture the screen never offers Screen Preview (M2.1).
+        var features = options.Features
+            .Where(f => f != Feature.Context || options.Foreground is not null)
+            .Where(f => f != Feature.Screen || options.ScreenCapture is not null);
+        _options = options with { Features = [.. features] };
         _time = time;
 
         Clock = new HostClock(time);
@@ -73,6 +78,11 @@ public sealed class CompanionServer : IAsyncDisposable
             Apps = new AppContextMonitor(foreground, time, options.ContextDebounce);
             Apps.Changed += () => _ = Sessions.Active?.PushContextAsync();
         }
+
+        if (options.ScreenCapture is { } capture)
+        {
+            ScreenPreview = new ScreenPreviewService(capture, options.ScreenAccess ?? new ScreenAccess(), options.ScreenLimits);
+        }
     }
 
     public InputDispatcher Input { get; }
@@ -81,6 +91,9 @@ public sealed class CompanionServer : IAsyncDisposable
     public AppContextMonitor? Apps { get; }
 
     public PairingService Pairing { get; }
+
+    /// <summary>Screen Preview (M2.1): the owner's switch and who is viewing; null when the host can't capture the screen.</summary>
+    public ScreenPreviewService? ScreenPreview { get; }
 
     public DeviceRegistry Devices { get; }
 
@@ -286,6 +299,7 @@ public sealed class CompanionServer : IAsyncDisposable
         StopSaveRetries();
         StallMonitor.Dispose();
         Apps?.Dispose();
+        ScreenPreview?.Dispose();
         Input.ReleaseAll();
     }
 
@@ -347,7 +361,7 @@ public sealed class CompanionServer : IAsyncDisposable
         headers["Cross-Origin-Opener-Policy"] = "same-origin";
         headers["Cross-Origin-Resource-Policy"] = "same-origin";
         headers.ContentSecurityPolicy =
-            $"default-src 'self'; connect-src 'self' {(IsSecure ? "wss" : "ws")}://{host}; img-src 'self' data:; style-src 'self'; script-src 'self'; " +
+            $"default-src 'self'; connect-src 'self' {(IsSecure ? "wss" : "ws")}://{host}; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; " +
             "base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
         return next(context);
     }
@@ -381,7 +395,7 @@ public sealed class CompanionServer : IAsyncDisposable
             var remote = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
             var connection = new ControlConnection(
                 socket, remote, ArrivedViaLan(context), _options, Sessions, Pairing, Devices, _time, Clock, StallMonitor,
-                _options.Clipboard ?? UnavailableClipboard.Instance, report => TransferFinished?.Invoke(report), () => TextInjecting?.Invoke(), _lab, Apps);
+                _options.Clipboard ?? UnavailableClipboard.Instance, report => TransferFinished?.Invoke(report), () => TextInjecting?.Invoke(), _lab, Apps, ScreenPreview);
             await connection.RunAsync();
         }
         finally

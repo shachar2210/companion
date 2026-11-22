@@ -13,6 +13,13 @@ import {
   PAIRING_REFUSALS,
   PART_TEXT_BYTES,
   PROTOCOL_VERSION,
+  SCREEN_AUTO_REFRESH_MS,
+  SCREEN_CAPTURE_TIMEOUT_MS,
+  SCREEN_ERRORS,
+  SCREEN_MAX_DISPLAYS,
+  SCREEN_MAX_IMAGE_BYTES,
+  SCREEN_MAX_PARTS,
+  SCREEN_PART_BYTES,
   TRANSFER_IDLE_TIMEOUT_MS,
   encodeClientMessage,
   pairingRefusal,
@@ -62,6 +69,11 @@ describe('protocol v1 contract (src/shared/protocol/fixtures/protocol-v1.json)',
       if (type.startsWith('transfer.') || type === 'clipboard.get') {
         expect(rule.feature, type).toBe('clipboard')
         expect(rule.budget, type).toBe('transfer')
+      } else if (type.startsWith('screen.')) {
+        // M2.1: Screen Preview's requests need the screen feature and have their own budget.
+        expect(rule.feature, type).toBe('screen')
+        expect(rule.budget, type).toBe('screen')
+        expect(rule.maxBytes, type).toBeLessThanOrEqual(fixtures.limits.preAuthFrameBytes)
       } else if (keyboard.includes(type)) {
         expect(rule.feature, type).toBe('keyboard')
         expect(rule.budget, type).toBe('keyboard')
@@ -71,7 +83,18 @@ describe('protocol v1 contract (src/shared/protocol/fixtures/protocol-v1.json)',
         expect(rule.feature, type).toBeNull()
       }
     }
-    expect(fixtures.features.implemented).toEqual(['keyboard', 'clipboard', 'context'])
+    expect(fixtures.features.implemented).toEqual(['keyboard', 'clipboard', 'context', 'screen'])
+  })
+
+  it('agrees on the Screen Preview limits and codes (M2.1)', () => {
+    expect(SCREEN_MAX_IMAGE_BYTES).toBe(fixtures.screen.maxImageBytes)
+    expect(SCREEN_PART_BYTES).toBe(fixtures.screen.partBytes)
+    expect(SCREEN_MAX_PARTS).toBe(fixtures.screen.maxParts)
+    expect(SCREEN_MAX_DISPLAYS).toBe(fixtures.screen.maxDisplays)
+    expect(SCREEN_CAPTURE_TIMEOUT_MS).toBe(fixtures.screen.captureTimeoutMs)
+    expect(SCREEN_AUTO_REFRESH_MS).toBe(fixtures.screen.autoRefreshMs)
+    expect([...SCREEN_ERRORS]).toEqual(fixtures.screen.errors)
+    expect(SCREEN_MAX_PARTS * SCREEN_PART_BYTES).toBe(SCREEN_MAX_IMAGE_BYTES)
   })
 
   it('agrees on the transfer limits', () => {

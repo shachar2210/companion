@@ -23,6 +23,19 @@ the Home Screen app; pairing by the in-app scanner with approval on the PC; the 
 Seen on the way: Microsoft Defender checks the new, unsigned program in the cloud on its first start (up to 10 s); with
 the ZIP unblocked, SmartScreen didn't ask.
 
+### New: Screen Preview (M2.1, on branch `m2.1-screen-preview`; not in any ZIP yet)
+
+- **See the PC's screen from the iPhone:** the monitor button in the status bar opens a picture of the PC's screen, with
+  Refresh, Auto Refresh (about one picture a second), a display selector, and pinch to zoom, pan and double tap.
+  [screen-preview.md](screen-preview.md) has the design.
+- **Off until the owner turns it on in Companion on the PC** (Settings › Screen Preview). No phone can turn it on.
+  While an iPhone views the screen, the Overview, Settings, the notification area and Activity say so; unticking stops
+  it at once.
+- **Same connection, same rules:** pictures travel on the paired, encrypted WebSocket as binary parts, only to HTTPS
+  sessions of devices paired over HTTPS on approved networks; never stored, logged or cached.
+- **Not verified yet:** everything on a real iPhone and the real Windows capture in the running app (the checks used a
+  test pattern). The owner's checklist is [screen-preview.md §9](screen-preview.md#9-what-still-needs-a-real-iphone).
+
 ### Changed
 
 - **The setup never looks stuck while it works.** Every wait shows a turning ring and says beside the button what it

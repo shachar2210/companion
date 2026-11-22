@@ -3,7 +3,15 @@
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Screen Preview (M2.1) encodes JPEG with System.Drawing (GDI+), part of the Windows desktop runtime that
+         Companion.exe already ships: no extra package. -->
+    <UseWindowsForms>true</UseWindowsForms>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- WinForms types clash with Companion's own names (Clipboard, Keys): import them explicitly where needed. -->
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Companion.Core\Companion.Core.csproj" />

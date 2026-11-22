@@ -66,6 +66,9 @@ Input is accepted only after `session.ready`. Pings are allowed in any state aft
 | `transfer.ack` | `id`, `part`: the phone received this part of the PC clipboard | transfer; needs `clipboard` |
 | `transfer.cancel` | `id`: abandon a transfer in either direction | transfer; needs `clipboard` |
 | `clipboard.get` | `id`: send me the PC clipboard's text (only ever on a tap) | transfer; needs `clipboard` |
+| `screen.open` | M2.1: Screen Preview opened; the PC shows this phone as viewing (while the owner allows it) | screen; needs `screen` |
+| `screen.capture` | M2.1: `id` (1 to 2³¹−1, the phone's counter), `display` (0-15, optional, default 0): one picture, only while open | screen; needs `screen` |
+| `screen.close` | M2.1: Screen Preview closed; a picture on its way is stopped | screen; needs `screen` |
 
 `deviceName` rejects control, format (bidi override, zero-width), separator, private-use and
 unassigned characters, because it is shown in the PC's approval prompt.
@@ -76,7 +79,7 @@ unassigned characters, because it is shown in the PC's approval prompt.
 |---|---|
 | `pair.pending` | `code`: six digits, also shown on the PC; `expiresInMs` |
 | `pair.approved` | `deviceId`, `secret`: the device credential, sent exactly once |
-| `session.ready` | `sessionId`, `hostName`, `heartbeatIntervalMs`, `idleTimeoutMs`; `secure`: true over TLS (HTTPS/WSS); `features`: the optional features the host granted: `clipboard` (M1.1), `keyboard` (M1.2) and `context` (M1.5, on hosts that can tell the app in front) over HTTPS, empty over the development transport |
+| `session.ready` | `sessionId`, `hostName`, `heartbeatIntervalMs`, `idleTimeoutMs`; `secure`: true over TLS (HTTPS/WSS); `features`: the optional features the host granted: `clipboard` (M1.1), `keyboard` (M1.2), `context` (M1.5, on hosts that can tell the app in front) and `screen` (M2.1, on hosts that can capture the screen) over HTTPS, empty over the development transport |
 | `pong` | `t`: echoed from the ping; host timing for [diagnostics](diagnostics.md): `receivedAt`, `sentAt` (host monotonic ms; only differences matter), `maxGapMs` (longest silence from this client), `maxStallMs` (longest host stall), `maxInputMs` (slowest SendInput call), all since the previous pong |
 | `transfer.text` | `id` (of the `clipboard.get`), `source`: `clipboard`, `part`, `parts`, `text` |
 | `transfer.ack` | `id`, `part`: the host received this part from the phone |
@@ -84,6 +87,9 @@ unassigned characters, because it is shown in the PC's approval prompt.
 | `input.ack` | `seq` of keyboard input the PC applied |
 | `input.refused` | `seq` of keyboard input the PC did not apply; `error`: `modifier_held`, `elevated_target`, `no_target`, `input_failed`, `context_changed` or `wrong_app` (M1.5). Never the text or key |
 | `context.app` | M1.5, with `context` only: `app`: `vscode`\|`chrome`\|`ableton` or null (no known app in front); `version`: Ableton Live's major version, when its program name says it |
+| `screen.state` | M2.1, after `screen.open` and when the owner's switch changes: `enabled`; `displays`: `{width, height, primary}` in physical pixels, primary first (empty while off) |
+| `screen.frame` | M2.1: `id`, `display` (the one captured), `width`, `height`, `format`: `jpeg`, `bytes` (≤ 4 MiB), `parts` (= ⌈bytes / 32768⌉), `displays`; exactly `parts` **binary** messages follow, in order |
+| `screen.refused` | M2.1: `id`; `error`: `disabled`, `not_open`, `busy`, `locked`, `no_display`, `too_large`, `failed` or `stopped` |
 
 ## Semantics
 
@@ -319,6 +325,23 @@ nothing more.
 - **Nothing held, nothing queued.** An action is one atomic batch, so a profile change can't leave a key
   down; the phone never queues or replays an action, and forgets the app in front when a session ends.
 - **Never logged.** The host doesn't print the app in front; the dry run prints its own fake one.
+
+## Screen Preview (M2.1)
+
+A picture of the PC's screen on the phone, one at a time: [screen-preview.md](screen-preview.md) has the design.
+- **Who.** The `screen` feature is granted like `keyboard` (TLS, a device paired over TLS, an approved network), and
+  only by hosts that can capture the screen. On top of it, every capture needs the owner's Screen Preview switch on the
+  PC; no message can change it. A capture needs `screen.open` first (`not_open`), so the PC always shows who is viewing.
+- **Binary messages, host to phone only.** A `screen.frame` header is followed by exactly `parts` binary messages
+  (at most 32 KB each) that together are the JPEG. Text messages may arrive between them. A `screen.refused` with the
+  frame's id ends it early (`stopped`: the preview closed; `disabled`: the owner turned the switch off); its parts are
+  discarded. A phone's binary message still closes the session (1003).
+- **One at a time.** At most one capture per session (`busy` otherwise; never queued) and one on the PC. The phone sends
+  the next request only after the previous answer, gives up after 15 s, and drops a late answer by its id. Auto Refresh
+  asks at most about once a second. Requests have their own budget (burst 10, 4 a second; more closes with 4008).
+- **Stops.** `screen.close`, every end of the session, and the switch turning off stop a picture between two parts.
+  When the switch changes while the preview is open, the phone hears `screen.state` at once.
+- **Never kept.** Pictures exist only in memory on both sides: never written to disk, logged or cached.
 
 ## Keyboard lab (S2, development only)
 
