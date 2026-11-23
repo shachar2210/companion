@@ -1,4 +1,4 @@
-# Security (M0 → M1.2)
+# Security (M0 → M2.2)
 
 > **Two transports.** With `--tls-cert`/`--tls-key` the host serves HTTPS/WSS with a publicly trusted
 > certificate ([s1-https.md](s1-https.md)). With `--insecure-dev-http` it serves the unencrypted
@@ -119,6 +119,72 @@ The phone's keyboard mode types on the PC over HTTPS. The `keyboard` feature is 
   ticket. That costs you a press of P; it can't pair anything.
 - **Separate storage, separate devices.** Safari and the Home Screen app (and cleared website data)
   pair as separate devices by design. Their names say which; unused ones expire after 90 days.
+
+## M2.1 and M2.2: Screen Preview, Live video and tapping to click
+
+Pictures and video of the PC's screen, and clicks from them, are the most sensitive things Companion does after the
+keyboard: they disclose whatever is on screen. Reviewed end to end for 0.1.0-alpha.5 (2026-11-24).
+
+**Who can see the screen.** All four must hold, every time, checked on the PC:
+
+1. The session has the `screen` feature: HTTPS, a device paired over HTTPS, an allowed network (`FeaturePolicy`, as for
+   the keyboard). Every `screen.*` and `live.*` message type requires it (`MessagePolicy`); over the development HTTP
+   transport there is no Screen Preview at all.
+2. The owner's switch on the PC is on (Settings › Screen Preview; `desktop.json` `screenPreview`, **off by default**).
+   Only the PC's window changes it; no message can. It is checked for every picture, every Live start and every
+   click, and turning it off stops a picture between two of its parts and Live at once.
+3. The phone opened the preview (`screen.open`) in this session. A new session never inherits it.
+4. The PC isn't locked: the lock screen, the sign-in screen and UAC's secure desktop are never captured (the input
+   desktop must be "Default"; when it can't even be opened, that counts as locked). Windows itself blanks windows
+   their apps excluded from capture and protected video; nothing works around that.
+
+**Visible on the PC:** while a phone has the preview open, the Overview, Settings and the notification area say who is
+viewing, and Activity records when viewing starts and stops (the device's name only).
+
+**Everything stops with the session:** disconnection, the device being forgotten on the PC, another session taking
+control, the app going to the background, closing the preview, the switch, the host stopping. Each path ends pictures
+in flight and Live's capture and encoder (`ScreenPreviewSession.Abort`; tests for each, including revocation and
+replacement during Live).
+
+**Nothing is kept:** pictures and frames exist only in memory, on the PC until their last part is sent, on the phone
+as `blob:` URLs (revoked when replaced) and a canvas. They are never written to disk, logged or cached (the service
+worker keeps only the app's own files). Save/Share exports a picture only from a tap. Logs and Activity never contain
+pointer positions, window titles or anything about a picture beyond who viewed.
+
+**Clicks from the picture** (`screen.point`) need the `screen` feature (stronger than the touchpad, which needs none),
+go through the session's own input lease (one controller; released when the session ends), are refused while a mouse
+button is held, and are checked by the PC, never trusted from the phone: the picture must be one this session received
+whole and fresh (3 s for a still picture; a live frame until the desktop changed, plus 1.5 s), the display exactly where
+it was, the PC unlocked, and the top-level window under the point the same as in the picture. A click is never queued
+or replayed. A double click is two clicks at one pixel under one hold of the input lock.
+
+**Media and control on one WebSocket.** A deliberate trade-off:
+
+- *For:* no second listener, port, certificate, signaling path or endpoint. The video inherits the session's
+  authentication, TLS, the allowed-network gate and its teardown, and there is nothing else to reach it through.
+- *Against:* one stream for everything means a large frame could hold up input. Bounded: frames go out in parts of at
+  most 32 KB with text messages between them, at most 3 frames unacknowledged (never a queue), input is applied on the
+  receive loop independently of sending, and the receive loop never waits on a send (an audit fix in alpha.5, see the
+  M2.2 report). Measured: input calls under 0.3 ms and pongs around a millisecond on loopback during full-load Live.
+- *Same trust:* a session that may control the mouse could already see the effects of what it does; the screen adds
+  disclosure, which is why it has its own switch, off by default, separate from pairing.
+- The phone never sends binary messages: one closes the session.
+
+**Malformed input:** every screen and Live field is range-checked by the host's parser (display 0 to 15, ids at least
+1, coordinates fractions in [0, 1), exactly one of `frame` and `live`, known actions and qualities; fixtures for each
+rejection). The phone checks the PC's headers too (sizes, part counts), and the PC never sends a frame larger than the
+phone accepts.
+
+**Residual risks:**
+
+- **The switch is per PC, not per phone:** while it is on, any trusted phone can open the preview (the PC shows which
+  one is viewing). Forget phones you don't use; turn the switch off when you don't need it.
+- **Whoever holds your unlocked, paired phone** can see the PC's screen while the switch is on, as they could already
+  use its keyboard and mouse.
+- **What is on screen is shown,** including notifications and anything typed in clear.
+- **Time of check to time of use:** a change *inside* the same window between the picture and the tap (a list
+  scrolling) can't be detected; live frames keep that window to about the network delay, still pictures to 3 s.
+- **TCP head-of-line:** on lossy Wi-Fi a resent packet delays what follows it, input included, briefly.
 
 ## M0 notes
 

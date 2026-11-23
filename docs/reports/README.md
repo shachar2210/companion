@@ -6,6 +6,7 @@ Companion works today, start from the [README](../../README.md).
 
 | Document | Date | What it covers |
 |---|---|---|
+| [M2.2 report](m2.2-report.md) | 2026-11-24 | Tap to click and double-click, Live video, the final audit and the 0.1.0-alpha.5 release candidate. M2.1 (Screen Preview's pictures) is documented in [screen-preview.md](../screen-preview.md) |
 | [M2.0 report](m2.0-report.md) | 2026-11-15 | Release readiness: what changed, the tests, the release candidate and its verification, the plan to publish |
 | [M2.0 audit](m2.0-audit.md) | 2026-11-14 | Release-readiness review: security, both HTTPS methods, packaging, the Git history; the remediation plan |
 | [M1.9 report](m1.9-report.md) | 2026-11-14 | Two connection methods, Local HTTPS, simpler Settings; the first real-iPhone test of Local HTTPS |

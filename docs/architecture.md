@@ -1,4 +1,4 @@
-# Architecture (M0)
+# Architecture (M0 → M2.2)
 
 ```text
  iPhone Safari                          Windows PC (one process: Companion.Host)
@@ -110,6 +110,35 @@ server, guard, pairing, trusted devices, feature policy, protocol and phone app.
 (Trusted), or an mDNS responder for the name and an on-request certificate download (Local). Design, trust model and
 open questions: [local-https.md](local-https.md); the current architecture overview: [m1.8-report.md](reports/m1.8-report.md) §2.
 
+## Screen Preview and Live video (M2.1, M2.2)
+
+Design, measurements and history: [screen-preview.md](screen-preview.md); security: [security.md](security.md#m21-and-m22-screen-preview-live-video-and-tapping-to-click).
+
+```text
+PC                                                                     Phone
+Win32ScreenCapture (GDI, JPEG) ─┐                                     ┌─► screenPreview.ts → <img> (blob: URL)
+                                ├─► ScreenPreviewSession ─► the session's WebSocket:
+Win32LiveVideo: Desktop         │   (one per connection;      text header + binary parts ≤ 32 KB
+Duplication → scale + NV12 →    │    the owner's switch,                └─► liveVideo.ts → WebCodecs → <canvas>
+H264Encoder (Media Foundation) ─┘    one capture/stream at a time)        live.ack per decoded frame
+screen.point ◄──── tap / double tap / long press (fractions of the picture) ◄── ScreenPreview.tsx gestures
+   └─► checked against the picture, then InputLease.MoveTo / ClickAt (SetCursorPos + SendInput, one lock)
+```
+
+- **Core** (`Companion.Core/Screen`): the wire limits and codes (`ScreenProtocol`, `LiveProtocol`), the owner's switch
+  (`ScreenAccess`), the source interfaces (`IScreenCapture`, `ILiveVideo`, `ILiveStream`), display geometry and the
+  window check (`DisplayArea`, `DesktopWindow`).
+- **Windows** (`Companion.Windows/Screen`, `/Live`): GDI capture and JPEG; Desktop Duplication, the CPU scaler and
+  NV12 converter (`FrameConverter`), the H.264 encoder through hand-written COM calls (`Com.cs`, `H264Encoder`). Per
+  monitor DPI aware threads, so coordinates are physical pixels everywhere.
+- **Host:** `ScreenPreviewService` (one per PC: the switch, who is viewing, one capture and one stream at a time) and
+  `ScreenPreviewSession` (one per connection: pictures on a worker, Live on a thread of its own, clicks on the receive
+  loop with the touchpad and keyboard). Still pictures' and live frames' parts never interleave (one binary sequence
+  per connection); text passes between parts. `DryRunScreenCapture` and `DryRunLiveVideo` are the test patterns.
+- **Phone:** `screenPreview.ts` (pictures, Auto Refresh's pacing, pointing, Save/Share), `liveVideo.ts` (assembling
+  frames, the decoder and its fallbacks, acknowledgements), `screenView.ts` (zoom and pan math), `screenShare.ts`,
+  and the overlay `ScreenPreview.tsx` with its gesture handling and the app's own `Touchpad` beside the picture.
+
 ## Session lifecycle and threading
 
 Each WebSocket is a `ControlConnection` with one receive loop and phases
@@ -143,6 +172,9 @@ decides. `InputDispatcher` serializes all injection behind one lock (SendInput i
 | A conservative service worker, HTTPS only (M1.3) | The installed app must open and say it can't reach the PC when the PC is off. Caching only the static shell, network-first, keeps secrets out and versions fresh | No service worker (Safari's error page) |
 | The dock: modes and compact mouse buttons in one row (M1.3) | Touchpad first, every mode one tap away, one panel at a time; approved in the M1 plan | Separate rows; buttons in the status bar |
 | Typing as a reconciled line with edit contexts and answers (M1.2) | Safari reports the field's value reliably but not its event types (S2). Diffing the value against what was sent survives autocorrect and predictions. Contexts and answers keep a late correction from deleting text the phone never typed. | One Backspace per grapheme cluster until S3 measures the Windows apps. |
+| Screen pictures and Live video over the session's own WebSocket (M2.1, M2.2) | No second listener, port, certificate or signaling: the media inherits the session's pairing, TLS, allowed-network gate and teardown. Parts of at most 32 KB and at most 3 unacknowledged frames keep input flowing between them | WebRTC (UDP, congestion control) if lossy Wi-Fi makes TCP's head-of-line delay a real problem |
+| H.264 by Windows' software encoder at constant quality (M2.2) | Every iPhone and iPad decodes H.264 in hardware through WebCodecs; Windows ships the encoder (no codec in the package). Bit-rate modes drove the quantizer to its coarsest after any large change; constant quality (≈ QP 25) keeps every frame sharp and lets the frame rate, not the sharpness, give way on a slow link | Hardware encoding where it works (it failed on the dev PC) |
+| The PC decides every click from a picture (M2.2) | The phone's word is never enough: the PC checks the picture's age, the display, the lock and the window under the point, then moves and clicks under one input lock | — |
 | Get, then Copy (two taps) on the phone (M1.1) | Safari allows clipboard writes only inside a tap; fetching inside the same tap needs `ClipboardItem` with a promise, which is less predictable. | A one-tap "Get and copy" later. |
 
 ## Verifiable technical risks
@@ -155,6 +187,7 @@ decides. `InputDispatcher` serializes all injection behind one lock (SendInput i
 | Wi-Fi latency and power-save jitter on the phone | Smoothness; the owner saw occasional 1-2 s freezes | Settings › Diagnostics ([diagnostics.md](diagnostics.md)) | Diagnostics added in M0.5 (direction-aware network delay, phone page stalls, host stalls, slow SendInput); **cause not yet identified** |
 | Firewall and network profile | The dev PC's Wi-Fi is set to **Public** | First run on the LAN | Resolved: the firewall prompt created a Public allow rule, so it worked. The host now reports the rule and the exposure ([security.md](security.md#network-exposure)). |
 | Third-party security software | A corporate VPN/endpoint-security client (with firewall filter drivers) is installed on the dev PC and may block LAN traffic, especially while connected | First run on the LAN | Open |
+| Live's CPU on weaker PCs | The software encoder spends about 16 ms of CPU per fully changed 720p frame and ~40 ms at 1080p (4-core laptop) | `npm run measure:live`, Task Manager during full-screen video | Measured on the dev PC ([screen-preview.md §18](screen-preview.md#18-live-at-the-end-of-m22-architecture-cost-devices-and-limits)); a slower PC gets fewer frames a second, not a worse picture. Untested on a weaker PC |
 | UIPI / secure desktop | Injected input cannot reach elevated windows, UAC prompts or the lock screen | Try Task Manager, UAC prompt | Documented; untested |
 | Instant tap-drag press placement | The drag press must not become a double click, and should land on the tapped item | Opt-in real-Windows test; checklist §2b | Planner unit-tested. The real-Windows test passes on the dev PC (125%, one monitor; rectangles not DPI-scaled). Works on the owner's iPhone, except in apps that count clicks themselves: Chrome's address bar may select by word. Multiple monitors untested |
 | Trusted HTTPS for a LAN device | Needed for Clipboard API, WebCrypto, PWA features and confidentiality | Spike (see HTTPS doc) | Personal use solved in S1: a free dynv6 hostname and a Let's Encrypt certificate, HTTPS/WSS verified on the owner's iPhone ([s1-https.md](s1-https.md)). M1.0a gating and M1.1 text transfer build on it. Approach for distribution open |

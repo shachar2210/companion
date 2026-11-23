@@ -99,6 +99,24 @@ Safari isn't known to the Home Screen app, so pairing there first would mean pai
   fails, the Overview says so and retries later by itself.
 - **Local HTTPS:** nothing renews. The Overview warns 30 days before the certificate ends.
 
+## 5. Screen Preview (optional)
+
+See the PC's screen on the iPhone or iPad, and click on it.
+
+1. **On the PC:** Settings › Screen Preview › tick *Let paired iPhones see this PC's screen*. It is off until you do;
+   untick it to stop everything at once.
+2. **On the phone:** the monitor button in the status bar. Choose how the picture keeps up: **Still** (a picture when
+   you tap Refresh), **1/s, 2/s, 4/s** (Auto Refresh) or **Live** (video; 720p or 1080p with the chip beside it; needs
+   iOS/iPadOS 16.4 or later).
+3. **On the picture:** tap = click there, double-tap = double-click, press and hold = move the pointer only, one finger
+   = pan when zoomed, two fingers = zoom. The touchpad beside it works as usual. The eye button (**View only**) turns
+   taps off, and then a double tap zooms.
+4. **Share** saves a full-quality screenshot to Photos (or Files).
+
+While a phone is viewing, the Overview, Settings and the notification area say so. Nothing is captured while the PC is
+locked, and pictures and video are never saved on the PC. Details:
+[screen-preview.md](screen-preview.md#18-live-at-the-end-of-m22-architecture-cost-devices-and-limits).
+
 ## Troubleshooting
 
 | What you see | What to do |

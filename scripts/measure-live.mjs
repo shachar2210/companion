@@ -5,7 +5,9 @@
 // Windows' H.264 encoder: never this PC's screen. Desktop Duplication's own cost needs the real desktop: see
 // LiveBenchmark (opt-in) and docs/screen-preview.md §18.
 //
-// Usage: npm run measure:live [-- --seconds 30]
+// Usage: npm run measure:live [-- --seconds 30] [--long <minutes>]
+//   --long: instead of the phases, one long Live session at 1080p (picture changing every frame, the touchpad moving),
+//   with the host's memory, handles and threads sampled every 30 s: does anything grow over time?
 //
 // Phases (each sampled for --seconds): connected, Live off; Live 720p and 1080p with the touchpad moving 60 times a
 // second and a ping twice a second; acknowledgements 200 ms late (a slow network); no acknowledgements at all (a stalled
@@ -22,6 +24,7 @@ const arg = (name, fallback) => {
   return i > 0 ? process.argv[i + 1] : fallback
 }
 const seconds = Number(arg('--seconds', '30'))
+const longMinutes = Number(arg('--long', '0'))
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const mb = (bytes) => `${(bytes / 1024 / 1024).toFixed(0)} MB`
 
@@ -202,6 +205,40 @@ try {
     return { fps, mbps: live.bytes * 8 / seconds / 1e6, maxUnacked: live.maxUnacked }
   }
 
+  if (longMinutes > 0) {
+    console.log(`\n▶ One Live session at 1080p for ${longMinutes} minutes (dry run: synthetic moving pattern, real H.264 encoder)`)
+    phone.send({ type: 'screen.open' })
+    await poll(() => messages.some((m) => m.type === 'screen.state'), 'the preview to open')
+    phone.send({ type: 'live.start', display: 0, quality: '1080p' })
+    await poll(() => live.state?.state === 'running' && live.frames > 0, 'Live to run', 15000)
+    const stop = activity()
+    const start = sample(host.pid)
+    const rows = []
+    for (let elapsed = 30; elapsed <= longMinutes * 60; elapsed += 30) {
+      resetCounts()
+      await sleep(30000)
+      const s = sample(host.pid)
+      const rtts = pings.splice(0).map((p) => p.rtt).sort((a, b) => a - b)
+      rows.push({ elapsed, s, fps: live.frames / 30, rtt: rtts.length ? rtts[rtts.length >> 1] : null })
+      console.log(`  ${String(Math.floor(elapsed / 60)).padStart(2)}:${String(elapsed % 60).padStart(2, '0')}  private ${mb(s.privateBytes)}, working set ${mb(s.workingSet)}, ${s.handles} handles, ${s.threads} threads; ${(live.frames / 30).toFixed(1)} frames/s; ping median ${rtts.length ? rtts[rtts.length >> 1].toFixed(1) : '-'} ms`)
+      if (live.state?.state !== 'running') throw new Error(`Live stopped during the long session: ${JSON.stringify(live.state)}`)
+    }
+    stop()
+    const end = rows.at(-1).s
+    const firstHalf = rows.slice(0, Math.ceil(rows.length / 2)).map((r) => r.s.privateBytes)
+    const secondHalf = rows.slice(Math.ceil(rows.length / 2)).map((r) => r.s.privateBytes)
+    const avg = (v) => v.reduce((a, b) => a + b, 0) / Math.max(1, v.length)
+    console.log(`  CPU ${(((end.cpu - start.cpu) / ((end.at - start.at) / 1000)) * 100).toFixed(0)} % of one core on average; private memory ${mb(start.privateBytes)} at the start, ` +
+      `${mb(avg(firstHalf))} on average in the first half, ${mb(avg(secondHalf))} in the second; handles ${start.handles} → ${end.handles}, threads ${start.threads} → ${end.threads}`)
+    phone.send({ type: 'live.stop' })
+    await poll(() => live.state?.state === 'stopped', 'Live to stop')
+    await sleep(3000)
+    const after = sample(host.pid)
+    console.log(`  after stopping: private ${mb(after.privateBytes)}, ${after.handles} handles, ${after.threads} threads`)
+    console.log('\nDone (numbers only; nothing captured from this PC\'s screen, nothing saved).')
+    phone.close()
+  } else {
+
   console.log(`\n▶ Host process, ${seconds} s per phase (dry run: synthetic moving pattern, real H.264 encoder)`)
   const idle = await window(host.pid, 'connected, Live off')
   results.push(idle)
@@ -296,6 +333,7 @@ ${host.output().slice(-600)}`)
   results.push(dropped)
 
   console.log('\nDone (numbers only; nothing captured from this PC\'s screen, nothing saved).')
+  } // phases
 } finally {
   host.press('q')
   await Promise.race([host.exited, sleep(5000)])

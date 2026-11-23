@@ -33,6 +33,11 @@ The design keeps that power on your own network, behind your explicit approval.
 - **Feature gating:** every message type has a size limit, a rate budget and a required feature. Sensitive
   features (keyboard, clipboard, app context) are granted only to TLS sessions of devices paired over TLS on
   allowed networks.
+- **Screen Preview and Live video (off by default):** only for sessions with the HTTPS-only `screen` feature, only while
+  the owner's switch on the PC is on, only after the phone opens the preview, never while the PC is locked or on a
+  secure desktop. Turning the switch off stops everything at once; the PC shows who is viewing. Pictures and video
+  frames are never stored, cached or logged. Clicks from the picture are checked on the PC against what the picture
+  showed. Details: [docs/security.md](docs/security.md#m21-and-m22-screen-preview-live-video-and-tapping-to-click).
 - **Secrets at rest:** the certificate key, the ACME account key, the dynv6 token, trusted devices and allowed
   networks are encrypted with DPAPI for the Windows user. Nothing secret is in `desktop.json`.
 - **Logs:** they never contain tokens, keys, pairing codes, typed or transferred text, window titles or file
@@ -67,6 +72,8 @@ Details: [docs/security.md](docs/security.md) (threat model) and [docs/protocol.
 
 **Both**
 
+- **Screen Preview, when you turn it on,** lets any phone you trust see the PC's screen (the switch is per PC, not per
+  phone), including whatever is shown at the time. Keep it off when you don't need it.
 - **Unsigned builds:** the Alpha isn't code-signed. Verify the ZIP's SHA-256 against the release page.
 - **Programs on the PC itself** can reach Companion without the network checks. They still need a pairing you
   approve.

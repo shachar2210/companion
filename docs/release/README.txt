@@ -12,7 +12,8 @@ WHAT YOU NEED
 -------------
 - Windows 10 or 11 (64-bit; this Alpha has been tested on Windows 11). Nothing else
   to install: .NET is included.
-- An iPhone with Safari, on the same home Wi-Fi as this PC.
+- An iPhone (or iPad) with Safari, on the same home Wi-Fi as this PC. Screen
+  Preview's Live video needs iOS/iPadOS 16.4 or later.
 - 10 to 15 minutes.
 
 
@@ -60,6 +61,22 @@ Local HTTPS (experimental)
   On each iPhone you install it and turn on full trust for it, once. Before you
   install it, compare its SHA-256 fingerprint with the one Companion shows.
   Tested on one iPhone so far.
+
+
+SCREEN PREVIEW (OPTIONAL, OFF UNTIL YOU TURN IT ON)
+--------------------------------------------------
+Shows this PC's screen on your iPhone: sharp pictures, Auto Refresh (1, 2 or 4 a
+second) or Live video (720p or 1080p, up to 30 frames a second). Tap the picture to
+click there, double-tap to double-click, press and hold to move the pointer only.
+The eye button (View only) turns taps off.
+- Turn it on in Companion's Settings > Screen Preview. Untick it to stop everything
+  at once.
+- While a phone is looking, Companion's Overview, Settings and its icon say so.
+- Never while the PC is locked. Pictures and video are never saved or logged.
+- Live uses Windows' own video encoder: a still desktop costs almost nothing, a
+  full-screen video about one processor core at 1080p. With the PC's display off,
+  Live is slower (about 8 frames a second).
+- Windows "N" editions need Microsoft's Media Feature Pack for Live.
 
 
 WHERE YOUR DATA LIVES

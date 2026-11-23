@@ -105,6 +105,19 @@ If either fails, that's exactly what we need to hear.
 [ ] Actions: Copy, Paste, Undo work in Notepad. If you use VS Code or Chrome, bring it to
     the front: the phone's action row switches to that app.
 
+9B. SCREEN PREVIEW (OPTIONAL)
+[ ] (YOU) On the PC: Settings > Screen Preview > tick "Let paired iPhones see this PC's
+    screen".
+[ ] On the iPhone: the monitor button (top right). A picture of the PC's screen shows;
+    the PC's Overview says your iPhone is viewing.
+[ ] Tap a desktop icon: it is selected (a single click). Double-tap it: it opens.
+    Press and hold on something: the pointer moves there without clicking.
+[ ] Pinch to zoom in, pan with one finger: nothing is clicked. The touchpad under the
+    picture still works.
+[ ] Tap 1/s, then Live: the picture moves. Switch 720p / 1080p. It stays sharp.
+[ ] The share button: save a screenshot to Photos.
+[ ] (YOU) Untick Screen Preview on the PC: the iPhone stops at once and says why.
+
 10. RECONNECTING AND RESTARTING
 [ ] Close the Home Screen app completely and open it again: it reconnects without
     pairing again.
@@ -182,6 +195,8 @@ WHAT TO SEND BACK
 - Which method you chose: Trusted HTTPS or Local HTTPS.
 - Companion's version (Settings > Advanced) and your Windows version.
 - Your iPhone model and iOS version.
+- Screen Preview: what Live's footer shows (frames a second), and whether anything
+  looked blurry, delayed or clicked in the wrong place.
 - Companion's Activity page (in its window).
 - If asked: %LOCALAPPDATA%\Companion\desktop-errors.log. It never holds tokens, codes
   or typed text, but it may contain your Windows user name in file paths: look at it

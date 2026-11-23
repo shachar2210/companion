@@ -170,6 +170,21 @@ Remove-Item Env:COMPANION_WIN32_INPUT_TESTS
 
 Without `--filter-class`, both opt-in tests run along with the rest of the project.
 
+**Screen Preview and Live (M2.1, M2.2).** Regular tests never touch the real screen: fakes (`FakeScreenCapture`,
+`FakeLiveVideo`), the dry run's test patterns, and the real H.264 encoder on synthetic frames (`LiveEncoderTests`,
+`LiveQualityTests`, which reads every frame's quantizer from the bitstream). Opt-in, numbers only, nothing saved:
+
+| Variable | Runs |
+|---|---|
+| `COMPANION_SCREEN_BENCHMARK=1` | `LiveBenchmark` (the encoders on synthetic frames), the two-minute `LiveQualityTests` sessions, `ScreenQualityBenchmark`, `ScreenRateBenchmark`; with `COMPANION_SCREEN_BENCHMARK_OUT=<folder>`, the numbers go to text files there |
+| `COMPANION_SCREEN_CAPTURE_TESTS=1` | Captures this PC's real screen, in memory only (`RealScreenCaptureTests`; with the benchmark variable also `LiveBenchmark`'s real-desktop run). Only when the PC's owner agrees |
+| `COMPANION_LIVE_HARDWARE_ENCODER=1` | Lets Live try hardware H.264 encoders (experimental; off by default) |
+
+`npm run measure:live` measures the host end to end (CPU, memory, GPU, flow control, start/stop cycles; `--long <minutes>`
+for one long session) on synthetic frames; the browser check covers the phone side (gestures, Live decoding,
+sharpness over time). Run heavy measurements with the PC plugged in: on battery, Windows slows the processor and the
+numbers mean little.
+
 ### The real clipboard in tests
 
 The user's clipboard is never touched by tests. `Win32ClipboardTests` run the real adapter inside a

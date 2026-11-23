@@ -4,8 +4,8 @@ Turn your iPhone into a touchpad and keyboard for your Windows PC, over your own
 install and no cloud service in between: the iPhone opens Companion in Safari, or from its Home Screen, and talks
 straight to the PC on your home network.
 
-> **Status: early Alpha (0.1.0-alpha.4).** It works day to day on the developer's PC and iPhone. It has not yet been
-> set up on a second PC. Expect rough edges; [known limits](#known-limits) and the
+> **Status: early Alpha (0.1.0-alpha.5).** It works day to day on the developer's PC, iPhone and iPad. It has not yet
+> been set up on a second PC. Expect rough edges; [known limits](#known-limits) and the
 > [release notes](docs/release-notes.md) say what has and hasn't been verified.
 
 | | |
@@ -31,20 +31,25 @@ emulation), not from an iPhone.*
   the clipboard.
 - **Actions for the app in front:** the phone shows shortcuts for VS Code, Chrome or Ableton Live when that app is in
   front on the PC, and you can customize them.
+- **Screen Preview (off until you turn it on, on the PC):** see the PC's screen on the phone as sharp pictures, Auto
+  Refresh (1, 2 or 4 a second) or **Live video** (H.264, 720p or 1080p, up to 30 frames a second). Tap the picture to
+  click there, double-tap to double-click, press and hold to move the pointer; pinch and pan to zoom; the touchpad sits
+  beside it. View only turns taps off. Save or share a full screenshot to the phone's Photos.
 - **A Windows app** in the notification area: a guided setup, pairing with a QR code, trusted devices, allowed
   networks, an activity log, and Start with Windows (off unless you turn it on).
 
 ## What you need
 
 - **A PC** with Windows 10 or 11, 64-bit. Tested on Windows 11 only. Nothing else to install: .NET is included.
-- **An iPhone** with Safari, on the same home Wi-Fi as the PC. Other phones aren't tested.
+- **An iPhone or iPad** with Safari, on the same home Wi-Fi as the PC. Other phones aren't tested. Live video needs
+  iOS/iPadOS 16.4 or later (WebCodecs).
 
 ## How the phone and the PC talk
 
 ```text
 iPhone (Safari or the Home Screen app)
         │  HTTPS page + one secure WebSocket, on your Wi-Fi only
-        ▼
+        ▼                                         ▲ Screen Preview: pictures (JPEG) or Live (H.264)
 Companion.exe on the PC  ──►  Windows mouse, keyboard and clipboard
 ```
 
@@ -121,6 +126,9 @@ More: [getting started](docs/getting-started.md#troubleshooting) ·
   and a phone unused for 90 days stops being trusted.
 - **Secrets stay encrypted for your Windows account:** trusted devices, certificate keys, the dynv6 token. Nothing
   you type or transfer is ever logged.
+- **Screen Preview is off until you turn it on** in the Windows app, and works only over HTTPS, only on a phone you
+  approved, never while the PC is locked. The PC shows who is viewing; turning it off stops everything at once. Pictures
+  and video are never saved or logged; clicks from the picture are checked on the PC.
 - **No telemetry and no update checks.** The internet is used only by Trusted HTTPS, for dynv6 and Let's Encrypt.
 
 More: [SECURITY.md](SECURITY.md) · [threat model](docs/security.md).
@@ -134,6 +142,9 @@ More: [SECURITY.md](SECURITY.md) · [threat model](docs/security.md).
   expired one haven't been tried on a real device.
 - **Trusted HTTPS needs a dynv6 account,** and dynv6 may delete accounts it considers inactive. Some routers block
   its kind of address.
+- **Live video uses the PC's CPU:** Windows' own software encoder (hardware encoding is off: it failed on the developer's
+  PC). A still desktop costs almost nothing; full-screen video about a core at 1080p, half that at 720p. One display at
+  a time; Windows "N" editions need the Media Feature Pack. Live needs the PC's display on for its full frame rate.
 
 ## How it's built
 
@@ -170,6 +181,7 @@ npm test                                       # .NET, web and script tests
 | `npm run package:release` | The release ZIP and its SHA-256, in `dist\release` |
 | `npm run verify:release` | Checks that ZIP as a new user meets it: checksum, contents, a first run from a clean folder |
 | `npm run measure:idle` | Starts a built app in isolation and measures idle CPU and memory |
+| `npm run measure:live` | What Live video costs the host, end to end, on synthetic frames (never your screen) |
 
 How the project is organized and tested: [CONTRIBUTING.md](CONTRIBUTING.md) · [development guide](docs/development.md).
 
@@ -180,6 +192,7 @@ How the project is organized and tested: [CONTRIBUTING.md](CONTRIBUTING.md) · [
 - **Secure connection:** [Trusted HTTPS](docs/https-setup.md) · [Local HTTPS](docs/local-https.md) ·
   [security model](docs/security.md)
 - **Design:** [architecture](docs/architecture.md) · [protocol](docs/protocol.md) · [gestures](docs/gestures.md) ·
+  [Screen Preview and Live](docs/screen-preview.md) ·
   [keyboard](docs/m1.2-keyboard.md) · [product spec](docs/PRODUCT_SPEC_v0.1.md)
 - **Testing and releasing:** [development guide](docs/development.md) ·
   [iPhone test checklist](docs/iphone-safari-test-checklist.md) · [release checklist](docs/release-checklist.md)
