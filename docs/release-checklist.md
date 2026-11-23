@@ -87,7 +87,13 @@ gh release create v0.1.0-alpha.5 --prerelease --title "Companion 0.1.0-alpha.5" 
 ## F. Continuous integration
 
 `.github/workflows/ci.yml` runs `npm test` and the smoke test on a Windows runner for every push to `main` and every
-pull request. It has not run yet: the first push shows whether the tests pass away from the developer's PC.
+pull request. It has passed on every push so far (alpha.4 and the 2026-11-17 commit; 0.1.0-alpha.5's `e44d1a0`: .NET
+1162 passed, 0 failed, 23 skipped; web 22 files; smoke test).
+
+Skipped there, as expected: the 13 `Win32ClipboardTests` (the runner can't give them an isolated window station, so
+they skip rather than touch a clipboard that may be shared) and the 10 opt-in tests that also skip on a developer's PC
+(real input and screen, UI snapshots, benchmarks, the hardware H.264 encoder: the runner has none). The software H.264
+encoder is available there, so `LiveEncoderTests` and `LiveQualityTests` run.
 
 - On a private repository it uses your plan's Actions minutes, and Windows minutes count double. A run takes a few
   minutes. To stop it, disable the workflow under the repository's Actions tab.
