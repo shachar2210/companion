@@ -11,8 +11,10 @@ namespace Companion.Host.Tests;
 /// <list type="number">
 /// <item>The encoder alone on synthetic frames (no screen): each encoder this PC has, at 720p and 1080p.</item>
 /// <item>With COMPANION_SCREEN_CAPTURE_TESTS=1 as well (only when the owner asks; in memory only): the real desktop through
-/// Desktop Duplication, 10 s at each quality, as fast as Live would ask (30 a second): frames delivered, the time from
-/// the change to the encoded frame, sizes, bit rate, and this process's CPU.</item>
+/// Desktop Duplication, 20 s at each quality, as fast as Live would ask (30 a second): frames delivered, the time from
+/// the change to the encoded frame, sizes, bit rate, this process's CPU, memory and GPU (Windows' "GPU Engine" counters,
+/// summed over engines, sampled once a second). A still desktop gives few frames: Desktop Duplication reports changes
+/// only, so the numbers depend on what moves on the screen meanwhile.</item>
 /// </list>
 /// </summary>
 public sealed class LiveBenchmark
@@ -96,10 +98,13 @@ public sealed class LiveBenchmark
             var capture = new List<double>();
             var encode = new List<double>();
             var statuses = new Dictionary<LiveFrameStatus, int>();
-            var cpu = Process.GetCurrentProcess().TotalProcessorTime;
+            var process = Process.GetCurrentProcess();
+            var privateBefore = process.PrivateMemorySize64;
+            var gpu = SampleGpu(Environment.ProcessId, 19);
+            var cpu = process.TotalProcessorTime;
             var wall = Stopwatch.StartNew();
             var next = TimeSpan.Zero;
-            while (wall.Elapsed < TimeSpan.FromSeconds(10))
+            while (wall.Elapsed < TimeSpan.FromSeconds(20))
             {
                 // 30 a second at most, as the live loop paces it.
                 var wait = next - wall.Elapsed;
@@ -123,13 +128,27 @@ public sealed class LiveBenchmark
             }
 
             var seconds = wall.Elapsed.TotalSeconds;
-            var cpuPercent = (Process.GetCurrentProcess().TotalProcessorTime - cpu).TotalSeconds / seconds * 100;
+            process.Refresh();
+            var cpuPercent = (process.TotalProcessorTime - cpu).TotalSeconds / seconds * 100;
+            var (gpuMean, gpuPeak) = gpu.Result;
             Report(string.Create(CultureInfo.InvariantCulture,
                 $"real desktop, {quality} ({stream.Width}×{stream.Height}, {stream.Encoder}): {frames / seconds:F1} frames/s ({content} with a desktop change, {keys} key), " +
                 $"capture+convert median {Median(capture):F1} ms, encode median {Median(encode):F1} ms worst {(encode.Count > 0 ? encode.Max() : 0):F1} ms, " +
-                $"{bytes * 8 / seconds / 1e6:F2} Mbit/s, CPU {cpuPercent:F0} % of one core; results {string.Join(", ", statuses.Select(s => $"{s.Key} {s.Value}"))}"));
+                $"{bytes * 8 / seconds / 1e6:F2} Mbit/s, CPU {cpuPercent:F0} % of one core, GPU {gpuMean:F1} % mean {gpuPeak:F1} % peak, " +
+                $"private memory {privateBefore / 1048576} → {process.PrivateMemorySize64 / 1048576} MB, working set {process.WorkingSet64 / 1048576} MB; results {string.Join(", ", statuses.Select(s => $"{s.Key} {s.Value}"))}"));
         }
     }
+
+    /// <summary>This process's GPU engines, once a second for <paramref name="samples"/> seconds: mean and peak of their sum (%).</summary>
+    private static Task<(double Mean, double Peak)> SampleGpu(int pid, int samples) => Task.Run(() =>
+    {
+        var script = $"$ErrorActionPreference = 'SilentlyContinue'; Get-Counter -Counter '\\GPU Engine(pid_{pid}_*)\\Utilization Percentage' -SampleInterval 1 -MaxSamples {samples} | ForEach-Object {{ ($_.CounterSamples | Measure-Object -Property CookedValue -Sum).Sum }}";
+        using var ps = Process.Start(new ProcessStartInfo("powershell.exe", ["-NoProfile", "-Command", script]) { RedirectStandardOutput = true, UseShellExecute = false })!;
+        var values = ps.StandardOutput.ReadToEnd().Split((char[])['\r', '\n', ' '], StringSplitOptions.RemoveEmptyEntries)
+            .Select(v => double.TryParse(v, NumberStyles.Float, CultureInfo.CurrentCulture, out var d) ? d : double.NaN).Where(double.IsFinite).ToList();
+        ps.WaitForExit();
+        return values.Count == 0 ? (0, 0) : (values.Average(), values.Max());
+    });
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern bool SetProcessDpiAwarenessContext(nint context);

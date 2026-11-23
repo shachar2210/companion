@@ -17,6 +17,7 @@
     "web:dev": "npm run dev --workspace src/web",
     "publish:desktop": "node scripts/publish-desktop.mjs",
     "measure:idle": "node scripts/measure-idle.mjs",
+    "measure:live": "node scripts/measure-live.mjs",
     "package:release": "node scripts/package-release.mjs",
     "verify:release": "node scripts/release-verify.mjs"
   },

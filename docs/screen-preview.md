@@ -585,6 +585,8 @@ only while paused). A display change restarts it. The phone shows why it stopped
 
 ### Measured (development PC; display off, so GDI capture)
 
+*First measurements, kept for the record; the final ones (display on, constant quality, the whole host) are in §18.*
+
 | What | Result |
 |---|---|
 | Software encoder alone, 1280 × 720, frames changing completely (worst case) | 3 to 9 ms a frame (wall), about 18 to 37 ms of CPU across its threads |
@@ -647,7 +649,7 @@ about the network's delay; still pictures: at most 3 s), and View only or the to
 
 ### On the iPhone (owner's checklist)
 
-See `docs/reports/m2.2-report.md` §9 (the full checklist).
+See `docs/reports/m2.2-report.md` §7 (the final checklist).
 
 ## 16. Found on the iPad: Live at 720p stuck on "Starting Live…" (M2.2)
 
@@ -734,3 +736,114 @@ most; with the old setting it fails (QP 51). Opt-in: two minutes at each quality
 on average with a large change every 5 s and bursts of motion). The browser check compares, on the decoded canvas, a
 band of fixed text that the moving square keeps uncovering with one left alone, across the dry run's layout switches
 every 5 s: 0.97 to 1.00 now; 0.73 to 0.78 and falling with the old setting.
+
+## 18. Live at the end of M2.2: architecture, cost, devices and limits
+
+### The pipeline as built
+
+```
+PC  Desktop Duplication (GDI if refused) ─► scale + pointer + BT.709 NV12 (CPU) ─► Windows' H.264 encoder (software,
+    Constrained Baseline, low latency, constant quality ≈ QP 25) ─► live.frame + ≤ 32 KB binary parts
+    ─► the session's own TLS WebSocket (at most 3 frames unacknowledged; no queue)
+Phone  parts ─► WebCodecs VideoDecoder (Annex B → avcC) ─► canvas ─► live.ack
+```
+
+**Why H.264 over the existing secure connection** (§14 has the full comparison): the frames inherit everything the
+session already proves (HTTPS, a device paired over HTTPS, an approved network, the owner's switch, the preview open)
+and end with it; there is no second port, listener, certificate, signaling path or dependency to secure, and no
+firewall prompt. H.264 is the one codec every iPhone and iPad decodes in hardware through WebCodecs, and Windows ships an
+encoder for it. WebRTC would bring UDP and congestion control, but also a large media stack and a second network path
+for one home network; flow control over the WebSocket keeps TCP's weakness (a retransmission delays what follows) from
+ever building a queue.
+
+**Constant quality** (§17): every frame at about QP 25, whatever the content; the bit rate follows the screen instead.
+A still screen sends almost nothing (one key frame and one settle frame, then nothing until something changes); a
+large change costs one big frame (about 200 to 300 KB at 720p, 500 to 600 KB at 1080p); video-like motion about 4
+Mbit/s at 720p and 8 to 10 at 1080p on deliberately hard synthetic content (real video and desktops compress better).
+When the Wi-Fi can't carry that, the flow control lowers the **frame rate**, never the sharpness: with acknowledgements
+200 ms late, 13 frames a second instead of 30, still at QP 25.
+
+### Measured (2026-11-23, development PC: i7-1165G7, 4 cores / 8 threads, Iris Xe + MX450, one 1920 × 1080 display, on)
+
+The whole host, end to end (`npm run measure:live`: console host in a dry run on loopback, Local HTTPS, a scripted
+phone that acknowledges frames like the app; Live's source the dry run's **synthetic** pattern, which changes every
+frame, through the real scaler, converter and encoder; 30 s per phase):
+
+| Phase | Host CPU (% of one core) | Private / working set | Threads | GPU | Frames, bit rate | Input |
+|---|---|---|---|---|---|---|
+| Desktop app idle, nobody connected (`measure:idle`, published copy) | 0.3 % | 21 / 73 MB | | | | |
+| A phone connected, Live off (heartbeat) | 1.1 to 1.9 % | 19 to 24 / 59 to 70 MB | 22 | 0 % | | |
+| Live 720p, picture changing every frame, touchpad moving 60/s | 85 % | 102 / 115 MB | 32 | 0 % | 30.1/s, ≤ 1 unacknowledged; PC 8.0 + 2.5 ms a frame | ping median 0.6 ms, worst 12.6; input calls ≤ 0.3 ms |
+| Live 1080p, same | 148 % | 175 / 162 MB | 32 | 0 % | 29.9/s; PC 12.6 + 4.8 ms | ping median 0.6 ms, worst 2.1 |
+| Live 1080p, acknowledgements 200 ms late (slow Wi-Fi) | 65 % | 174 MB | 32 | 0 % | 13.2/s, never more than 3 in flight | ping ≤ 0.9 ms |
+| No acknowledgements for 10 s (stalled Wi-Fi) | 7 % | flat (175 → 174 MB) | | | 12 frames in 10 s: 3, then 3 more from a key frame every 3 s | |
+| Acknowledgements back | | | | | 30 frames/s again at once | |
+| Live stopped (preview open) | 0.5 % | 40 / 91 MB | 17 | 0 % | | |
+| 60 start/stop cycles (before → after 30 → after 60) | | private 40 → 47 → 45 MB; handles 691 → 690 → 688 | 17 → 23 → 22 | | every start gave a frame, every stop a `stopped` | |
+| Connection dropped mid-Live (1080p) | 0.0 % | 52 / 100 MB | 18 | | session ended, Live with it | |
+
+- **What costs the CPU** is the software encoder on a picture that changes everywhere: alone it takes about 16 ms of
+  CPU per 720p frame and 39 to 45 ms per 1080p frame, spread over its threads (`LiveBenchmark`), i.e. about half a
+  core and 1.2 to 1.3 cores at 30 frames a second. In the dry run the synthetic pattern is drawn inside "source +
+  convert", so those milliseconds overstate a real capture's conversion. These rows are therefore the **worst case**
+  (every pixel changing, like full-screen video), not typical desktop use.
+- **The real desktop** (`LiveBenchmark` with `COMPANION_SCREEN_CAPTURE_TESTS=1`, in memory only, numbers only; the
+  owner asked for Live's resource use): Desktop Duplication works with the display on. With a still desktop, over 20 s
+  at each quality: 1 to 2 frames (the key frame and one change), **2 % of one core**, GPU 0 % (peak 0.2 %), private
+  memory +12 MB (720p) and up to +125 MB at 1080p while the stream is open (capture and encoder buffers), released when
+  it closes. Busy real-desktop numbers weren't taken: that would mean moving things on the owner's screen. Expect
+  between the still and the synthetic rows, in proportion to how much of the screen changes.
+- **GPU:** Desktop Duplication's copy is the only GPU work (the encoder is software): not measurably above 0 % on a
+  still desktop; the dry run uses none.
+- **Released when stopped:** CPU back to idle at once; private memory 175 → 40 MB; threads 32 → 17. No growth over 60
+  start/stop cycles (the small rise after the first cycles is the runtime's thread pool and heap, flat afterwards).
+- **Input stays responsive:** with Live at full load the touchpad's moves were applied as they came (each input call
+  under 0.3 ms), pongs answered in under a millisecond typically and 13 ms at worst. The host's stall monitor saw one
+  39 ms hiccup in one 30 s phase (720p; not repeated at 1080p): likely a garbage collection, as each frame is a new
+  buffer. Not noticeable for a pointer; recorded here in case the iPhone shows otherwise.
+- **No accumulation:** never more than 3 frames unacknowledged in any phase; a stalled connection costs at most a frame
+  a second and no memory; recovery is immediate.
+
+### Supported devices and browsers
+
+| | |
+|---|---|
+| Phone | iPhone or iPad with iOS/iPadOS 16.4 or later (WebCodecs `VideoDecoder` with H.264); the Home Screen app or Safari over HTTPS. Desktop Chrome and Edge (used by the checks) also work. Without WebCodecs, Live says it isn't supported here; pictures still work. |
+| Connection | HTTPS only (Trusted or Local HTTPS); over the development HTTP transport there is no Screen Preview at all |
+| PC | Windows 10 or 11 with Media Foundation's H.264 encoder (every edition except "N" without the Media Feature Pack, where Live says it is unavailable). Desktop Duplication needs the display on; when it is refused (display off) Live falls back to GDI (about 8 frames a second). |
+| Seen working | The owner's iPad (2026-11-23): Live at 720p and 1080p, steady sharpness, tap to click. The owner's iPhone: Live (earlier build); the rest of M2.2 still to be checked there. |
+
+### Hardware acceleration (investigated, left off)
+
+On the development PC Media Foundation lists three hardware H.264 encoders:
+
+- **NVIDIA H.264 Encoder MFT:** it doesn't even activate (0x8000FFFF). The MX450 appears not to expose a usable
+  encoder unit; an unsupported configuration of this hardware, not something Companion can fix.
+- **Intel Quick Sync Video H.264 Encoder MFT** (listed twice; Iris Xe, driver 31.0.101.4502 of June 2023): it accepts
+  the media types, takes a frame (METransformNeedInput, ProcessInput), announces output (METransformHaveOutput) and
+  then fails that `ProcessOutput` with E_UNEXPECTED, in every variant tried: with its own D3D11 device on the Intel
+  adapter (confirmed to be DXGI adapter 0) and texture input, with no device and system-memory input, with and without
+  the rate-control settings, with the texture also bound for video encoding, with timestamps from zero instead of the
+  clock. The software encoder works through the same code (same structures and calls), so the shared parts are right.
+  **Conclusion:** most likely a driver problem (or an undocumented requirement of this driver version), not missing
+  hardware: Iris Xe has a Quick Sync H.264 encoder. A newer Intel driver might change this; untested.
+
+The software encoder is fast enough here (16 ms of CPU for a fully changed 720p frame, nothing for an unchanged one), so
+hardware encoding stays an opt-in experiment (`COMPANION_LIVE_HARDWARE_ENCODER=1`), off by default. Turning it on by
+default would need a PC where it demonstrably works, its own quality tests (hardware encoders keep a bit-rate mode,
+whose decay §17 describes), and a fallback when it fails mid-stream. `LiveBenchmark` now lists every hardware
+encoder's problem, not just the last one's.
+
+### Remaining limits
+
+- **CPU on full-screen motion:** about a core at 1080p30 when the whole screen changes (a full-screen video). 720p
+  costs about half as much; a still or mostly still desktop almost nothing.
+- **Bandwidth follows the content:** a large change is one large frame; on weak Wi-Fi the frame rate drops (by design)
+  and a key frame can take a moment longer to arrive.
+- **TCP:** a lost packet delays the frames after it until it's resent; no queue forms, but motion can stutter on a
+  lossy link. (WebRTC would trade that for a much larger system; not justified for one home network.)
+- **Time of check to time of use** for clicks (§15): a change inside the same window between picture and tap.
+- **Rotated displays** in Live: implemented, untested. **Several displays:** one at a time.
+- **GDI fallback** (display off): about 8 frames a second and about 20 % of a core while Live is on.
+- **Not measured over real Wi-Fi from the PC side**: the iPhone's footer (Settings › Developer › diagnostics) shows
+  frames a second, decode time, the PC's times, bit rate and round trip.

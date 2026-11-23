@@ -1,7 +1,7 @@
 # Companion: notes for Claude Code
 
 Phone-to-PC companion: a Windows host (C#/.NET 10) plus a phone web client (React/TS/Vite) talking over
-one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: `docs/reports/m0-report.md`, `docs/reports/m0.5-report.md`, then `docs/reports/m1.0a-report.md`, `docs/reports/m1.1-report.md`, `docs/m1.2-keyboard.md`, `docs/reports/m1.3-report.md`, `docs/reports/m1.4-report.md`, `docs/reports/m1.5-report.md`, `docs/reports/m1.6-report.md`, `docs/reports/m1.7-report.md`, `docs/reports/m1.8-report.md` (the reliability review: findings, what is still a risk, and a manual checklist) and `docs/reports/m1.9-report.md` (two connection methods, Local HTTPS experimental: `docs/local-https.md`; simpler Settings), then `docs/reports/m2.0-audit.md` (the release-readiness audit: findings, residual risks, what the owner still decides) (milestone reports and plans live in `docs/reports`; plan: `docs/reports/m1-plan.md`; later phases: `docs/reports/m1.5-profiles-proposal.md`; the desktop app: `docs/desktop.md`; HTTPS for new users: `docs/https-setup.md`; publishing: `docs/release-checklist.md`; what each release contains and what is still unverified:
+one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: `docs/reports/m0-report.md`, `docs/reports/m0.5-report.md`, then `docs/reports/m1.0a-report.md`, `docs/reports/m1.1-report.md`, `docs/m1.2-keyboard.md`, `docs/reports/m1.3-report.md`, `docs/reports/m1.4-report.md`, `docs/reports/m1.5-report.md`, `docs/reports/m1.6-report.md`, `docs/reports/m1.7-report.md`, `docs/reports/m1.8-report.md` (the reliability review: findings, what is still a risk, and a manual checklist) and `docs/reports/m1.9-report.md` (two connection methods, Local HTTPS experimental: `docs/local-https.md`; simpler Settings), then `docs/reports/m2.0-audit.md` (the release-readiness audit: findings, residual risks, what the owner still decides), then `docs/reports/m2.2-report.md` (Screen Preview's tap to click and Live video: completion report, measurements, device checklist) (milestone reports and plans live in `docs/reports`; plan: `docs/reports/m1-plan.md`; later phases: `docs/reports/m1.5-profiles-proposal.md`; the desktop app: `docs/desktop.md`; HTTPS for new users: `docs/https-setup.md`; publishing: `docs/release-checklist.md`; what each release contains and what is still unverified:
 `docs/release-notes.md`; the tester's checklist shipped in the ZIP: `docs/release/ALPHA-TEST-CHECKLIST.txt`).
 
 ## Commands (run from the repo root)
@@ -19,6 +19,8 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   extraction, the content check, the build identity, and the packaged app started with empty data, with throwaway
   certificate files and (`--with-local`) a throwaway local certificate. Loopback, dry run, temp folders; it never
   reads the owner's certificates (unlike `measure:idle`, which serves the S1 certificate when present).
+- `npm run measure:live` (M2.2): what Live costs the host end to end (dry run, loopback, Local HTTPS, a scripted phone;
+  synthetic frames, never the real screen): CPU, memory, GPU, flow control on slow and stalled links, start/stop cycles.
 - `npm run dev -- --dry-run --address 127.0.0.1`: run locally without moving the real mouse or binding the LAN.
 - `npm run dev -- --tls-cert <fullchain.pem> --tls-key <key.pem>`: HTTPS/WSS instead (`docs/s1-https.md`);
   `npm run check:browser -- --tls-cert … --tls-key …` runs the browser check over HTTPS;
@@ -333,7 +335,9 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
     codes at constant quality (`H264Encoder.Quality`, ≈ QP 25): its bit-rate modes drove QP to 51 after any large
     change and kept it there (docs §17); don't go back to them without `LiveQualityTests` and the browser check. A still picture's parts and a live frame's never interleave (the connection's
     binary sequence lock). Locked: paused, nothing captured. No new port, endpoint, dependency or WebRTC; frames are
-    never stored or logged. Hardware encoders only behind `COMPANION_LIVE_HARDWARE_ENCODER=1` (failed on the dev PC).
+    never stored or logged. Hardware encoders only behind `COMPANION_LIVE_HARDWARE_ENCODER=1`: on the dev PC Intel Quick
+    Sync failed every `ProcessOutput` (E_UNEXPECTED) in every variant tried and NVIDIA's MFT doesn't activate (docs
+    §18); don't turn them on by default without a PC where they demonstrably work and `LiveQualityTests` still pass.
   - **Save/Share** exports the picture as it arrived (a named JPEG `File`, Web Share files only, a download otherwise),
     only from a tap with the file already on the phone; it never claims a save the page can't know about, and never
     exports an older full picture once newer light ones show (unless made for sharing). Turning the switch off lets go

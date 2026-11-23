@@ -101,7 +101,8 @@ internal sealed unsafe class H264Encoder : IDisposable
                 }
                 catch (Exception ex) when (ex is COMException or TimeoutException or InvalidOperationException)
                 {
-                    LastHardwareProblem = $"{name}: {ex.Message}";
+                    // Every encoder's problem, not just the last one's (a PC can have several: Intel's and NVIDIA's).
+                    LastHardwareProblem = (LastHardwareProblem is null ? "" : LastHardwareProblem + "; ") + $"{name}: {ex.Message}";
                     encoder?.Dispose();
                 }
             }
@@ -547,9 +548,15 @@ internal sealed unsafe class H264Encoder : IDisposable
             {
                 var activate = activates[i];
                 var name = MF.GetString(activate, MF.FriendlyName) ?? "hardware H.264 encoder";
-                if (MF.ActivateObject(activate, MF.IidTransform, out var transform) >= 0 && transform != 0)
+                var activated = MF.ActivateObject(activate, MF.IidTransform, out var transform);
+                if (activated >= 0 && transform != 0)
                 {
                     found.Add((transform, name));
+                }
+                else
+                {
+                    // Registered but unusable (on the dev PC: NVIDIA's MFT for a GPU without an encoder unit).
+                    LastHardwareProblem = (LastHardwareProblem is null ? "" : LastHardwareProblem + "; ") + $"{name}: not activated (0x{activated:X8})";
                 }
 
                 Com.Release(ref activate);

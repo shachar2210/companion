@@ -46,11 +46,14 @@ the ZIP unblocked, SmartScreen didn't ask.
   development PC first: 4 a second costs about a percent or two of the PC and doesn't change input timings
   ([screen-preview.md §12](screen-preview.md#12-faster-auto-refresh-measurements-and-design)). The PC's budget for
   Screen Preview's requests is now 8 a second (burst 20).
-- **M2.2 (branch `m2.2-live-screen`), to try on the iPhone:** tapping the picture clicks there on the PC (a long press
-  only moves the pointer; the eye button turns taps off), checked by the PC against the picture (fresh, same display,
-  same window under the point). **Live video:** smooth H.264 over the same secure connection (720p or 1080p, up to 30
-  frames a second), decoded on the iPhone with WebCodecs; Windows' own encoder, no new dependency, port or service.
-  See [screen-preview.md §14 and §15](screen-preview.md#14-live-video-m22) and `docs/reports/m2.2-report.md`.
+- **M2.2 (branch `m2.2-live-screen`, local; not released):** tapping the picture clicks there on the PC, a double tap
+  double-clicks, a long press only moves the pointer; the eye button (View only) turns taps off and makes a double tap
+  zoom. Every click is checked by the PC against the picture (fresh, same display, same window under the point).
+  **Live video:** H.264 over the same secure connection (720p or 1080p, up to 30 frames a second, constant quality),
+  decoded on the phone with WebCodecs; Windows' own software encoder, no new dependency, port or service.
+  **Seen on the owner's iPad (2026-11-23):** Live at 720p and 1080p, steady sharpness after the constant-quality fix, and
+  tap to click. Double tap, and the rest of the checklist on the iPhone, still to do.
+  See [screen-preview.md §14 to §18](screen-preview.md#14-live-video-m22) and `docs/reports/m2.2-report.md`.
 - **Interact mode (replaced by tapping in M2.2), to try on the iPhone:** in Screen Preview, a single tap on the picture puts the PC's pointer on that
   spot (never a click); the next picture shows it, and **Click** (or a tap on the touchpad) clicks wherever the pointer
   is. The PC checks the picture itself (at most 5 s old, its display unchanged, not locked) and places the pointer
