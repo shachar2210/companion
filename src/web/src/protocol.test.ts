@@ -19,6 +19,7 @@ import {
   SCREEN_ERRORS,
   SCREEN_POINT_ERRORS,
   SCREEN_CLICK_MAX_AGE_MS,
+  POINT_ACTIONS,
   LIVE_MAX_FPS,
   LIVE_MAX_IN_FLIGHT,
   LIVE_SUPERSEDED_GRACE_MS,
@@ -113,6 +114,7 @@ describe('protocol v1 contract (src/shared/protocol/fixtures/protocol-v1.json)',
     expect([...SCREEN_POINT_ERRORS]).toEqual(fixtures.screen.pointErrors)
     expect(SCREEN_POINT_MAX_AGE_MS).toBe(fixtures.screen.pointMaxAgeMs)
     expect(SCREEN_CLICK_MAX_AGE_MS).toBe(fixtures.screen.clickMaxAgeMs)
+    expect([...POINT_ACTIONS]).toEqual(fixtures.screen.pointActions)
   })
 
   it('agrees on Live video (M2.2)', () => {

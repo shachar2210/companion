@@ -29,8 +29,9 @@ type Pace = 'still' | 1 | 2 | 4 | 'live'
  * Screen Preview (M2.1, M2.2): the PC's screen over the whole app, as still pictures, Auto Refresh, or Live video, with
  * the same touchpad as the main screen under or beside it.
  *
- * The picture behaves like a touchscreen (M2.2): a tap clicks there on the PC, a long press moves the pointer there
- * without clicking (hover), while one finger pans, two pinch, and a double tap zooms, as before. The PC checks every tap
+ * The picture behaves like a touchscreen (M2.2): a tap clicks there on the PC, a double tap double-clicks, a long press
+ * moves the pointer there without clicking (hover), while one finger pans and two pinch. In View only (the eye button) a
+ * double tap zooms instead, and nothing reaches the PC. The PC checks every tap
  * against the picture it was made on (fresh, the display and the window under it unchanged) and refuses rather than
  * click on something that changed. The eye button turns taps off (View only), for looking without touching anything.
  */
@@ -56,7 +57,7 @@ export function ScreenPreview({ connection, snapshot, onClose, settings, onSetti
 
   // Once, when the preview opens: what a tap does here.
   useEffect(() => {
-    if (!viewOnly) say('Tap to click on your PC; press and hold to move the pointer only. The eye button: View only.')
+    if (!viewOnly) say('Tap to click on your PC, double-tap to double-click; press and hold to move the pointer only. The eye button: View only.')
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per opening
   }, [])
 
@@ -301,7 +302,7 @@ function Viewport({ state, liveState, live, onShown, viewOnly, onTap }: Viewport
   const box = useRef<HTMLDivElement | null>(null)
   const [boxSize, setBoxSize] = useState<Size>({ width: 0, height: 0 })
   const [view, setViewState] = useState<View>({ scale: 1, x: 0, y: 0 })
-  const [ripple, setRipple] = useState<{ key: number; x: number; y: number } | null>(null)
+  const [ripple, setRipple] = useState<{ key: number; x: number; y: number; double: boolean } | null>(null)
   const viewRef = useRef(view)
   const boxRef = useRef(boxSize)
   const image = state.image
@@ -330,7 +331,7 @@ function Viewport({ state, liveState, live, onShown, viewOnly, onTap }: Viewport
           const target = targetRef.current
           const shape = pictureRef.current
           if (!target || !shape) return
-          setRipple({ key: Date.now(), x: at.x, y: at.y })
+          setRipple({ key: Date.now(), x: at.x, y: at.y, double: action === 'double' })
           onTap(target, pictureAt(at, boxRef.current, shape, viewRef.current), action)
         }
   })
@@ -413,7 +414,9 @@ function Viewport({ state, liveState, live, onShown, viewOnly, onTap }: Viewport
           {'text' in message && message.text && <span>{message.text}</span>}
         </div>
       )}
-      {ripple && <div key={ripple.key} className="screen-tap" style={{ left: `${ripple.x}px`, top: `${ripple.y}px` }} aria-hidden="true" />}
+      {ripple && (
+        <div key={ripple.key} className="screen-tap" data-double={ripple.double ? 'true' : undefined} style={{ left: `${ripple.x}px`, top: `${ripple.y}px` }} aria-hidden="true" />
+      )}
       {viewOnly && <div className="screen-mode-badge" aria-hidden="true">View only</div>}
       {liveShown && <div className="screen-live-badge" aria-hidden="true">Live</div>}
       {notice && <div className="screen-notice">{notice}</div>}
@@ -422,10 +425,11 @@ function Viewport({ state, liveState, live, onShown, viewOnly, onTap }: Viewport
 }
 
 /**
- * One finger pans (when zoomed), two pinch, a double tap zooms in or back out: the picture's own, sent nowhere. On top,
- * unless View only: a deliberate single tap (short, still, alone) clicks once the double-tap window has passed, and a
- * long press (still, alone) moves the pointer there. Any other touch, a pan, a pinch, a cancellation, a resize or another
- * picture shape cancels a tap or press still waiting, so a gesture never turns into a click.
+ * One finger pans (when zoomed), two pinch: the picture's own, sent nowhere. Unless View only: a deliberate single tap
+ * (short, still, alone) clicks once the double-tap window has passed, a double tap double-clicks where the first tap was
+ * (the single click it started is withdrawn, so nothing is clicked twice over), and a long press (still, alone) moves the
+ * pointer there. In View only a double tap zooms in or back out instead. Any other touch, a pan, a pinch, a cancellation,
+ * a resize or another picture shape cancels a tap or press still waiting, so a gesture never turns into a click.
  */
 function useGestures(
   box: RefObject<HTMLDivElement | null>,
@@ -528,7 +532,10 @@ function useGestures(
     const previous = lastTap.current
     if (previous && ended.time - previous.time < DOUBLE_TAP_MS && distance(previous.at, ended.at) < 40) {
       lastTap.current = null
-      setView(toggleZoom(viewRef.current, ended.at, boxRef.current, picture))
+      // The first tap's click never went out (this tap's touch withdrew it): one double click at the first tap's spot, as
+      // a mouse double-clicks where it stands. In View only, the picture's own double tap: zoom.
+      if (act.current) act.current(previous.at, 'double')
+      else setView(toggleZoom(viewRef.current, ended.at, boxRef.current, picture))
     } else {
       lastTap.current = { at: ended.at, time: ended.time }
       if (act.current) {
@@ -545,7 +552,12 @@ function useGestures(
   return { onPointerDown, onPointerMove, onPointerUp: onPointerEnd, onPointerCancel: onPointerEnd, onLostPointerCapture: onPointerEnd, cancelTap }
 }
 
-/** Two taps closer than this (and 40 px) are a double tap: zoom. A single tap clicks only after it. */
+/**
+ * Two taps starting closer than this (and 40 px apart) are a double tap: a double click (View only: zoom). A single tap
+ * clicks only once this has passed since its touch began, so it is never the first half of a double click: about 0.2 s
+ * after the finger lifts, for a usual tap (as in M2.2's first build). Windows' own double-click time is longer (500 ms by
+ * default), so two taps just past this still reach it as two clicks it may join.
+ */
 const DOUBLE_TAP_MS = 300
 
 /** A finger held still this long moves the pointer there without clicking (hover). */

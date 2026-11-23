@@ -153,12 +153,15 @@ public sealed class InputDispatcher(IInputController controller, TimeProvider? t
     }
 
     /// <summary>
-    /// M2.2, a tap on Screen Preview's picture: the pointer to a desktop pixel, then a left click there, under one hold of
-    /// the input lock (nothing comes between). Refused while a mouse button is held. Closes the phone's edit context, like
-    /// any click.
+    /// M2.2, a tap on Screen Preview's picture: the pointer to a desktop pixel, then <paramref name="clicks"/> left clicks
+    /// there (1, or 2 for a double tap), under one hold of the input lock (nothing comes between, so two are always a
+    /// double click: same pixel, well within Windows' double-click time). Refused while a mouse button is held. Closes the
+    /// phone's edit context, like any click.
     /// </summary>
-    internal PointOutcome ClickAt(InputLease lease, int x, int y)
+    internal PointOutcome ClickAt(InputLease lease, int x, int y, int clicks = 1)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThan(clicks, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(clicks, 2);
         TimeSpan? slow = null;
         var outcome = PointOutcome.Failed;
         lock (_gate)
@@ -175,13 +178,22 @@ public sealed class InputDispatcher(IInputController controller, TimeProvider? t
                     _pointerX = _pointerY = 0;
                     var start = _time.GetTimestamp();
                     var left = (int)MouseButton.Left;
-                    if (controller.MoveTo(x, y) && controller.SetButton(MouseButton.Left, ButtonState.Down))
+                    if (controller.MoveTo(x, y))
                     {
-                        _held[left] = true;
-                        if (controller.SetButton(MouseButton.Left, ButtonState.Up))
+                        outcome = PointOutcome.Moved;
+                        for (var i = 0; i < clicks && outcome == PointOutcome.Moved; i++)
                         {
-                            _held[left] = false;
-                            outcome = PointOutcome.Moved;
+                            outcome = PointOutcome.Failed;
+                            if (controller.SetButton(MouseButton.Left, ButtonState.Down))
+                            {
+                                // Held until its release went out: a failed release stays held for the lease to release.
+                                _held[left] = true;
+                                if (controller.SetButton(MouseButton.Left, ButtonState.Up))
+                                {
+                                    _held[left] = false;
+                                    outcome = PointOutcome.Moved;
+                                }
+                            }
                         }
                     }
 
@@ -602,8 +614,11 @@ public sealed class InputLease : IDisposable
     /// <summary>M2.1: the pointer to a desktop pixel (pointing from Screen Preview's picture); never clicks.</summary>
     public PointOutcome MoveTo(int x, int y) => _dispatcher.MoveTo(this, x, y);
 
-    /// <summary>M2.2: the pointer to a desktop pixel and a left click there (a tap on Screen Preview's picture).</summary>
-    public PointOutcome ClickAt(int x, int y) => _dispatcher.ClickAt(this, x, y);
+    /// <summary>
+    /// M2.2: the pointer to a desktop pixel and a left click there (a tap on Screen Preview's picture), or a double click
+    /// (<paramref name="clicks"/> 2, a double tap).
+    /// </summary>
+    public PointOutcome ClickAt(int x, int y, int clicks = 1) => _dispatcher.ClickAt(this, x, y, clicks);
 
     public void Scroll(double dx, double dy) => _dispatcher.Scroll(this, dx, dy);
 

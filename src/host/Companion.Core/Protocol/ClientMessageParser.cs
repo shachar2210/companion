@@ -65,6 +65,7 @@ public static class ClientMessageParser
     {
         ["move"] = PointAction.Move,
         ["click"] = PointAction.Click,
+        ["double"] = PointAction.DoubleClick,
     };
 
     /// <summary>screen.point: exactly one of 'frame' (a still picture) and 'live' (a live frame); 'action' optional.</summary>

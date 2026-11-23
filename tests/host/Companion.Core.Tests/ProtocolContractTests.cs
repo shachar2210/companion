@@ -232,6 +232,13 @@ public sealed class ProtocolContractTests
         Assert.Equal(ScreenProtocol.MaxPointAge.TotalMilliseconds, screen.GetProperty("pointMaxAgeMs").GetDouble());
         Assert.Equal(ScreenProtocol.MaxClickAge.TotalMilliseconds, screen.GetProperty("clickMaxAgeMs").GetDouble());
 
+        // Every action the contract names is understood, and there is no other.
+        var actions = screen.GetProperty("pointActions").EnumerateArray().Select(a => a.GetString()!).ToList();
+        Assert.Equal(Enum.GetValues<PointAction>().Length, actions.Count);
+        var parsed = actions.Select(a => ClientMessageParser.Parse(Encoding.UTF8.GetBytes(
+            $$"""{"v":1,"type":"screen.point","id":1,"frame":1,"x":0.5,"y":0.5,"action":"{{a}}"}"""))).Select(r => Assert.IsType<ScreenPointMessage>(r.Message).Action);
+        Assert.Equal(Enum.GetValues<PointAction>(), parsed.Order());
+
         // M2.2: Live video.
         var live = Fixtures.GetProperty("live");
         Assert.Equal(LiveProtocol.MaxFps, live.GetProperty("maxFps").GetInt32());
@@ -488,7 +495,14 @@ public sealed class ProtocolContractTests
                 Assert.Equal(expected.TryGetProperty("live", out var live) ? live.GetInt32() : null, point.Live);
                 Assert.Equal(expected.GetProperty("x").GetDouble(), point.X);
                 Assert.Equal(expected.GetProperty("y").GetDouble(), point.Y);
-                Assert.Equal(expected.TryGetProperty("action", out var pointAction) && pointAction.GetString() == "click" ? PointAction.Click : PointAction.Move, point.Action);
+                Assert.Equal(
+                    (expected.TryGetProperty("action", out var pointAction) ? pointAction.GetString() : null) switch
+                    {
+                        "click" => PointAction.Click,
+                        "double" => PointAction.DoubleClick,
+                        _ => PointAction.Move,
+                    },
+                    point.Action);
                 break;
             case LiveStartMessage start:
                 Assert.Equal(expected.TryGetProperty("display", out var liveDisplay) ? liveDisplay.GetInt32() : 0, start.Display);

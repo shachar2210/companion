@@ -198,6 +198,12 @@ public enum PointAction
 
     /// <summary>Moves the pointer there and clicks the left button (a tap).</summary>
     Click,
+
+    /// <summary>
+    /// M2.2: moves the pointer there and double-clicks the left button (a double tap): both clicks at the same pixel,
+    /// under one hold of the input lock, so Windows always sees a double click and nothing comes between.
+    /// </summary>
+    DoubleClick,
 }
 
 /// <summary>

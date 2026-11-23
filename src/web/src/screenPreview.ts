@@ -364,7 +364,7 @@ export class ScreenPreviewClient {
     if (!this.canAsk() || s.problem !== null) return 'unavailable'
     if (!image || image.display !== s.display || s.image?.display !== s.display) return 'no_picture'
     if (s.pointing?.state === 'pending') return 'busy'
-    if (this.pictureAge(image) > (action === 'click' ? SCREEN_CLICK_MAX_AGE_MS : SCREEN_POINT_MAX_AGE_MS)) return 'stale'
+    if (this.pictureAge(image) > (action === 'move' ? SCREEN_POINT_MAX_AGE_MS : SCREEN_CLICK_MAX_AGE_MS)) return 'stale'
     return 'ok'
   }
 

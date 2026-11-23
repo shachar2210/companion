@@ -603,12 +603,25 @@ time, the PC's capture and encode time, the bit rate and the round trip).
 The owner found Interact mode (§13) cumbersome: switch mode, tap, wait, then Click. Now the picture behaves like a
 touchscreen, in still pictures, Auto Refresh and Live alike:
 
-- **Tap:** a left click there on the PC. It waits out the double-tap window (300 ms from the first touch), because a
-  double tap still zooms. A brief ripple shows where.
+- **Tap:** a left click there on the PC. It waits out the double-tap window (300 ms from the first touch), because it
+  may be the first half of a double tap. A brief ripple shows where.
+- **Double tap (added after the owner's iPad test, 2026-11-23):** a Windows double click where the first tap was. The
+  first tap's click never goes out: the second touch withdraws it before its window ends, and the phone sends one
+  `screen.point` `action: double`. The PC moves the pointer and presses down/up/down/up at that one pixel under one
+  hold of the input lock, so Windows always sees a double click (same spot, far inside its double-click time) and
+  nothing comes between. Same checks as a click. The ripple pulses twice.
 - **Press and hold (½ s):** the pointer moves there without clicking (hover menus, tooltips).
-- **Pan, pinch, double tap:** the picture's own, as always; any of them, a second finger, a cancelled touch, turning
-  the phone or a picture of another shape cancels a tap or press still waiting.
-- **View only (the eye button):** taps do nothing on the PC; a badge says so. Kept in the phone's settings.
+- **Pan (one finger, when zoomed) and pinch:** the picture's own, as always; either, a second finger, a cancelled
+  touch, turning the phone or a picture of another shape cancels a tap or press still waiting.
+- **View only (the eye button):** taps do nothing on the PC; a badge says so; **a double tap zooms** 2.5× there or back
+  to the whole picture, as in M2.1. Kept in the phone's settings. With taps on, pinch zooms in and out.
+
+**Timing.** Two taps are a double tap when the second starts within 300 ms of the first (and 40 px of it). That is
+also what a single click waits: about 0.2 s after the finger lifts for a usual 0.1 s tap, the same as M2.2's first
+build (where the window was kept for zooming), so single clicks feel no slower. A longer window would catch slower
+double taps but delay every click; a shorter one would split quick double taps. Two taps just outside the window are
+two clicks; Windows (double-click time 500 ms by default) may still join them into a double click, as it would two
+mouse clicks at that pace. A third quick tap is a click of its own (Windows may count it as a triple click).
 - **The touchpad** beside the picture works as before; its tap clicks wherever the pointer is.
 
 ### What the PC checks before clicking
@@ -623,15 +636,14 @@ mapping is §13's (any zoom, pan, display, scaling, negative coordinates). The P
   window closed or moved): `changed`. The PC records the top-level windows (handles and rectangles only, topmost first,
   never titles) with each picture, and compares the topmost one containing the point with the same now.
 
-Then it moves the pointer and clicks in one step under the input lock (`ClickAt`). The phone says why a tap was refused
+Then it moves the pointer and clicks (or double-clicks) in one step under the input lock (`ClickAt`). The phone says why a tap was refused
 and, without Auto Refresh or Live, fetches a fresh picture to look at.
 
 ### What remains (time of check to time of use)
 
 A window can change *inside* (a list scrolls, a page reloads, a button moves within the same window) between the
 picture and the tap; the window check can't see that. Within the limits above that window is short (live frames:
-about the network's delay; still pictures: at most 3 s), and View only or the touchpad are there for careful work. A
-double click can't be made by double tapping the picture (that zooms): double tap on the touchpad instead.
+about the network's delay; still pictures: at most 3 s), and View only or the touchpad are there for careful work.
 
 ### On the iPhone (owner's checklist)
 

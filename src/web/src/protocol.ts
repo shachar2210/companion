@@ -53,8 +53,9 @@ export type LiveQuality = (typeof LIVE_QUALITIES)[number]
 export const LIVE_REASONS = ['stopped', 'disabled', 'unavailable', 'locked', 'failed', 'busy'] as const
 export const LIVE_STATES = ['running', 'paused', 'stopped'] as const
 export type LiveState = (typeof LIVE_STATES)[number]
-/** What a tap on the picture does: `move` places the pointer, `click` places it and clicks. */
-export type PointAction = 'move' | 'click'
+/** What a tap on the picture does: `move` places the pointer, `click` places it and clicks, `double` double-clicks. */
+export const POINT_ACTIONS = ['move', 'click', 'double'] as const
+export type PointAction = (typeof POINT_ACTIONS)[number]
 export type ScreenError = (typeof SCREEN_ERRORS)[number]
 /** 'preview': Auto Refresh, light; 'full': a picture the owner asked for (first picture, Refresh, Save/Share). */
 export type ScreenQuality = 'preview' | 'full'

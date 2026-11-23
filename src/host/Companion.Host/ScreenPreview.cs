@@ -408,7 +408,7 @@ internal sealed partial class ScreenPreviewSession(ScreenPreviewService service,
     /// <see cref="ScreenProtocol.MaxPointAge"/> old; the PC not locked; its display exactly where it was when captured.
     /// Then the fraction of the picture maps to that display's pixel. Never clicks. Null when moved, else the code to send.
     /// </summary>
-    public string? Point(ScreenPointMessage point, Func<int, int, PointOutcome> moveTo, Func<int, int, PointOutcome>? clickAt = null)
+    public string? Point(ScreenPointMessage point, Func<int, int, PointOutcome> moveTo, Func<int, int, int, PointOutcome>? clickAt = null)
     {
         SentPicture? picture = null;
         LiveFrameRecord? liveFrame = null;
@@ -435,7 +435,7 @@ internal sealed partial class ScreenPreviewSession(ScreenPreviewService service,
             return ScreenProtocol.PointErrors.Disabled;
         }
 
-        var click = point.Action == PointAction.Click;
+        var click = point.Action is PointAction.Click or PointAction.DoubleClick;
         DisplayArea area;
         int display;
         IReadOnlyList<DesktopWindow> windows;
@@ -501,7 +501,7 @@ internal sealed partial class ScreenPreviewSession(ScreenPreviewService service,
             }
         }
 
-        return (click && clickAt is not null ? clickAt(x, y) : moveTo(x, y)) switch
+        return (click && clickAt is not null ? clickAt(x, y, point.Action == PointAction.DoubleClick ? 2 : 1) : moveTo(x, y)) switch
         {
             PointOutcome.Moved => null,
             PointOutcome.ButtonHeld => ScreenProtocol.PointErrors.ButtonHeld,

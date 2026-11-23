@@ -311,15 +311,17 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
     pictures recently took (the connection idle at least half the time), so it slows down by itself; never queue,
     overlap or prefetch pictures. The `screen` budget stays at least twice the fastest rate.
   - **Two surfaces in the preview:** the picture's box zooms and pans; the touchpad beside it is the app's own
-    `Touchpad` (same settings and actions), its own element. Pan, pinch and double tap on the picture never send input.
+    `Touchpad` (same settings and actions), its own element. Pan and pinch on the picture never send input.
   - **Tapping the picture (M2.2, docs §15; replaced M2.1's Interact mode):** a deliberate single tap (short, still,
     alone, after the 300 ms double-tap window; any other touch, a pan, a pinch, a cancel, a resize or another picture
-    shape cancels it) sends `screen.point` `action: click`; a long press (500 ms, still) `action: move`. View only (the
-    eye button, `screen.viewOnly` setting) turns taps off. The PC decides, never the phone: the picture (a still frame
+    shape cancels it) sends `screen.point` `action: click`; a double tap (second touch within those 300 ms, 40 px)
+    `action: double`, and the first tap's click never goes out; a long press (500 ms, still) `action: move`. View only (the
+    eye button, `screen.viewOnly` setting) turns taps off, and there a double tap zooms. The PC decides, never the phone: the picture (a still frame
     sent whole, at most `MaxClickAge` 3 s old for a click / `MaxPointAge` 5 s for a move; or a live frame until the
     desktop changed plus `SupersededGrace` 1.5 s), the display's area unchanged, not locked, no button held, and for a
     click the top-level window under the point the same as in the picture (`changed` otherwise). The click is
-    `InputDispatcher.ClickAt`: `SetCursorPos` (per-monitor DPI aware, exact) and left down/up under one lock. Never
+    `InputDispatcher.ClickAt`: `SetCursorPos` (per-monitor DPI aware, exact) and left down/up (twice for `double`, at
+    the same pixel) under one lock. Never
     click when a picture or frame arrives; never replay coordinates later. Pointer positions are never logged.
   - **Live video (M2.2, docs §14):** DXGI Desktop Duplication (GDI fallback when duplication is refused but the desktop
     isn't locked), CPU scaling and NV12, Windows' software H.264 encoder (Constrained Baseline, low latency); frames as

@@ -61,6 +61,8 @@
     "pointMaxAgeMs": 5000,
     "pointErrors": ["disabled", "not_open", "stale", "display_changed", "locked", "button_held", "changed", "failed"],
     "clickMaxAgeMs": 3000,
+    "pointActions": ["move", "click", "double"],
+    "$pointActionsComment": "screen.point 'action' (M2.2; absent = 'move'): 'move' places the pointer (a long press), 'click' places it and clicks the left button (a tap), 'double' places it and double-clicks (a double tap: both clicks at that one pixel, nothing in between). 'click' and 'double' have the same checks: the picture at most clickMaxAgeMs old (a still one) or still current (a live frame), and the top-level window under the point the same as in the picture ('changed' otherwise).",
     "$pointComment": "Pointing from the picture (M2.1): screen.point {id, frame, x, y} puts the PC's pointer where the owner tapped picture 'frame' (a screen.frame id this session received whole), at x, y: fractions of the picture's width and height, each from 0 up to (not including) 1. It never clicks. The host checks: the preview open, the owner's switch on, the picture one of the last few this session sent whole and at most pointMaxAgeMs old (from just before its capture, on the PC's clock), the PC not locked, the display still exactly where it was captured, no mouse button held (drag lock). Then it maps the fraction onto that display in physical desktop pixels and places the pointer there exactly. Answer: screen.pointed {id}, or screen.point_refused {id, error} with an error from pointErrors. Applied in order with the touchpad and keyboard.",
     "errors": ["disabled", "not_open", "busy", "locked", "no_display", "too_large", "failed", "stopped"]
   },
@@ -194,6 +196,8 @@
       { "name": "click where the owner tapped picture 9", "message": { "v": 1, "type": "screen.point", "id": 3, "frame": 9, "x": 0.25, "y": 0.75, "action": "click" } },
       { "name": "click on live frame 1204", "message": { "v": 1, "type": "screen.point", "id": 4, "live": 1204, "x": 0.5, "y": 0.125, "action": "click" } },
       { "name": "hover from a live frame", "message": { "v": 1, "type": "screen.point", "id": 5, "live": 1205, "x": 0.5, "y": 0.5, "action": "move" } },
+      { "name": "double-click where the owner double-tapped picture 10", "message": { "v": 1, "type": "screen.point", "id": 6, "frame": 10, "x": 0.125, "y": 0.5, "action": "double" } },
+      { "name": "double-click on live frame 1206", "message": { "v": 1, "type": "screen.point", "id": 7, "live": 1206, "x": 0.75, "y": 0.25, "action": "double" } },
       { "name": "start Live at 720p on the main display", "message": { "v": 1, "type": "live.start" } },
       { "name": "start Live at 1080p on display 2", "message": { "v": 1, "type": "live.start", "display": 1, "quality": "1080p" } },
       { "name": "stop Live", "message": { "v": 1, "type": "live.stop" } },
@@ -323,7 +327,8 @@
       { "name": "a point with picture 0", "raw": "{\"v\":1,\"type\":\"screen.point\",\"id\":1,\"frame\":0,\"x\":0.5,\"y\":0.5}", "error": "invalid_field" },
       { "name": "a point with a text coordinate", "raw": "{\"v\":1,\"type\":\"screen.point\",\"id\":1,\"frame\":1,\"x\":\"0.5\",\"y\":0.5}", "error": "invalid_field" },
       { "name": "a point naming both a picture and a live frame", "raw": "{\"v\":1,\"type\":\"screen.point\",\"id\":1,\"frame\":1,\"live\":2,\"x\":0.5,\"y\":0.5}", "error": "invalid_field" },
-      { "name": "a point with an unknown action", "raw": "{\"v\":1,\"type\":\"screen.point\",\"id\":1,\"frame\":1,\"x\":0.5,\"y\":0.5,\"action\":\"double\"}", "error": "invalid_field" },
+      { "name": "a point with an unknown action", "raw": "{\"v\":1,\"type\":\"screen.point\",\"id\":1,\"frame\":1,\"x\":0.5,\"y\":0.5,\"action\":\"triple\"}", "error": "invalid_field" },
+      { "name": "a point with a right-click action", "raw": "{\"v\":1,\"type\":\"screen.point\",\"id\":1,\"frame\":1,\"x\":0.5,\"y\":0.5,\"action\":\"right\"}", "error": "invalid_field" },
       { "name": "Live at an unknown quality", "raw": "{\"v\":1,\"type\":\"live.start\",\"quality\":\"4k\"}", "error": "invalid_field" },
       { "name": "Live of display 16", "raw": "{\"v\":1,\"type\":\"live.start\",\"display\":16}", "error": "invalid_field" },
       { "name": "an acknowledgement of frame 0", "raw": "{\"v\":1,\"type\":\"live.ack\",\"seq\":0}", "error": "invalid_field" }

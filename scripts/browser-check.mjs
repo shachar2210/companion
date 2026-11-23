@@ -1300,17 +1300,20 @@ try {
         const clicked = (from) => /\[dry-run\] pointer placed from the screen preview[\s\S]*\[dry-run\] left down[\s\S]*\[dry-run\] left up/.test(host.output().slice(from))
         const pressed = (from) => /\[dry-run\] (left|right|middle) /.test(host.output().slice(from))
 
-        // Back to the whole picture: a double tap zooms out, and clicks nothing.
-        let mark = host.output().length
-        if (await evaluate(zoomed)) {
+        // Pinching in: back towards the whole picture (a double tap double-clicks unless View only, so it can't).
+        const pinchIn = async () => {
           const c = await centerOf(viewport)
-          await tapAt(c)
-          await sleep(80)
-          await tapAt(c)
-          await until(`!(${zoomed})`, 'the whole picture again')
-          await sleep(500)
-          if ((await pointsSent()) !== 0 || pressed(mark)) throw new Error('a double tap must only zoom, never click')
+          await touch('touchStart', [[c.x - 150, c.y], [c.x + 150, c.y]])
+          for (let i = 1; i <= 6; i++) await touch('touchMove', [[c.x - 150 + i * 22, c.y], [c.x + 150 - i * 22, c.y]])
+          await touch('touchEnd', [])
         }
+        const doubleClicked = (from) => /\[dry-run\] pointer placed from the screen preview[\s\S]*\[dry-run\] left down[\s\S]*\[dry-run\] left up[\s\S]*\[dry-run\] left down[\s\S]*\[dry-run\] left up/.test(host.output().slice(from))
+        const lefts = (from) => (host.output().slice(from).match(/\[dry-run\] left down/g) ?? []).length
+        let mark = host.output().length
+        for (let i = 0; i < 4 && (await evaluate(zoomed)); i++) await pinchIn()
+        await until(`!(${zoomed})`, 'the whole picture again (pinched in)')
+        await sleep(500)
+        if ((await pointsSent()) !== 0 || pressed(mark)) throw new Error('pinching must never click')
 
         // A single tap: one screen.point (click) at exactly the spot under the finger, after the double-tap window.
         const box = await evaluate(`(() => { const r = ${viewport}.getBoundingClientRect(); return { left: r.left, top: r.top, width: r.width, height: r.height } })()`)
@@ -1331,16 +1334,46 @@ try {
         if (await evaluate("document.querySelector('.screen-click, .screen-point-mark, .screen-interact') !== null")) throw new Error('no Click button, lasting ring or mode switch any more')
         await screenshot('14n-screen-preview-tap-to-click.png')
 
-        // Double tap zooms (no click); a pinch and a pan move the picture (no input).
+        // A double tap double-clicks at the first tap's spot: one screen.point 'double' (no single click before it), two
+        // clicks at one place on the PC, the picture's zoom untouched.
+        await until('window.__screen.answered === window.__screen.asked', 'the picture after the click')
+        await sleep(300)
         mark = host.output().length
         const before = await transform()
         const p2 = { x: box.left + box.width * 0.6, y: box.top + box.height * 0.4 }
+        const want2 = await expectedAt(p2)
         await tapAt(p2)
         await sleep(90)
+        await tapAt({ x: p2.x + 6, y: p2.y + 4 })
+        await until('window.__screen.pointAnswers.length === 2', 'the PC to answer the double tap')
+        const sent2 = (await evaluate('window.__screen.points'))[1]
+        if (sent2.action !== 'double') throw new Error(`a double tap is one double click: ${JSON.stringify(await evaluate('window.__screen.points'))}`)
+        if (Math.abs(sent2.x - want2.x) > 0.002 || Math.abs(sent2.y - want2.y) > 0.002) throw new Error(`the double click should be where the first tap was: sent ${JSON.stringify(sent2)}, tapped ${JSON.stringify(want2)}`)
+        if ((await evaluate('window.__screen.pointAnswers'))[1].type !== 'screen.pointed') throw new Error('the PC should have double-clicked')
+        await host.waitFor(() => doubleClicked(mark), 'the PC to double-click', 5000)
+        await sleep(500)
+        if (lefts(mark) !== 2 || (await pointsSent()) !== 2) throw new Error(`a double tap must press exactly twice, with no single click before it (${lefts(mark)} presses, ${await pointsSent()} points)`)
+        if (!(await evaluate("document.querySelector('.screen-tap[data-double]') !== null"))) throw new Error('a double tap should show the double ripple')
+        if ((await transform()) !== before) throw new Error('a double tap that double-clicks must not zoom the picture')
+
+        // Two taps too far apart in time are two clicks (each after its own wait), never a double click from the phone.
+        mark = host.output().length
         await tapAt(p2)
-        await sleep(600)
-        if ((await transform()) === before) throw new Error('a double tap should still zoom')
+        await sleep(450)
+        await tapAt(p2)
+        await until('window.__screen.pointAnswers.length === 4', 'two separate taps answered')
+        if ((await evaluate('window.__screen.points')).slice(2).some((p) => p.action !== 'click')) throw new Error('two slow taps are two clicks')
+        // (Windows itself may join them into a double click, as it would two mouse clicks 0.45 s apart.)
+        await until('window.__screen.answered === window.__screen.asked', 'the pictures after the clicks')
+        await sleep(300)
+
+        // A pinch out to zoom in, then a pan: the picture moves, nothing reaches the PC.
+        mark = host.output().length
         const m = await centerOf(viewport)
+        await touch('touchStart', [[m.x - 20, m.y], [m.x + 20, m.y]])
+        for (let i = 1; i <= 6; i++) await touch('touchMove', [[m.x - 20 - i * 15, m.y], [m.x + 20 + i * 15, m.y]])
+        await touch('touchEnd', [])
+        await until(zoomed, 'zoomed by the pinch')
         await touch('touchStart', [[m.x - 20, m.y], [m.x + 20, m.y]])
         for (let i = 1; i <= 5; i++) await touch('touchMove', [[m.x - 20 - i * 12, m.y], [m.x + 20 + i * 12, m.y]])
         await touch('touchEnd', [])
@@ -1348,7 +1381,7 @@ try {
         for (let i = 1; i <= 6; i++) await touch('touchMove', [[m.x - i * 10, m.y - i * 4]])
         await touch('touchEnd', [])
         await sleep(700)
-        if ((await pointsSent()) !== 1) throw new Error('a double tap, a pinch or a pan must never click')
+        if ((await pointsSent()) !== 4) throw new Error('a pinch or a pan must never click')
         if (dryRunInput.test(host.output().slice(mark)) || /pointer placed/.test(host.output().slice(mark))) throw new Error('picture gestures must not reach the PC')
 
         // Zoomed in, a tap clicks exactly the spot under the finger.
@@ -1357,8 +1390,8 @@ try {
         const p3 = { x: box.left + box.width * 0.7, y: box.top + box.height * 0.3 }
         const want3 = await expectedAt(p3)
         await tapAt(p3)
-        await until('window.__screen.pointAnswers.length === 2', 'the zoomed tap answered')
-        const sent3 = (await evaluate('window.__screen.points'))[1]
+        await until('window.__screen.pointAnswers.length === 5', 'the zoomed tap answered')
+        const sent3 = (await evaluate('window.__screen.points'))[4]
         if (Math.abs(sent3.x - want3.x) > 0.001 || Math.abs(sent3.y - want3.y) > 0.001) throw new Error(`zoomed ${zoomedScale.toFixed(1)}×, the click should be the spot tapped: sent ${JSON.stringify(sent3)}, tapped ${JSON.stringify(want3)}`)
 
         // A long press moves the pointer there without clicking (hover).
@@ -1366,28 +1399,35 @@ try {
         await touch('touchStart', [[p3.x, p3.y]])
         await sleep(750)
         await touch('touchEnd', [])
-        await until('window.__screen.pointAnswers.length === 3', 'the long press answered')
-        const sent4 = (await evaluate('window.__screen.points'))[2]
+        await until('window.__screen.pointAnswers.length === 6', 'the long press answered')
+        const sent4 = (await evaluate('window.__screen.points'))[5]
         if (sent4.action !== 'move') throw new Error(`a long press only moves the pointer: ${JSON.stringify(sent4)}`)
         await host.waitFor((o) => o.slice(mark).includes('pointer placed'), 'the pointer placed by the long press', 5000)
         await sleep(400)
         if (pressed(mark)) throw new Error('a long press must not click')
-        if ((await pointsSent()) !== 3) throw new Error('a long press must not also count as a tap')
+        if ((await pointsSent()) !== 6) throw new Error('a long press must not also count as a tap')
+
+        // A tap that turns into a pan, and a touch cancelled by the browser: neither clicks.
+        mark = host.output().length
+        await touch('touchStart', [[p3.x, p3.y]])
+        for (let i = 1; i <= 3; i++) await touch('touchMove', [[p3.x + i * 8, p3.y]])
+        await touch('touchEnd', [])
+        await touch('touchStart', [[p3.x, p3.y]])
+        await touch('touchCancel', [])
+        await sleep(800)
+        if ((await pointsSent()) !== 6 || pressed(mark)) throw new Error('a tap that moved, or a cancelled touch, must not click')
 
         // The empty band beside a whole picture: nothing sent, and the footer says why.
         await press("document.querySelector('.screen-touchpad-toggle')")
         await sleep(300)
-        const c2 = await centerOf(viewport)
-        await tapAt(c2)
-        await sleep(80)
-        await tapAt(c2)
+        for (let i = 0; i < 4 && (await evaluate(zoomed)); i++) await pinchIn()
         await until(`!(${zoomed})`, 'the whole picture, with bands above and below it')
         const band = await evaluate(`(() => { const v = ${viewport}.getBoundingClientRect(); const i = ${image}.getBoundingClientRect(); return { x: v.left + v.width / 2, y: (v.top + i.top) / 2, gap: i.top - v.top } })()`)
         if (band.gap < 20) throw new Error(`without the touchpad the whole picture should leave a band above it (${band.gap} px)`)
         await sleep(400)
         await tapAt(band)
         await until(`${footerText}.startsWith('Tap on the picture itself')`, 'the footer to say the tap missed the picture')
-        if ((await pointsSent()) !== 3) throw new Error('a tap beside the picture must not click')
+        if ((await pointsSent()) !== 6) throw new Error('a tap beside the picture must not click')
         await press("document.querySelector('.screen-touchpad-toggle')")
         await sleep(300)
 
@@ -1401,7 +1441,7 @@ try {
         const askedBefore = (await evaluate('window.__screen')).asked
         await tapAt(await centerOf(viewport))
         await until(`${footerText}.startsWith('That picture is too old')`, 'the footer to say the picture is too old')
-        if ((await pointsSent()) !== 3) throw new Error('a picture older than 3 s must never be clicked on')
+        if ((await pointsSent()) !== 6) throw new Error('a picture older than 3 s must never be clicked on')
         await until(`window.__screen.asked > ${askedBefore} && window.__screen.answered === window.__screen.asked`, 'a fresh picture after the stale tap')
         await sleep(400)
         mark = host.output().length
@@ -1420,6 +1460,21 @@ try {
         await tapAt(await centerOf(viewport))
         await sleep(700)
         if ((await pointsSent()) !== sentBefore || pressed(mark)) throw new Error('in View only a tap must do nothing on the PC')
+        // In View only a double tap zooms (and back out), as before, and still sends nothing.
+        {
+          const c = await centerOf(viewport)
+          await tapAt(c)
+          await sleep(80)
+          await tapAt(c)
+          await until(zoomed, 'View only: a double tap zooms in')
+          await sleep(400)
+          await tapAt(c)
+          await sleep(80)
+          await tapAt(c)
+          await until(`!(${zoomed})`, 'View only: a double tap zooms back out')
+          await sleep(500)
+          if ((await pointsSent()) !== sentBefore || pressed(mark)) throw new Error('in View only a double tap must only zoom')
+        }
         if ((await evaluate("JSON.parse(localStorage.getItem('companion.settings.v1')).screenViewOnly")) !== true) throw new Error('View only should be kept in the phone\'s settings')
 
         // Turned (and narrow): the header, the pace and the touchpad toggle fit; nothing scrolls sideways.
@@ -1440,7 +1495,7 @@ try {
         if ((await evaluate('window.__screen.overlaps')) !== 0) throw new Error('captures overlapped')
         await press(pace(1))
         await until(autoOn, 'Auto Refresh on again')
-        pass(`direct clicks: a single tap clicked exactly where tapped (within 0.2 %, also zoomed ${zoomedScale.toFixed(1)}×) after the double-tap window, with a brief ripple and no Click button; a long press only moved the pointer; double tap, pinch and pan never reached the PC; a tap beside the picture, a picture older than 3 s and View only clicked nothing; a fresh picture followed a click without Auto Refresh; the controls fit turned and at 375 px`)
+        pass(`direct clicks: a single tap clicked exactly where tapped (within 0.2 %, also zoomed ${zoomedScale.toFixed(1)}×) after the double-tap window, with a brief ripple and no Click button; a double tap double-clicked once at the first tap's spot (two presses, no single click before it, zoom untouched); two slow taps were two clicks; a long press only moved the pointer; pinch, pan, a tap that moved and a cancelled touch never reached the PC; in View only a double tap zoomed in and out and sent nothing; a tap beside the picture, a picture older than 3 s and View only clicked nothing; a fresh picture followed a click without Auto Refresh; the controls fit turned and at 375 px`)
       }
 
       // The app going to the background stops it at once.
@@ -1570,6 +1625,20 @@ try {
         if (answer.type !== 'screen.pointed') throw new Error(`the PC should have clicked on the live frame: ${JSON.stringify(answer)}`)
         await host.waitFor((o) => /pointer placed[\s\S]*left down[\s\S]*left up/.test(o.slice(mark)), 'the live click on the PC', 5000)
 
+        // A double tap on the moving picture: one double click on the live frame shown at the second tap.
+        await sleep(400)
+        mark = host.output().length
+        await touch('touchStart', [[at.x, at.y]])
+        await touch('touchEnd', [])
+        await sleep(90)
+        await touch('touchStart', [[at.x, at.y]])
+        await touch('touchEnd', [])
+        await until(`window.__screen.pointAnswers.length === ${answered + 2}`, 'the live double tap answered')
+        const sentDouble = (await evaluate('window.__screen.points')).at(-1)
+        if (!(sentDouble.live > 0) || sentDouble.action !== 'double') throw new Error(`a double tap on Live is one double click: ${JSON.stringify(sentDouble)}`)
+        if ((await evaluate('window.__screen.pointAnswers')).at(-1).type !== 'screen.pointed') throw new Error('the PC should have double-clicked on the live frame')
+        await host.waitFor((o) => /pointer placed[\s\S]*left down[\s\S]*left up[\s\S]*left down[\s\S]*left up/.test(o.slice(mark)), 'the live double click on the PC', 5000)
+
         // The touchpad moves the pointer while Live streams.
         mark = host.output().length
         const p = await centerOf(pad)
@@ -1610,7 +1679,7 @@ try {
         if ((await counts()).liveFrames !== afterStop) throw new Error('no live frame may arrive after Live stopped')
         if ((await counts()).overlaps !== 0) throw new Error(`still captures overlapped: ${JSON.stringify(await evaluate('({ log: window.__screen.overlapLog, trace: window.__trace })'))}`)
         await evaluate('window.__holdOneFrame = false')
-        pass(`Live: on a still desktop with a decoder that holds a frame (the iPad case) the picture still showed (${stillFrames} frames: key and settle); H.264 decoded with WebCodecs and drawn (${fps.toFixed(1)} frames a second in headless Chrome, never more than ${b.maxAhead} ahead of the page), footer "${liveFooter}"; sharpness held for 8 s across layout switches (worst band/top ratio ${worst.toFixed(2)}; edges ${samples.join(' ')}); a tap clicked on the live frame at the spot; the touchpad moved the pointer meanwhile; 1080p restarted it; Save/Share gave a full 1920 × 1080 screenshot during Live; Still stopped it at once`)
+        pass(`Live: on a still desktop with a decoder that holds a frame (the iPad case) the picture still showed (${stillFrames} frames: key and settle); H.264 decoded with WebCodecs and drawn (${fps.toFixed(1)} frames a second in headless Chrome, never more than ${b.maxAhead} ahead of the page), footer "${liveFooter}"; sharpness held for 8 s across layout switches (worst band/top ratio ${worst.toFixed(2)}; edges ${samples.join(' ')}); a tap clicked on the live frame at the spot and a double tap double-clicked; the touchpad moved the pointer meanwhile; 1080p restarted it; Save/Share gave a full 1920 × 1080 screenshot during Live; Still stopped it at once`)
       }
 
       // The layout, with and without the display selector and the touchpad, upright, turned and with less height.

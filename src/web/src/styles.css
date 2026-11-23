@@ -2548,6 +2548,12 @@ button {
   animation: screen-tap 450ms ease-out forwards;
 }
 
+/* A double click: the ring pulses twice. */
+.screen-tap[data-double] {
+  animation: screen-tap 260ms ease-out 2;
+  animation-fill-mode: forwards;
+}
+
 @keyframes screen-tap {
   from {
     opacity: 0.9;

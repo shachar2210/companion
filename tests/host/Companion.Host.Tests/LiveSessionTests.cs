@@ -440,6 +440,58 @@ public sealed class LiveSessionTests : IDisposable
     }
 
     [Fact]
+    public async Task A_double_tap_double_clicks_at_one_spot_with_nothing_in_between_and_has_a_click_s_checks()
+    {
+        var clock = new ManualTimeProvider();
+        await using var host = await StartAsync(clock, live: false);
+        var (phone, _, _) = await host.PairAsync();
+        await using var _ = phone;
+        await OpenAsync(phone);
+        await phone.SendAsync(new { v = 1, type = "screen.capture", id = 1 });
+        await ReceivePictureAsync(phone);
+
+        await phone.SendAsync(new { v = 1, type = "screen.point", id = 1, frame = 1, x = 0.25, y = 0.25, action = "double" });
+        AssertAnswer(await NextOfTypeAsync(phone, "screen.pointed", "screen.point_refused"), "screen.pointed", null);
+        Assert.Equal(["moveto 480,270", "left down", "left up", "left down", "left up"], host.Input.Events);
+
+        // Another window there now: nothing pressed.
+        _screen.Windows = [new(0x99, 0, 0, 900, 600), new(0x10, 0, 0, 1900, 1000)];
+        await phone.SendAsync(new { v = 1, type = "screen.point", id = 2, frame = 1, x = 0.25, y = 0.25, action = "double" });
+        AssertAnswer(await NextOfTypeAsync(phone, "screen.pointed", "screen.point_refused"), "screen.point_refused", "changed");
+
+        // As old as a click may not be: refused too.
+        _screen.Windows = [new(0x10, 0, 0, 1900, 1000)];
+        clock.Advance(ScreenProtocol.MaxClickAge + TimeSpan.FromMilliseconds(1));
+        await phone.SendAsync(new { v = 1, type = "screen.point", id = 3, frame = 1, x = 0.25, y = 0.25, action = "double" });
+        AssertAnswer(await NextOfTypeAsync(phone, "screen.pointed", "screen.point_refused"), "screen.point_refused", "stale");
+
+        // And never while a button is held.
+        await phone.ButtonAsync("left", "down");
+        await phone.SendAsync(new { v = 1, type = "screen.capture", id = 2 });
+        await ReceivePictureAsync(phone);
+        await phone.SendAsync(new { v = 1, type = "screen.point", id = 4, frame = 2, x = 0.25, y = 0.25, action = "double" });
+        AssertAnswer(await NextOfTypeAsync(phone, "screen.pointed", "screen.point_refused"), "screen.point_refused", "button_held");
+        Assert.Equal(["moveto 480,270", "left down", "left up", "left down", "left up", "left down"], host.Input.Events);
+    }
+
+    [Fact]
+    public async Task A_double_tap_on_a_live_frame_double_clicks()
+    {
+        await using var host = await StartAsync();
+        var (phone, _, _) = await host.PairAsync();
+        await using var _ = phone;
+        await OpenAsync(phone);
+        _live.ContentChanges = false;
+        await phone.SendAsync(new { v = 1, type = "live.start" });
+        await NextOfTypeAsync(phone, "live.state");
+        var frame = await ReceiveLiveFrameAsync(phone);
+        var seq = frame.Header.GetProperty("seq").GetInt32();
+        await phone.SendAsync(new { v = 1, type = "screen.point", id = 1, live = seq, x = 0.5, y = 0.5, action = "double" });
+        AssertAnswer(await NextOfTypeAsync(phone, "screen.pointed", "screen.point_refused"), "screen.pointed", null);
+        Assert.Equal(["left down", "left up", "left down", "left up"], host.Input.Events.Skip(1));
+    }
+
+    [Fact]
     public async Task A_click_never_happens_while_a_button_is_held()
     {
         await using var host = await StartAsync(live: false);

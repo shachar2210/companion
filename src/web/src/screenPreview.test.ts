@@ -562,6 +562,15 @@ describe('Screen Preview Interact mode: pointing from the picture (M2.1)', () =>
     expect(t.sent.some((m) => m.type.startsWith('input.'))).toBe(false)
   })
 
+  it('a double tap is one screen.point with action double, on a still picture or a live frame', () => {
+    const t = ready()
+    expect(t.client.pointAt(t.image, 0.25, 0.5, 'double')).toBe('ok')
+    expect(points(t)).toEqual([{ type: 'screen.point', id: 1, frame: t.image.id, x: 0.25, y: 0.5, action: 'double' }])
+    t.client.handle({ type: 'screen.pointed', id: 1 })
+    expect(t.client.pointAtLive(7, t.image.display, 0.5, 0.5, 'double')).toBe('ok')
+    expect(points(t).at(-1)).toEqual({ type: 'screen.point', id: 2, live: 7, x: 0.5, y: 0.5, action: 'double' })
+  })
+
   it('one pointing at a time: a tap while one is unanswered is ignored', () => {
     const t = ready()
     t.client.pointAt(t.image, 0.5, 0.5)
@@ -577,6 +586,7 @@ describe('Screen Preview Interact mode: pointing from the picture (M2.1)', () =>
     expect(t.client.pointCheck()).toBe('ok')
     t.advance(1)
     expect(t.client.pointCheck(t.image, 'click')).toBe('stale')
+    expect(t.client.pointCheck(t.image, 'double')).toBe('stale') // A double click is a click.
     expect(t.client.pointCheck(t.image, 'move')).toBe('ok')
     t.advance(SCREEN_POINT_MAX_AGE_MS - SCREEN_CLICK_MAX_AGE_MS)
     const before = t.captures().length
