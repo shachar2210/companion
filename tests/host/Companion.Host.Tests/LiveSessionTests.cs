@@ -120,6 +120,34 @@ public sealed class LiveSessionTests : IDisposable
     }
 
     [Fact]
+    public async Task A_frame_larger_than_the_phone_accepts_is_never_sent_and_a_key_frame_follows()
+    {
+        await using var host = await StartAsync();
+        var (phone, _, _) = await host.PairAsync();
+        await using var _ = phone;
+        await OpenAsync(phone);
+        await phone.SendAsync(new { v = 1, type = "live.start" });
+        await NextOfTypeAsync(phone, "live.state");
+        var first = await ReceiveLiveFrameAsync(phone);
+        await phone.SendAsync(new { v = 1, type = "live.ack", seq = first.Header.GetProperty("seq").GetInt32() });
+
+        _live.FrameBytes = ScreenProtocol.MaxImageBytes + 1;
+        await Task.Delay(200, TestContext.Current.CancellationToken);
+        _live.FrameBytes = 2_000;
+        // The session survives, nothing oversized arrives, and the stream goes on from a key frame.
+        while (true)
+        {
+            var next = await ReceiveLiveFrameAsync(phone);
+            Assert.True(next.Header.GetProperty("bytes").GetInt32() <= ScreenProtocol.MaxImageBytes);
+            await phone.SendAsync(new { v = 1, type = "live.ack", seq = next.Header.GetProperty("seq").GetInt32() });
+            if (next.Header.GetProperty("key").GetBoolean())
+            {
+                break;
+            }
+        }
+    }
+
+    [Fact]
     public async Task A_key_frame_comes_when_the_phone_asks_for_one()
     {
         await using var host = await StartAsync();
@@ -151,10 +179,13 @@ public sealed class LiveSessionTests : IDisposable
     [InlineData("close")]
     [InlineData("switch")]
     [InlineData("disconnect")]
+    [InlineData("revoke")] // The owner forgets the device on the PC.
+    [InlineData("replace")] // The same phone connects again (a new session takes control).
     public async Task Every_way_Live_ends_stops_capturing_and_lets_go_of_the_stream(string how)
     {
         await using var host = await StartAsync();
-        var (phone, _, _) = await host.PairAsync();
+        var (phone, deviceId, secret) = await host.PairAsync();
+        PhoneClient? replacement = null;
         await OpenAsync(phone);
         await phone.SendAsync(new { v = 1, type = "live.start" });
         await NextOfTypeAsync(phone, "live.state");
@@ -176,9 +207,20 @@ public sealed class LiveSessionTests : IDisposable
             case "disconnect":
                 await phone.DisposeAsync();
                 break;
+            case "revoke":
+                host.Server.RevokeDevice(deviceId);
+                break;
+            case "replace":
+                replacement = await host.AuthenticateAsync(deviceId, secret);
+                break;
         }
 
         await Eventually.TrueAsync(() => _live.Disposals == 1, "the stream let go");
+        if (how != "stop")
+        {
+            // Nobody is shown as viewing any more (live.stop alone leaves the preview open: pictures go on).
+            await Eventually.TrueAsync(() => host.Server.ScreenPreview!.Viewer is null, "the PC to stop showing the phone as viewing");
+        }
         var calls = _live.NextCalls;
         await Task.Delay(300, TestContext.Current.CancellationToken);
         Assert.Equal(calls, _live.NextCalls); // Nothing captured any more.
@@ -192,6 +234,15 @@ public sealed class LiveSessionTests : IDisposable
         if (how != "disconnect")
         {
             await phone.DisposeAsync();
+        }
+
+        if (replacement is not null)
+        {
+            // The new session inherits nothing: Live needs the preview opened again.
+            await replacement.SendAsync(new { v = 1, type = "live.start" });
+            AssertState(await NextOfTypeAsync(replacement, "live.state"), "stopped", "not_open");
+            Assert.Equal(1, _live.Opens);
+            await replacement.DisposeAsync();
         }
     }
 

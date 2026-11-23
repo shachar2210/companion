@@ -165,6 +165,21 @@ describe('Live video on the phone (M2.2)', () => {
     expect(t.snapshot().shownSeq).toBe(3)
   })
 
+  it('a decoder error acknowledges the frames it swallowed, so the PC sends the key frame at once', () => {
+    // The PC never has more than 3 frames unacknowledged: without this it would wait its 3 s timeout before going on.
+    const t = setup()
+    t.live.start(0, '720p')
+    t.running()
+    t.frame(1, true)
+    t.decoders[0]!.emit()
+    t.frame(2, false)
+    t.frame(3, false)
+    t.frame(4, false) // Three in the decoder, none out: the PC's limit.
+    t.sent.length = 0
+    t.decoders[0]!.fail(new Error('decode'))
+    expect(t.sent).toEqual([{ type: 'live.ack', seq: 4 }, { type: 'live.key' }])
+  })
+
   it('a part of the wrong size, or parts that do not add up, ask for a key frame and decode nothing', () => {
     const t = setup()
     t.live.start(0, '720p')

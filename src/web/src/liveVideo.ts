@@ -419,7 +419,11 @@ export class LiveVideoClient {
   private failDecoder(error?: unknown, where = 'decoder'): void {
     const message = error === undefined ? null : describe(error, where)
     const neverShown = !this.outputSinceConfigure
+    // The frames the failed decoder swallowed will never come out: acknowledge the newest (acknowledgements count up to
+    // it), or the PC would sit at its in-flight limit for its 3 s timeout before sending the key frame asked for below.
+    const swallowed = this.arrived.size > 0 ? Math.max(...this.arrived.keys()) : null
     this.resetDecoder()
+    if (swallowed !== null && this.snapshot.state === 'running') this.send({ type: 'live.ack', seq: swallowed })
     if (message) this.update({ lastError: message })
     if (neverShown && this.configuredSpsWasSet) {
       this.setting++

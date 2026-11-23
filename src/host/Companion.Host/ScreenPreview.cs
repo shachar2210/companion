@@ -49,6 +49,12 @@ public sealed class ScreenPreviewService : IDisposable
     /// <summary>One live stream at a time on this PC, whoever asks (one desktop duplication, one encoder).</summary>
     internal SemaphoreSlim LiveLock { get; } = new(1, 1);
 
+    /// <summary>
+    /// How long a new stream waits for <see cref="LiveLock"/>: a replaced session's thread may still be finishing a send
+    /// to a dead connection (at most the send timeout, 5 s), and the phone that replaced it shouldn't hear "busy" for that.
+    /// </summary>
+    internal TimeSpan LiveLockWait { get; init; } = TimeSpan.FromSeconds(6);
+
     /// <summary>One capture at a time on this PC, whoever asks.</summary>
     internal SemaphoreSlim CaptureLock { get; } = new(1, 1);
 
@@ -403,10 +409,12 @@ internal sealed partial class ScreenPreviewSession(ScreenPreviewService service,
 
     /// <summary>
     /// <c>screen.point</c>, on the receive loop in order with the touchpad and keyboard: puts the pointer where the phone
-    /// tapped picture <c>Frame</c>, through <paramref name="moveTo"/> (the session's input lease). Checked here, whatever the
-    /// phone believes: the preview open and the owner's switch on; a picture this session sent whole and at most
-    /// <see cref="ScreenProtocol.MaxPointAge"/> old; the PC not locked; its display exactly where it was when captured.
-    /// Then the fraction of the picture maps to that display's pixel. Never clicks. Null when moved, else the code to send.
+    /// tapped a still picture (<c>Frame</c>) or a live frame (<c>Live</c>), through the session's input lease
+    /// (<paramref name="moveTo"/>), and for <c>click</c> or <c>double</c> clicks there (<paramref name="clickAt"/>).
+    /// Checked here, whatever the phone believes: the preview open and the owner's switch on; a picture this session sent
+    /// whole and at most <see cref="ScreenProtocol.MaxPointAge"/> old (<see cref="ScreenProtocol.MaxClickAge"/> to click),
+    /// or a live frame of the running stream still current; the PC not locked; its display exactly where it was; for a
+    /// click, the same window under the point. Null when done, else the code to send.
     /// </summary>
     public string? Point(ScreenPointMessage point, Func<int, int, PointOutcome> moveTo, Func<int, int, int, PointOutcome>? clickAt = null)
     {

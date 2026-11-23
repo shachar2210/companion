@@ -220,9 +220,24 @@ internal sealed partial class ScreenPreviewSession
         previous?.Join(TimeSpan.FromSeconds(5)); // Its stream and duplication are let go first.
         var token = run.Stop.Token;
         var quality = LiveProtocol.Wire.Of(run.Quality);
-        if (!service.LiveLock.Wait(0))
+        if (!WaitForLiveLock(token))
         {
-            SendLiveState(new LiveStateMessage("stopped", run.Display, 0, 0, quality, LiveProtocol.Reasons.Busy), run);
+            // Never started: forget the run, or asking again with the same display and quality would count as "already
+            // running" and start nothing. Stopped meanwhile: its reason; still taken: busy.
+            lock (_gate)
+            {
+                if (ReferenceEquals(_live, run))
+                {
+                    _live = null;
+                }
+            }
+
+            var why = token.IsCancellationRequested ? run.StopReason : LiveProtocol.Reasons.Busy;
+            if (why is not null && !Ended)
+            {
+                SendLiveState(new LiveStateMessage("stopped", run.Display, 0, 0, quality, why), run, always: true);
+            }
+
             return;
         }
 
@@ -284,6 +299,15 @@ internal sealed partial class ScreenPreviewSession
                 var settleIn = settlePending ? LiveProtocol.SettleDelay - service.Time.GetElapsedTime(lastSentAt) : TimeSpan.MaxValue;
                 var settle = settlePending && settleIn <= TimeSpan.Zero;
                 var next = stream.Next(settle ? TimeSpan.Zero : settleIn < TimeSpan.FromMilliseconds(100) ? settleIn : TimeSpan.FromMilliseconds(100), key, settle);
+                if (next is { Status: LiveFrameStatus.Frame, Frame.Data.Length: > ScreenProtocol.MaxImageBytes })
+                {
+                    // Larger than the phone accepts (it would end the connection over it): never sent. The frames after it
+                    // would miss their reference, so the next one is a key frame. (At QP 25 even a 1080p frame of noise
+                    // stays well under 4 MiB; a guard, not a path.)
+                    run.KeyWanted = true;
+                    continue;
+                }
+
                 switch (next.Status)
                 {
                     case LiveFrameStatus.Frame when next.Frame is { } frame:
@@ -340,11 +364,16 @@ internal sealed partial class ScreenPreviewSession
 
                 if (stats.Due())
                 {
+                    // Taken under the lock, sent outside it: the receive loop takes this lock for every acknowledgement,
+                    // and must never wait for a send on a slow connection (it also applies the touchpad and keyboard).
+                    LiveStatsMessage message;
                     lock (run.Gate)
                     {
-                        SafeSend(channel.SendLiveStatsAsync(stats.Take(run.Rtts)));
+                        message = stats.Take(run.Rtts);
                         run.Rtts.Clear();
                     }
+
+                    SafeSend(channel.SendLiveStatsAsync(message));
                 }
             }
         }
@@ -384,6 +413,22 @@ internal sealed partial class ScreenPreviewSession
             }
 
             // run.Stop and run.AckSignal stay undisposed: a late acknowledgement or stop may still touch them.
+        }
+    }
+
+    /// <summary>
+    /// The PC's one live stream, waited for a moment (<see cref="ScreenPreviewService.LiveLockWait"/>); false when it stayed
+    /// taken or Live stopped meanwhile.
+    /// </summary>
+    private bool WaitForLiveLock(CancellationToken token)
+    {
+        try
+        {
+            return service.LiveLock.Wait(service.LiveLockWait, token);
+        }
+        catch (OperationCanceledException)
+        {
+            return false; // Stopped or replaced while waiting: SendLiveState says nothing for a cancelled run.
         }
     }
 
