@@ -33,6 +33,24 @@ export const defaultForbiddenText = [
 ]
 
 /**
+ * Placeholders the instructions show on purpose: "C:\Users\<your Windows user name>\…" tells a tester where to extract.
+ * '<' can't follow in a real path (Windows forbids it in names), so only exactly that is allowed; any real path is not.
+ */
+const placeholderAfter = new Map([['C:\\Users\\', '<']])
+
+/** Whether `bytes` contains `text` (in `encoding`), not counting the placeholder its forbidden-text entry `key` allows. */
+function containsText(bytes, text, key, encoding) {
+  const needle = Buffer.from(text, encoding)
+  const allowed = placeholderAfter.get(key)
+  if (allowed === undefined) return bytes.includes(needle)
+  const next = Buffer.from(allowed, encoding)
+  for (let i = bytes.indexOf(needle); i >= 0; i = bytes.indexOf(needle, i + 1)) {
+    if (!bytes.subarray(i + needle.length, i + needle.length + next.length).equals(next)) return true
+  }
+  return false
+}
+
+/**
  * The only `<label>.dynv6.net` names a release may contain: made-up examples in the app's own text. Any other
  * label is somebody's real name (the developer's own is never written here: package-release.mjs adds the names
  * of this PC's certificates at run time). A new example in the app's text must be added here.
@@ -86,7 +104,6 @@ export function checkRelease(folder, { personal = [], scanBinaries = true } = {}
   }
 
   const texts = [...defaultForbiddenText, ...personal.filter((p) => p && p.length >= 3)]
-  const needles = texts.map((text) => [Buffer.from(text, 'utf8'), Buffer.from(text, 'utf16le')])
   for (const path of walk(folder)) {
     const name = relative(folder, path)
     const base = name.split(sep).at(-1).toLowerCase()
@@ -103,8 +120,9 @@ export function checkRelease(folder, { personal = [], scanBinaries = true } = {}
     }
 
     const lower = textExtensions.has(extension) ? Buffer.from(bytes.toString('utf8').toLowerCase(), 'utf8') : null
-    const hit = needles.findIndex(([utf8, utf16]) =>
-      bytes.includes(utf8) || bytes.includes(utf16) || (lower !== null && lower.includes(Buffer.from(utf8.toString('utf8').toLowerCase(), 'utf8'))))
+    const hit = texts.findIndex((text) =>
+      containsText(bytes, text, text, 'utf8') || containsText(bytes, text, text, 'utf16le') ||
+      (lower !== null && containsText(lower, text.toLowerCase(), text, 'utf8')))
     if (hit >= 0) {
       problems.push(hit < defaultForbiddenText.length
         ? `${name} contains “${defaultForbiddenText[hit]}”`

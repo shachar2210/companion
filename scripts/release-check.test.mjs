@@ -89,6 +89,21 @@ test('a real dynv6 name is found inside binaries; the app’s own examples and t
   }
 })
 
+test('the instructions\' placeholder path is fine; a real path next to it is still found', () => {
+  const dir = release()
+  try {
+    writeFileSync(join(dir, 'README.txt'), 'Extract to C:\\Users\\<your Windows user name>\\AppData\\Local\\Programs\\Companion')
+    assert.deepEqual(checkRelease(dir), [])
+    writeFileSync(join(dir, 'README.txt'), 'C:\\Users\\<your Windows user name>\\x and c:\\users\\someone\\src')
+    assert.ok(checkRelease(dir).some((p) => p.startsWith('README.txt contains “C:\\Users\\”')))
+    writeFileSync(join(dir, 'README.txt'), 'Companion for Windows')
+    writeFileSync(join(dir, 'a.dll'), Buffer.concat([Buffer.from('MZ'), Buffer.from('C:\\Users\\<x> C:\\Users\\someone', 'utf16le')]))
+    assert.ok(checkRelease(dir).some((p) => p.startsWith('a.dll contains “C:\\Users\\”')))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('private keys, build-machine paths and the packager’s details are found, also inside binaries', () => {
   const dir = release()
   try {
