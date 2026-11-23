@@ -803,6 +803,10 @@ frame, through the real scaler, converter and encoder; 30 s per phase):
   buffer. Not noticeable for a pointer; recorded here in case the iPhone shows otherwise.
 - **No accumulation:** never more than 3 frames unacknowledged in any phase; a stalled connection costs at most a frame
   a second and no memory; recovery is immediate.
+- **30 minutes of Live** (1080p, changing every frame, touchpad moving; 2026-11-24, `measure:live --long 30`): 30 frames
+  a second throughout, ping median about 0.5 ms; private memory a sawtooth between 172 and 204 MB (the garbage
+  collector), no upward trend; handles flat; 51 MB after stopping. On battery the laptop throttled itself to about 43 %
+  and Live gave way to about 18 frames a second, not to a worse picture.
 
 ### Supported devices and browsers
 

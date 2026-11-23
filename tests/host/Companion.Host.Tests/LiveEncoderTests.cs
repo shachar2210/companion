@@ -137,16 +137,30 @@ public sealed class LiveEncoderTests
         Assert.Equal((expectedW, expectedH), LiveProtocol.SizeFor(width, height, quality));
     }
 
+    /// <summary>
+    /// Media Foundation with Windows' H.264 encoder, or null (the tests skip): Windows "N" editions and some server images
+    /// (a CI runner) have Media Foundation without the encoder, which the app reports as Live unavailable.
+    /// </summary>
     internal static MediaFoundationScope? TryMediaFoundation()
     {
+        MediaFoundationScope scope;
         try
         {
-            return MediaFoundationScope.Enter();
+            scope = MediaFoundationScope.Enter();
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or DllNotFoundException)
         {
             return null;
         }
+
+        if (Com.CoCreateInstance(MF.SoftwareH264Encoder, 0, Com.ClsctxInprocServer, MF.IidTransform, out var encoder) < 0)
+        {
+            scope.Dispose();
+            return null;
+        }
+
+        Com.Release(ref encoder);
+        return scope;
     }
 
     /// <summary>A moving test pattern in NV12: a gradient, a moving bright square, text-like stripes.</summary>
