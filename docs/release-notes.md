@@ -10,9 +10,86 @@ The source of every commit is otherwise the same. ZIPs built before that date na
 | 0.1.0-alpha.3 | `c684646` | `6831dcb` |
 | 0.1.0-alpha.4, first candidate (replaced, never shared) | `50e3aa2` | `a0fdf29` |
 
-## Unreleased (after 0.1.0-alpha.4)
+## 0.1.0-alpha.5: Screen Preview, Live video, tap to click (release candidate, 2026-11-24)
 
-### Verified: a clean install of alpha.4 (the developer's PC and iPhone, 2026-11-16)
+The first release with Screen Preview: the PC's screen on the iPhone or iPad, as pictures or live video, and clicking
+on it. Off until the owner turns it on, on the PC. Design and measurements: [screen-preview.md](screen-preview.md);
+the milestone: [M2.2 report](reports/m2.2-report.md).
+
+### New
+
+- **Screen Preview** (the monitor button on the phone; turned on in the Windows app's Settings › Screen Preview):
+  - **Pictures:** a sharp picture on request (JPEG 90, native resolution up to 4K), or **Auto Refresh** at 1, 2 or 4
+    a second (lighter pictures, ≤ 1920 px), which waits for each picture to show and slows down by itself.
+  - **Live video:** H.264, 720p or 1080p, up to 30 frames a second, at constant quality (every frame equally sharp;
+    the frame rate gives way on a slow link, never the sharpness). Windows' own encoder on the PC, WebCodecs on the
+    phone; no new port, service or dependency.
+  - **Clicking on the picture:** tap = click, double-tap = double-click, press and hold = move the pointer only; one
+    finger pans and two zoom. The PC checks every click against the picture it was made on and refuses rather than
+    click on something that changed. **View only** (the eye button) turns taps off; then a double tap zooms.
+  - **The touchpad beside the picture**, the app's own, independent of the picture's zoom.
+  - **Save/Share** a full-quality screenshot to Photos or Files; a display selector when the PC has several.
+- **Visible on the PC:** while a phone views the screen, the Overview, Settings, the notification area and Activity say
+  so; unticking Screen Preview stops pictures and Live at once.
+
+### Security
+
+- Only HTTPS sessions of devices paired over HTTPS on allowed networks get Screen Preview, and every picture, Live start
+  and click also needs the owner's switch on the PC (off by default) and an open preview. Never while the PC is locked
+  or on a secure desktop. Pictures and frames are never stored, cached or logged. Details:
+  [security.md](security.md#m21-and-m22-screen-preview-live-video-and-tapping-to-click).
+
+### Fixed in the final audit
+
+- Live: the phone's acknowledgements could wait behind a slow statistics send on the PC (the receive loop, which also
+  applies the touchpad and keyboard, held up on a congested link).
+- Live: after a "busy" answer, starting Live again with the same settings started nothing ("Starting Live…" for good);
+  and a new session that replaced another (a reconnect) could hear "busy" for a few seconds while the old stream let go.
+- Live: after a decoder error, the phone now acknowledges what the failed decoder swallowed, so the PC sends the key
+  frame at once instead of after its 3 s timeout.
+- Live: a frame larger than the phone accepts is never sent (it would have ended the connection).
+- Earlier in M2.2, found on the owner's iPad: Live stuck on "Starting Live…" at 720p (a decoder holding its frame);
+  the picture growing blocky over seconds (the encoder's bit-rate control; now constant quality).
+
+### Changed
+
+- **The setup never looks stuck while it works.** Every wait shows a turning ring and says beside the button what it
+  waits for: checking the token, getting the certificate (and its step under way), starting, the address and Windows
+  Firewall on Getting ready, the iPhone's request and its connection. Nothing turns when the owner has to act.
+- **Extracting:** the tester checklist, the ZIP's README and the docs say to type the full path in Explorer's
+  Extract All box, which doesn't expand `%LOCALAPPDATA%`; the checklist mentions Defender's first-start check.
+- **Interact mode** (an earlier, unreleased test build: point, then Click) was replaced by tapping the picture.
+
+### Verified on real devices (the owner's iPhone and iPad, 2026-11-22 to 11-24)
+
+Screenshots and Auto Refresh; Live at 720p and 1080p, steady sharpness over minutes; tap to click and double-click;
+View only, pinch and pan; the touchpad in the preview; saving screenshots to Photos; pairing, HTTPS and remote control
+as before.
+
+### Not verified yet
+
+- On a second PC, or on a PC with a weaker processor (Live's frame rate there).
+- Several displays, a rotated (portrait) display, scaling other than the developer's; Windows "N" editions.
+- Live over a weak or lossy Wi-Fi; locking the PC, losing Wi-Fi and the switch during Live on a real device.
+- Hardware H.264 encoding (off: it failed on the developer's PC; see screen-preview.md §18).
+
+### Requirements
+
+- **Live video:** iOS/iPadOS 16.4 or later (WebCodecs H.264); Windows with Media Foundation's H.264 encoder (every
+  edition except "N" without the Media Feature Pack); the PC's display on for full frame rate (with it off, about 8
+  frames a second through GDI).
+
+### Known limitations
+
+- Live uses the CPU: almost nothing for a still desktop, about a core at 1080p (half at 720p) for full-screen video.
+- One display at a time in Live. Bandwidth follows the content (a big change is one big frame).
+- A change inside the same window between the picture and a tap can't be detected (the window check sees windows,
+  not their contents); live frames keep that window to about the network delay.
+- TCP: a lost packet on lossy Wi-Fi briefly delays what follows it, input included.
+
+## 0.1.0-alpha.4: two ways to connect, simpler Settings (release candidate, 2026-11-14)
+
+### Verified after release: a clean install (the developer's PC and iPhone, 2026-11-16)
 
 After removing every earlier installation, its data, startup entry, shortcut and firewall rules (and, on the iPhone,
 the Home Screen app, Companion's website data and the old certificate profile), the published alpha.4 ZIP was
@@ -22,53 +99,6 @@ dynv6 token and a new `pc-…` name in an existing account; the first real Let's
 the Home Screen app; pairing by the in-app scanner with approval on the PC; the touchpad and the features.
 Seen on the way: Microsoft Defender checks the new, unsigned program in the cloud on its first start (up to 10 s); with
 the ZIP unblocked, SmartScreen didn't ask.
-
-### New: Screen Preview (M2.1, on branch `m2.1-screen-preview`; not in any ZIP yet)
-
-- **See the PC's screen from the iPhone:** the monitor button in the status bar opens a picture of the PC's screen, with
-  Refresh, Auto Refresh (about one picture a second), a display selector, and pinch to zoom, pan and double tap.
-  [screen-preview.md](screen-preview.md) has the design.
-- **Off until the owner turns it on in Companion on the PC** (Settings › Screen Preview). No phone can turn it on.
-  While an iPhone views the screen, the Overview, Settings, the notification area and Activity say so; unticking stops
-  it at once.
-- **Same connection, same rules:** pictures travel on the paired, encrypted WebSocket as binary parts, only to HTTPS
-  sessions of devices paired over HTTPS on approved networks; never stored, logged or cached.
-- **On the owner's iPhone (2026-11-22):** after one fix (with one display the picture's box collapsed to 0 px), the
-  desktop showed, pinch and pan worked, Auto Refresh updated about once a second, and the PC showed the iPhone viewing.
-- **Polished, not yet on the iPhone:** sharper pictures when the owner asks for one (JPEG 90, native resolution up to
-  4K; Auto Refresh stays light at JPEG 80, ≤ 1920 px), chosen from measurements; **Save/Share** of the PC's picture
-  itself through the iPhone's share sheet (or a download), whatever the zoom; and **the touchpad inside Screen Preview**
-  (under the picture upright, beside it turned, optional), so the owner can watch the PC and point at once. The
-  checklist is [screen-preview.md §9](screen-preview.md#9-what-still-needs-a-real-iphone).
-- **Faster Auto Refresh, to compare on the iPhone:** 1, 2 or 4 pictures a second (once a second stays the default),
-  chosen beside the preview's footer. Still one picture at a time and the same light pictures; it waits for each
-  picture to show and slows down by itself when the PC, the Wi-Fi or the phone can't keep up. Measured on the
-  development PC first: 4 a second costs about a percent or two of the PC and doesn't change input timings
-  ([screen-preview.md §12](screen-preview.md#12-faster-auto-refresh-measurements-and-design)). The PC's budget for
-  Screen Preview's requests is now 8 a second (burst 20).
-- **M2.2 (branch `m2.2-live-screen`, local; not released):** tapping the picture clicks there on the PC, a double tap
-  double-clicks, a long press only moves the pointer; the eye button (View only) turns taps off and makes a double tap
-  zoom. Every click is checked by the PC against the picture (fresh, same display, same window under the point).
-  **Live video:** H.264 over the same secure connection (720p or 1080p, up to 30 frames a second, constant quality),
-  decoded on the phone with WebCodecs; Windows' own software encoder, no new dependency, port or service.
-  **Seen on the owner's iPad (2026-11-23):** Live at 720p and 1080p, steady sharpness after the constant-quality fix, and
-  tap to click. Double tap, and the rest of the checklist on the iPhone, still to do.
-  See [screen-preview.md §14 to §18](screen-preview.md#14-live-video-m22) and `docs/reports/m2.2-report.md`.
-- **Interact mode (replaced by tapping in M2.2), to try on the iPhone:** in Screen Preview, a single tap on the picture puts the PC's pointer on that
-  spot (never a click); the next picture shows it, and **Click** (or a tap on the touchpad) clicks wherever the pointer
-  is. The PC checks the picture itself (at most 5 s old, its display unchanged, not locked) and places the pointer
-  exactly, on any display and at any scaling. View mode, the default, is unchanged
-  ([screen-preview.md §13](screen-preview.md#13-interact-mode-pointing-from-the-picture)).
-
-### Changed
-
-- **The setup never looks stuck while it works.** Every wait shows a turning ring and says beside the button what it
-  waits for: checking the token, getting the certificate (and its step under way), starting, the address and Windows
-  Firewall on Getting ready, the iPhone's request and its connection. Nothing turns when the owner has to act.
-- **Extracting:** the tester checklist, the ZIP's README and the docs say to type the full path in Explorer's
-  Extract All box, which doesn't expand `%LOCALAPPDATA%`; the checklist mentions Defender's first-start check.
-
-## 0.1.0-alpha.4: two ways to connect, simpler Settings (release candidate, 2026-11-14)
 
 M1.9 ([report](reports/m1.9-report.md)) and the M2.0 release preparation ([audit](reports/m2.0-audit.md)), from alpha.3
 (`6831dcb`). The ZIP's `README.txt` names the commit it was built from. Not sent to anyone yet.
