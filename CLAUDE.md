@@ -360,8 +360,9 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   - **Shown only on `photo.end`:** one photo opens in its app, several open in their folder selected (`IPhotoShell`:
     `ShellPhotoViewer`, STA, no error UI), or nothing (the owner's choice); a session that ends first shows nothing.
   - **Tests:** a fake shell (`FakePhotoShell`) and temporary folders only; the dry run's `DryRunPhotoShell` opens nothing,
-    and with `--state-dir` photos go to `<state-dir>\Photos`, never the owner's Pictures. Never call `ShellPhotoViewer`
-    from a test or a check: it opens windows on the owner's desktop.
+    and with `--state-dir` photos go to `<state-dir>\Photos`, never the owner's Pictures. Tests may use
+    `ShellPhotoViewer.WithItems` (finds items, opens nothing); its `Open` and `Reveal` open windows on the owner's
+    desktop: only in the opt-in `ShellPhotoViewerTests` (`COMPANION_SHELL_TESTS=1`), and only when the owner asks.
   - **Privacy:** counts and sizes only in logs, Activity and reports (`PhotoBatchReport`, `PhotoWords`); folders in words
     ("Pictures › Companion"), the full path only in Settings' technical details. The phone keeps the chosen files in
     memory only and never sends their names.

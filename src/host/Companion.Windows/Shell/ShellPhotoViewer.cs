@@ -43,56 +43,52 @@ public sealed partial class ShellPhotoViewer : IPhotoShell
     {
         var existing = paths.Where(File.Exists).ToList();
         var folder = existing.Count > 0 ? Path.GetDirectoryName(existing[0]) : null;
-        if (folder is null)
+        return folder is not null && OnStaThread(() => WithItems(folder, existing, (folderItem, children) =>
+            SHOpenFolderAndSelectItems(folderItem, (uint)children.Length, children, 0) >= 0));
+    }
+
+    /// <summary>
+    /// The shell's ID lists for a folder and files in it, as the children of that folder, for <paramref name="use"/>; then
+    /// let go of. False when the folder or none of the files can be found. Call on an STA thread.
+    /// </summary>
+    internal static bool WithItems(string folder, IReadOnlyList<string> paths, Func<nint, nint[], bool> use)
+    {
+        nint folderItem = 0;
+        var items = new List<nint>(paths.Count);
+        try
         {
-            return false;
+            if (SHParseDisplayName(folder, 0, out folderItem, 0, out _) < 0 || folderItem == 0)
+            {
+                return false;
+            }
+
+            foreach (var path in paths)
+            {
+                if (SHParseDisplayName(path, 0, out var item, 0, out _) >= 0 && item != 0)
+                {
+                    items.Add(item);
+                }
+            }
+
+            // The items as children of the folder: the last part of each one's full ID list (not a copy: freed with it).
+            return items.Count > 0 && use(folderItem, [.. items.Select(ILFindLastID)]);
         }
-
-        return OnStaThread(() =>
+        finally
         {
-            nint folderItem = 0;
-            var items = new List<nint>(existing.Count);
-            try
+            foreach (var item in items)
             {
-                if (SHParseDisplayName(folder, 0, out folderItem, 0, out _) < 0 || folderItem == 0)
-                {
-                    return false;
-                }
-
-                foreach (var path in existing)
-                {
-                    if (SHParseDisplayName(path, 0, out var item, 0, out _) >= 0 && item != 0)
-                    {
-                        items.Add(item);
-                    }
-                }
-
-                if (items.Count == 0)
-                {
-                    return false;
-                }
-
-                // The items as children of the folder: the last part of each one's full ID list.
-                var children = items.Select(ILFindLastID).ToArray();
-                return SHOpenFolderAndSelectItems(folderItem, (uint)children.Length, children, 0) >= 0;
+                ILFree(item);
             }
-            finally
+
+            if (folderItem != 0)
             {
-                foreach (var item in items)
-                {
-                    ILFree(item);
-                }
-
-                if (folderItem != 0)
-                {
-                    ILFree(folderItem);
-                }
+                ILFree(folderItem);
             }
-        });
+        }
     }
 
     /// <summary>Runs <paramref name="action"/> on a short-lived STA thread (the shell's COM objects want one); false on a timeout.</summary>
-    private static bool OnStaThread(Func<bool> action)
+    internal static bool OnStaThread(Func<bool> action)
     {
         var result = false;
         var thread = new Thread(() =>
