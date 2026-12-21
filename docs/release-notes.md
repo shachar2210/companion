@@ -41,9 +41,11 @@ milestone: [M2.3 report](reports/m2.3-report.md).
 
 ### Not verified yet
 
-- On a real iPhone: the picker's format (HEIC converted to JPEG or not), drag and drop from the Photos app (in Safari
-  and the Home Screen app), Live Photos, location data, and whether Windows brings the photo's window to the front. The
-  checklist is in [photos.md](photos.md#what-is-not-verified-yet-the-owners-iphone).
+- The owner's first test (2026-12-21, Home Screen app): one photo opened, several opened selected in their folder, and
+  dragging from the Photos app works; the photo's window stayed behind the app in use, since fixed (one empty mouse
+  input lets it come to the front) and to be checked again. Not tried yet: drag and drop in Safari, the picker's format
+  (HEIC converted to JPEG or not), Live Photos, location data. The checklist is in
+  [photos.md](photos.md#what-is-not-verified-yet-the-owners-iphone).
 
 ### Changed
 

@@ -359,6 +359,9 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
     shell run on the session's worker chain, never on the receive loop.
   - **Shown only on `photo.end`:** one photo opens in its app, several open in their folder selected (`IPhotoShell`:
     `ShellPhotoViewer`, STA, no error UI), or nothing (the owner's choice); a session that ends first shows nothing.
+    The window comes to the front: right before opening, one empty mouse input (no movement, no button) and
+    `AllowSetForegroundWindow(ASFW_ANY)` (the owner's test 2026-12-21: without them it stayed behind). Never more input
+    than that empty one, and never from anywhere but `Open`/`Reveal`.
   - **Tests:** a fake shell (`FakePhotoShell`) and temporary folders only; the dry run's `DryRunPhotoShell` opens nothing,
     and with `--state-dir` photos go to `<state-dir>\Photos`, never the owner's Pictures. Tests may use
     `ShellPhotoViewer.WithItems` (finds items, opens nothing); its `Open` and `Reveal` open windows on the owner's
