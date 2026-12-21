@@ -86,6 +86,31 @@ internal sealed class FakeDesktopHost : IDesktopHost
         ScreenPreview = on;
     }
 
+    public Companion.Core.Photos.PhotoSettings Photos { get; set; } = new(true, @"C:\Users\someone\Pictures\Companion", Companion.Core.Photos.PhotoAfterReceive.Open);
+
+    public void SetPhotos(Companion.Core.Photos.PhotoSettings photos)
+    {
+        Calls.Add($"Photos {photos.Enabled} {photos.After}");
+        Photos = photos;
+    }
+
+    /// <summary>What the folder picker "chose" (null: cancelled); a problem string to return instead, when set.</summary>
+    public string? PhotoFolderChoice { get; set; }
+
+    public string? ChoosePhotoFolder(IWin32Window owner)
+    {
+        Calls.Add("ChoosePhotoFolder");
+        if (PhotoFolderChoice is null)
+        {
+            return null;
+        }
+
+        Photos = Photos with { Folder = PhotoFolderChoice };
+        return string.Empty;
+    }
+
+    public void OpenPhotoFolder() => Calls.Add("OpenPhotoFolder");
+
     public string ForgetNetworks() => "Forgot.";
 
     public void OpenDataFolder() => Calls.Add("OpenDataFolder");
@@ -332,6 +357,38 @@ public sealed class DesktopUiTests
             // Refreshing the page never clicks the box by itself.
             window.Navigate(PageKind.Settings);
             Assert.Single(host.Calls, c => c.StartsWith("ScreenPreview", StringComparison.Ordinal));
+        });
+    }
+
+    [Fact]
+    public void Photos_are_on_and_open_by_default_and_every_choice_is_the_owners_click()
+    {
+        OnSta(() =>
+        {
+            var host = HostWithDevices();
+            using var window = Build(host);
+            window.Navigate(PageKind.Settings);
+            var box = Descendants(window).OfType<CheckBox>().Single(c => c.Text == "Let paired iPhones send photos to this PC");
+            var choices = Descendants(window).OfType<RadioButton>().Where(r => r.Text.StartsWith("Open them", StringComparison.Ordinal) || r.Text.StartsWith("Show them", StringComparison.Ordinal) || r.Text.StartsWith("Only save", StringComparison.Ordinal)).ToList();
+            Assert.True(box.Checked);
+            Assert.Equal([true, false, false], choices.Select(c => c.Checked));
+            Assert.Contains(AllText(window), t => t.StartsWith("On: on your iPhone, open Transfer › Photos", StringComparison.Ordinal));
+            Assert.Contains(AllText(window), t => t.StartsWith("Saved in ", StringComparison.Ordinal));
+            Assert.DoesNotContain(AllText(window), t => t.Contains(":\\", StringComparison.Ordinal)); // The folder in words, never a path.
+            Assert.DoesNotContain(host.Calls, c => c.StartsWith("Photos", StringComparison.Ordinal)); // Showing the page changes nothing.
+
+            choices[2].Checked = true; // The owner's clicks.
+            box.Checked = false;
+            Assert.Equal(["Photos True Save", "Photos False Save"], host.Calls.Where(c => c.StartsWith("Photos", StringComparison.Ordinal)));
+            window.Navigate(PageKind.Settings);
+            Assert.Contains(AllText(window), t => t.StartsWith("Off: iPhones can't send photos to this PC", StringComparison.Ordinal));
+
+            Click(window, "Open folder");
+            host.PhotoFolderChoice = @"D:\iPhone";
+            Click(window, "Change folder…");
+            Assert.Contains("OpenPhotoFolder", host.Calls);
+            Assert.Contains("ChoosePhotoFolder", host.Calls);
+            Assert.Contains(AllText(window), t => t == "Saved in “iPhone” on drive D:");
         });
     }
 

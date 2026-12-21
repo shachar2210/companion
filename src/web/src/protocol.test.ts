@@ -12,6 +12,14 @@ import {
   PAIRING_CODE_DIGITS,
   PAIRING_REFUSALS,
   PART_TEXT_BYTES,
+  PHOTO_ERRORS,
+  PHOTO_FORMATS,
+  PHOTO_IDLE_TIMEOUT_MS,
+  PHOTO_MAX_BATCH,
+  PHOTO_MAX_BYTES,
+  PHOTO_MAX_IN_FLIGHT,
+  PHOTO_PART_BYTES,
+  PHOTO_SHOWN,
   PROTOCOL_VERSION,
   SCREEN_AUTO_REFRESH_MS,
   SCREEN_AUTO_REFRESH_RATES,
@@ -79,6 +87,11 @@ describe('protocol v1 contract (src/shared/protocol/fixtures/protocol-v1.json)',
       if (type.startsWith('transfer.') || type === 'clipboard.get') {
         expect(rule.feature, type).toBe('clipboard')
         expect(rule.budget, type).toBe('transfer')
+      } else if (type.startsWith('photo.')) {
+        // M2.3: photos need the photos feature and have their own budget; their bytes go as binary parts, not in these.
+        expect(rule.feature, type).toBe('photos')
+        expect(rule.budget, type).toBe('photo')
+        expect(rule.maxBytes, type).toBeLessThanOrEqual(fixtures.limits.preAuthFrameBytes)
       } else if (type.startsWith('live.')) {
         // M2.2: Live video needs the screen feature; its acknowledgements have a budget of their own.
         expect(rule.feature, type).toBe('screen')
@@ -97,7 +110,7 @@ describe('protocol v1 contract (src/shared/protocol/fixtures/protocol-v1.json)',
         expect(rule.feature, type).toBeNull()
       }
     }
-    expect(fixtures.features.implemented).toEqual(['keyboard', 'clipboard', 'context', 'screen'])
+    expect(fixtures.features.implemented).toEqual(['keyboard', 'clipboard', 'context', 'screen', 'photos'])
   })
 
   it('agrees on the Screen Preview limits and codes (M2.1)', () => {
@@ -124,6 +137,20 @@ describe('protocol v1 contract (src/shared/protocol/fixtures/protocol-v1.json)',
     expect([...LIVE_QUALITIES]).toEqual(Object.keys(fixtures.live.qualities))
     expect([...LIVE_REASONS]).toEqual(fixtures.live.reasons)
     expect(SCREEN_MAX_PARTS * SCREEN_PART_BYTES).toBe(SCREEN_MAX_IMAGE_BYTES)
+  })
+
+  it('agrees on the photo limits and codes (M2.3)', () => {
+    expect(PHOTO_MAX_BYTES).toBe(fixtures.photos.maxPhotoBytes)
+    expect(PHOTO_PART_BYTES).toBe(fixtures.photos.partBytes)
+    expect(PHOTO_MAX_IN_FLIGHT).toBe(fixtures.photos.maxInFlight)
+    expect(PHOTO_MAX_BATCH).toBe(fixtures.photos.maxBatch)
+    expect(PHOTO_IDLE_TIMEOUT_MS).toBe(fixtures.photos.idleTimeoutMs)
+    expect([...PHOTO_FORMATS]).toEqual(fixtures.photos.formats)
+    expect([...PHOTO_ERRORS]).toEqual(fixtures.photos.errors)
+    expect([...PHOTO_SHOWN]).toEqual(fixtures.photos.shown)
+    // A part is one frame the PC reads whole; a whole send's offers and its end fit the photo budget.
+    expect(PHOTO_PART_BYTES).toBe(fixtures.limits.maxFrameBytes)
+    expect(PHOTO_MAX_BATCH + 2).toBeLessThanOrEqual(fixtures.budgets.photo.burst)
   })
 
   it('agrees on the transfer limits', () => {

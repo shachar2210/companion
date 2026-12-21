@@ -270,7 +270,7 @@ try {
     throw new Error('the default screen shows no latency and no instructions on the touchpad')
   }
   const dockButtons = await evaluate("[...document.querySelectorAll('.dock button')].map((b) => b.getAttribute('aria-label') ?? b.textContent.trim())")
-  if (dockButtons.join(',') !== 'Keyboard,Transfer text,Actions,Left,Drag lock,Right') throw new Error(`unexpected dock: ${dockButtons.join(', ')}`)
+  if (dockButtons.join(',') !== 'Keyboard,Transfer,Actions,Left,Drag lock,Right') throw new Error(`unexpected dock: ${dockButtons.join(', ')}`)
   pass('connected; a calm default screen (no latency, no instructions on the pad); the dock: Keyboard, Transfer, Actions, Left, Drag lock, Right')
 
   const transport = await evaluate(
@@ -641,7 +641,7 @@ try {
       options,
     )
   const status = "[...document.querySelectorAll('.transfer-status')].map((e) => e.textContent).join(' | ')"
-  await evaluate("document.querySelector('[aria-label=\"Transfer text\"]').click()")
+  await evaluate("document.querySelector('.transfer-toggle').click()")
   await until("document.querySelector('.transfer-sheet') !== null && document.querySelector('.touchpad') !== null", 'the transfer panel beside the touchpad')
 
   if (!secure) {
@@ -733,6 +733,146 @@ try {
 
     if (host.output().includes('CANARY')) throw new Error('transferred text appeared in the host output')
     pass('no transferred text appeared in the host output')
+  }
+
+  step('M2.3: photos from the iPhone to the PC (dry run: saved in the check’s own folder, nothing opens on this PC)')
+  {
+    if (!(await evaluate("document.querySelector('.transfer-sheet') !== null"))) await evaluate("document.querySelector('.transfer-toggle').click()")
+    await clickInSheet('Photos')
+    await until("document.querySelector('.photo-pick') !== null", 'the Photos tab')
+    const tabs = await evaluate("[...document.querySelectorAll('.transfer-header [role=tab]')].map((t) => t.textContent)")
+    if (tabs.join(',') !== 'From PC,To PC,Photos') throw new Error(`the Transfer panel's tabs are ${JSON.stringify(tabs)}`)
+
+    if (!secure) {
+      await until("document.querySelector('.transfer-banner')?.textContent.includes('Photos need the secure HTTPS connection')", 'the HTTPS-only explanation for photos')
+      if (!(await evaluate("document.querySelector('.photo-pick input').disabled"))) throw new Error('choosing photos must be disabled over HTTP')
+      await screenshot('10a-photos-http.png')
+      pass('over HTTP the Photos tab explains that photos need HTTPS, and choosing them is disabled')
+    } else {
+      await screenshot('10a-photos-empty.png')
+      const photosDir = join(host.stateDir, 'Photos')
+      const inputDir = mkdtempSync(join(tmpdir(), 'companion-photos-in-'))
+      // Real pictures, made by Chrome itself: a small JPEG, a PNG and a large JPEG of noise (it compresses badly, so it
+      // takes many parts), plus a "JPEG" that is really text, which the PC must refuse by its bytes.
+      const picture = (width, height, type, noise) => evaluate(`(() => {
+        const canvas = document.createElement('canvas')
+        canvas.width = ${width}
+        canvas.height = ${height}
+        const g = canvas.getContext('2d')
+        if (${noise}) {
+          const image = g.createImageData(${width}, ${height})
+          let seed = 12345
+          for (let i = 0; i < image.data.length; i++) {
+            seed = (seed * 1103515245 + 12345) >>> 0
+            image.data[i] = i % 4 === 3 ? 255 : seed >>> 24
+          }
+          g.putImageData(image, 0, 0)
+        } else {
+          const gradient = g.createLinearGradient(0, 0, ${width}, ${height})
+          gradient.addColorStop(0, '#3d6df2')
+          gradient.addColorStop(1, '#f2a33d')
+          g.fillStyle = gradient
+          g.fillRect(0, 0, ${width}, ${height})
+        }
+        return canvas.toDataURL('${type}', 0.95).split(',')[1]
+      })()`)
+      const inputs = [
+        ['IMG_0001.jpg', Buffer.from(await picture(640, 480, 'image/jpeg', false), 'base64')],
+        ['IMG_0002.png', Buffer.from(await picture(400, 300, 'image/png', false), 'base64')],
+        ['IMG_0003.jpg', Buffer.from(await picture(1600, 1200, 'image/jpeg', true), 'base64')],
+        ['notes.jpg', Buffer.from('CANARY-photo this is text, not a photo\n'.repeat(50))],
+      ]
+      for (const [name, bytes] of inputs) writeFileSync(join(inputDir, name), bytes)
+      const large = inputs[2][1].length
+      if (large < 1024 * 1024) throw new Error(`the large test photo should take many parts, got ${large} bytes`)
+      const sha = (bytes) => createHash('sha256').update(bytes).digest('hex')
+
+      // The iPhone's picker, played by Chrome: the files land on the page's own input, which sends them.
+      const mark = host.output().length
+      const { root } = await cdp('DOM.getDocument', { depth: 0 })
+      const { nodeId } = await cdp('DOM.querySelector', { nodeId: root.nodeId, selector: '.photo-pick input' })
+      await cdp('DOM.setFileInputFiles', { nodeId, files: inputs.map(([name]) => join(inputDir, name)) })
+      await until("document.querySelectorAll('.photo-tile').length === 4", 'four photos in the list')
+      // The touchpad keeps moving the pointer while the large photo is on its way.
+      const pad = await center('.touchpad')
+      await touch('touchStart', [[pad.x, pad.y]])
+      for (let i = 1; i <= 20; i++) {
+        await touch('touchMove', [[pad.x + i * 4, pad.y + (i % 2)]])
+        await sleep(16)
+      }
+      await touch('touchEnd', [])
+      await until(`${status}.includes('3 photos are on your PC, shown in their folder.')`, 'three photos saved and shown on the PC', 30000)
+      const problem = await evaluate(status)
+      if (!problem.includes('that one is none of them')) throw new Error(`the text file should be refused as not a photo: ${problem}`)
+      await host.waitFor(() => host.output().slice(mark).includes('[dry-run] would show 3 photo(s) in their folder'), 'the PC showing the photos (dry run)')
+      await host.waitFor(() => /\[dry-run\] [1-9]\d* move\(s\)/.test(host.output().slice(mark)), 'pointer motion during the photos')
+      await host.waitFor(() => /Photos: .* sent 3 photos \([\d.]+ MB\); they're selected in /.test(host.output().slice(mark)), 'the Activity line for the send')
+
+      const saved = readdirSync(photosDir)
+      if (saved.length !== 3 || !saved.every((name) => /^Photo \d{4}-\d{2}-\d{2} \d{6}( \(\d+\))?\.(jpg|png)$/.test(name))) {
+        throw new Error(`the PC should keep three photos under names it chose, got ${JSON.stringify(saved)}`)
+      }
+      const savedHashes = new Set(saved.map((name) => sha(readFileSync(join(photosDir, name)))))
+      for (const [name, bytes] of inputs.slice(0, 3)) {
+        if (!savedHashes.has(sha(bytes))) throw new Error(`${name} didn't arrive byte for byte`)
+      }
+      await screenshot('10b-photos-sent.png')
+      await colorScheme('dark')
+      await screenshot('10c-photos-sent-dark.png')
+      await colorScheme('light')
+      pass(`three photos (one of ${Math.round(large / 1024)} KB) arrive byte for byte under names the PC chose, a text file named .jpg is refused by its bytes, the touchpad keeps working meanwhile, and the PC shows them in their folder`)
+
+      // Drag and drop: photos dragged from the Photos app onto Companion (played with Chrome's own drag events).
+      await clickInSheet('Done')
+      await until("document.querySelector('.transfer-sheet') === null", 'the Transfer panel to close')
+      const textOnly = await evaluate(`(() => {
+        const data = new DataTransfer()
+        data.setData('text/plain', 'just words')
+        document.querySelector('.touchpad').dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: data }))
+        return document.querySelector('.drop-overlay') !== null
+      })()`)
+      if (textOnly) throw new Error('dragging text over the app should not offer to send photos')
+      const dropMark = host.output().length
+      await evaluate(`(async () => {
+        const blob = await new Promise((resolve) => {
+          const canvas = document.createElement('canvas')
+          canvas.width = 320
+          canvas.height = 240
+          const g = canvas.getContext('2d')
+          g.fillStyle = '#1f9d55'
+          g.fillRect(0, 0, 320, 240)
+          canvas.toBlob(resolve, 'image/jpeg', 0.9)
+        })
+        window.__photoDrop = new DataTransfer()
+        window.__photoDrop.items.add(new File([blob], 'IMG_0004.jpg', { type: 'image/jpeg' }))
+        const pad = document.querySelector('.touchpad')
+        pad.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: window.__photoDrop }))
+        pad.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: window.__photoDrop }))
+      })()`)
+      await until("document.querySelector('.drop-overlay')?.textContent.includes('Drop to send to your PC')", 'the drop area while a photo is dragged over the app')
+      await screenshot('10d-photos-drag.png')
+      const taken = await evaluate(`(() => {
+        const drop = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: window.__photoDrop })
+        document.querySelector('.touchpad').dispatchEvent(drop)
+        return drop.defaultPrevented
+      })()`)
+      if (!taken) throw new Error('the app must take the drop, never let the browser open the photo')
+      await until("document.querySelector('.drop-overlay') === null && document.querySelector('.photo-grid') !== null", 'the Photos tab after the drop')
+      await until(`${status}.includes('The photo is on your PC, and open there now.')`, 'the dropped photo saved and opened on the PC')
+      await host.waitFor(() => host.output().slice(dropMark).includes('[dry-run] would open the photo in its app'), 'the PC opening the photo (dry run)')
+      if (readdirSync(photosDir).length !== 4) throw new Error('the dropped photo should be saved beside the others')
+      await screenshot('10e-photos-dropped.png')
+      // The dot the Transfer button shows while photos go and its panel is closed (only its look: the state is unit-tested).
+      await clickInSheet('Done')
+      await evaluate("document.querySelector('.transfer-toggle').setAttribute('data-busy', 'true')")
+      await screenshot('10f-photos-sending-dot.png')
+      await evaluate("document.querySelector('.transfer-toggle').removeAttribute('data-busy')")
+      pass('a photo dropped on the app opens the Transfer panel on Photos, is saved, and opens on the PC; dragged text shows no drop area')
+
+      const output = host.output()
+      if (output.includes('CANARY-photo') || output.includes('IMG_000') || output.includes(inputDir)) throw new Error('a photo name, path or content appeared in the host output')
+      pass('no photo name, path or content appeared in the host output')
+    }
   }
 
   step('Actions from touchpad mode (M1.3)')

@@ -18,7 +18,9 @@ internal sealed record HostCommandLine(
     string? KeyboardLab = null,
     bool NoDnsUpdate = false,
     bool LocalHttps = false,
-    bool ScreenPreview = false)
+    bool ScreenPreview = false,
+    string? PhotosDirectory = null,
+    bool NoPhotos = false)
 {
     public const string Usage = """
         Usage: Companion.Host (--tls-cert <file> --tls-key <file> | --local-https | --insecure-dev-http) [options]
@@ -47,6 +49,10 @@ internal sealed record HostCommandLine(
           --screen-preview     Console host: allow Screen Preview (M2.1) for this run, which Companion.exe
                                leaves to its own switch in Settings. Needs HTTPS; with --dry-run the
                                phone sees a test pattern, never this PC's screen.
+          --photos-dir <dir>   Where photos from paired iPhones are saved (M2.3; default: <state-dir>\Photos
+                               with --state-dir, else Pictures\Companion). Needs HTTPS. With --dry-run
+                               they are saved, but nothing opens on this PC.
+          --no-photos          Don't take photos from phones in this run.
           -h, --help           Show this help.
         """;
 
@@ -62,12 +68,20 @@ internal sealed record HostCommandLine(
         ? Path.GetFullPath(dir)
         : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Companion");
 
+    /// <summary>
+    /// M2.3: where photos go: <c>--photos-dir</c>; with <c>--state-dir</c> (a test copy, a check) a folder inside it, so a
+    /// test run never writes into the owner's Pictures; else <c>Pictures\Companion</c>.
+    /// </summary>
+    public string ResolvedPhotosDirectory => PhotosDirectory is { } photos
+        ? Path.GetFullPath(photos)
+        : StateDirectory is not null ? Path.Combine(ResolvedStateDirectory, "Photos") : Companion.Core.Photos.PhotoSettings.DefaultFolder;
+
     public static bool TryParse(IReadOnlyList<string> args, out HostCommandLine result, out string? error)
     {
-        bool insecure = false, dryRun = false, help = false, diagnostics = false, noDnsUpdate = false, localHttps = false, screenPreview = false;
+        bool insecure = false, dryRun = false, help = false, diagnostics = false, noDnsUpdate = false, localHttps = false, screenPreview = false, noPhotos = false;
         IPAddress? address = null;
         var port = CompanionServerOptions.DefaultPort;
-        string? webRoot = null, tlsCertificate = null, tlsKey = null, stateDirectory = null, keyboardLab = null;
+        string? webRoot = null, tlsCertificate = null, tlsKey = null, stateDirectory = null, keyboardLab = null, photosDirectory = null;
         result = new HostCommandLine(false, false, false, null, port, null);
         error = null;
 
@@ -92,6 +106,18 @@ internal sealed record HostCommandLine(
                     break;
                 case "--screen-preview":
                     screenPreview = true;
+                    break;
+                case "--no-photos":
+                    noPhotos = true;
+                    break;
+                case "--photos-dir":
+                    if (!TryTakeValue(args, ref i, out var photosText))
+                    {
+                        error = "--photos-dir needs a directory for the photos";
+                        return false;
+                    }
+
+                    photosDirectory = photosText;
                     break;
                 case "-h" or "--help" or "/?":
                     help = true;
@@ -184,7 +210,7 @@ internal sealed record HostCommandLine(
             return false;
         }
 
-        result = new HostCommandLine(insecure, dryRun, help, address, port, webRoot, diagnostics, tlsCertificate, tlsKey, stateDirectory, keyboardLab, noDnsUpdate, localHttps, screenPreview);
+        result = new HostCommandLine(insecure, dryRun, help, address, port, webRoot, diagnostics, tlsCertificate, tlsKey, stateDirectory, keyboardLab, noDnsUpdate, localHttps, screenPreview, photosDirectory, noPhotos);
         return true;
     }
 

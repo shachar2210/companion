@@ -7,6 +7,7 @@ using Companion.Core.Context;
 using Companion.Core.Input;
 using Companion.Core.Keyboard;
 using Companion.Core.Pairing;
+using Companion.Core.Photos;
 using Companion.Core.Protocol;
 using Companion.Core.Transfers;
 
@@ -18,9 +19,10 @@ namespace Companion.Host;
 /// (awaiting approval) -> active -> closing.
 /// Whatever ends the connection (close, error, idle timeout, replacement, revocation, shutdown),
 /// the input lease is disposed, which releases every button this session pressed, and any transfer
-/// is abandoned before it can reach the clipboard or the keyboard, and Screen Preview (M2.1) stops.
+/// is abandoned before it can reach the clipboard or the keyboard, Screen Preview (M2.1) stops, and a photo still
+/// arriving (M2.3) is dropped.
 /// </summary>
-public sealed class ControlConnection : ITransferChannel, IScreenChannel
+public sealed class ControlConnection : ITransferChannel, IScreenChannel, IPhotoChannel
 {
     private static readonly HostMessageJsonContext Json = HostMessageJsonContext.Default;
 
@@ -45,6 +47,7 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel
     private readonly AppContextMonitor? _apps;
     private readonly SemaphoreSlim _contextLock = new(1, 1);
     private readonly ScreenPreviewSession? _screen;
+    private readonly PhotoSession? _photos;
     private readonly byte[] _discard = new byte[1024];
 
     // The receive buffer: 1 KB until the session is active, then 32 KB (see ReceiveMessageAsync).
@@ -84,7 +87,8 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel
         Action? textInjecting = null,
         KeyboardLabArchive? lab = null,
         AppContextMonitor? apps = null,
-        ScreenPreviewService? screen = null)
+        ScreenPreviewService? screen = null,
+        PhotoService? photos = null)
     {
         _socket = socket;
         RemoteAddress = remoteAddress;
@@ -102,6 +106,7 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel
         _apps = apps;
         _transfers = new TransferSession(clipboard, time, this, () => Device?.Name, transferReport, textInjecting, lab);
         _screen = screen is null ? null : new ScreenPreviewSession(screen, this, () => Device?.Name);
+        _photos = photos is null ? null : new PhotoSession(photos, this, () => Device?.Name);
     }
 
     private enum Phase
@@ -154,7 +159,13 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel
                         RequestClose((int)WebSocketCloseStatus.MessageTooBig, "message too large");
                         continue;
                     case FrameKind.Binary:
-                        RequestClose((int)WebSocketCloseStatus.InvalidMessageType, "text messages only");
+                        if (!IsClosing)
+                        {
+                            TrackGap(receivedAt);
+                            _receiveDeadline.CancelAfter(_options.IdleTimeout);
+                            await HandleBinaryAsync(_frame.AsMemory(0, length));
+                        }
+
                         continue;
                 }
 
@@ -209,6 +220,7 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel
         EndReason = reason;
         _transfers.Abort();
         _screen?.Abort();
+        _photos?.Abort();
         lease?.Dispose();
         attempt?.Cancel();
         _ = SendCloseAsync((WebSocketCloseStatus)closeCode, reason);
@@ -332,13 +344,54 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel
             case (Phase.Active, LiveKeyMessage):
                 _screen!.OnLiveKey();
                 break;
+            case (Phase.Active, PhotoOfferMessage or PhotoCancelMessage or PhotoEndMessage) when _photos is null:
+                // Never granted without a place for photos; a backstop only.
+                RequestClose(CloseCodes.FeatureUnavailable, "this feature is not available on this connection");
+                return;
+            case (Phase.Active, PhotoOfferMessage offer):
+                await _photos!.OnOfferAsync(offer); // Returns at once: the folder is checked on a worker, then accepted.
+                break;
+            case (Phase.Active, PhotoCancelMessage cancel):
+                await _photos!.OnCancelAsync(cancel);
+                break;
+            case (Phase.Active, PhotoEndMessage end):
+                await _photos!.OnEndAsync(end); // Returns at once: the photos are shown on a worker, then done is sent.
+                break;
             default:
                 RequestClose(CloseCodes.ProtocolError, "unexpected message in this state");
                 return;
         }
 
-        // Any message from an active session (pings arrive every 2 s) also expires stalled transfers.
+        // Any message from an active session (pings arrive every 2 s) also expires stalled transfers and photos.
         await _transfers.CheckTimeoutsAsync();
+        if (_photos is not null)
+        {
+            await _photos.CheckTimeoutsAsync();
+        }
+    }
+
+    /// <summary>
+    /// A binary message from the phone. Since M2.3 the parts of a photo the PC accepted are the only ones it takes (and
+    /// a few the phone sent before it heard the PC stopped that photo); any other binary message still closes the session.
+    /// </summary>
+    private async Task HandleBinaryAsync(ReadOnlyMemory<byte> data)
+    {
+        bool photos;
+        lock (_gate)
+        {
+            photos = _phase == Phase.Active && _features.Contains(Feature.Photos);
+        }
+
+        var outcome = photos && _photos is not null ? await _photos.OnBinaryAsync(data) : PhotoBinary.Unexpected;
+        switch (outcome)
+        {
+            case PhotoBinary.Unexpected:
+                RequestClose((int)WebSocketCloseStatus.InvalidMessageType, "binary messages only for an accepted photo");
+                break;
+            case PhotoBinary.Overflow:
+                RequestClose(CloseCodes.ProtocolError, "a photo part was empty, too large, or beyond the size offered");
+                break;
+        }
     }
 
     InputLease? ITransferChannel.Lease
@@ -377,6 +430,16 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel
     Task IScreenChannel.SendLiveFrameAsync(LiveFrameMessage frame) => SendAsync(frame, Json.LiveFrameMessage);
 
     Task IScreenChannel.SendLiveStatsAsync(LiveStatsMessage stats) => SendAsync(stats, Json.LiveStatsMessage);
+
+    Task IPhotoChannel.SendStateAsync(PhotoStateMessage state) => SendAsync(state, Json.PhotoStateMessage);
+
+    Task IPhotoChannel.SendAcceptAsync(PhotoAcceptMessage accept) => SendAsync(accept, Json.PhotoAcceptMessage);
+
+    Task IPhotoChannel.SendAckAsync(PhotoAckMessage ack) => SendAsync(ack, Json.PhotoAckMessage);
+
+    Task IPhotoChannel.SendResultAsync(PhotoResultMessage result) => SendAsync(result, Json.PhotoResultMessage);
+
+    Task IPhotoChannel.SendDoneAsync(PhotoDoneMessage done) => SendAsync(done, Json.PhotoDoneMessage);
 
     /// <summary>
     /// Applies input in arrival order on the receive loop, keyboard included, so keys, text and clicks
@@ -719,6 +782,12 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel
 
             await PushContextAsync();
         }
+
+        if (_features.Contains(Feature.Photos) && _photos is not null)
+        {
+            // M2.3: whether the owner lets the PC take photos, now and whenever that changes.
+            await _photos.StartAsync();
+        }
     }
 
     /// <summary>
@@ -790,6 +859,7 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel
 
         _transfers.Abort();
         _screen?.Abort();
+        _photos?.Abort();
         lease?.Dispose();
         attempt?.Cancel();
         _sessions.Untrack(this);
@@ -837,7 +907,7 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel
                     return (FrameKind.TooLarge, 0);
                 }
 
-                return result.MessageType == WebSocketMessageType.Binary ? (FrameKind.Binary, 0) : (FrameKind.Text, count);
+                return result.MessageType == WebSocketMessageType.Binary ? (FrameKind.Binary, count) : (FrameKind.Text, count);
             }
         }
     }

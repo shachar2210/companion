@@ -4,7 +4,7 @@ Turn your iPhone into a touchpad and keyboard for your Windows PC, over your own
 install and no cloud service in between: the iPhone opens Companion in Safari, or from its Home Screen, and talks
 straight to the PC on your home network.
 
-> **Status: early Alpha (0.1.0-alpha.5).** It works day to day on the developer's PC, iPhone and iPad. It has not yet
+> **Status: early Alpha (0.1.0-alpha.6).** It works day to day on the developer's PC, iPhone and iPad. It has not yet
 > been set up on a second PC. Expect rough edges; [known limits](#known-limits) and the
 > [release notes](docs/release-notes.md) say what has and hasn't been verified.
 
@@ -29,6 +29,9 @@ emulation), not from an iPhone.*
   (Esc, Tab, arrows, F-keys), shortcuts, and Ctrl, Alt, Shift or Win for the next key.
 - **Text transfer, both ways:** Get from PC, Copy to PC, Paste on PC, Type on PC. Only when you tap: nothing watches
   the clipboard.
+- **Photos to the PC:** choose photos on the iPhone (Transfer › Photos), or drag them from the Photos app onto
+  Companion: the PC saves them in Pictures › Companion and opens them (several: their folder, selected), or only saves
+  them, as you choose on the PC. JPEG, PNG, HEIC, GIF and WebP, checked by their content.
 - **Actions for the app in front:** the phone shows shortcuts for VS Code, Chrome or Ableton Live when that app is in
   front on the PC, and you can customize them.
 - **Screen Preview (off until you turn it on, on the PC):** see the PC's screen on the phone as sharp pictures, Auto
@@ -50,7 +53,7 @@ emulation), not from an iPhone.*
 iPhone (Safari or the Home Screen app)
         │  HTTPS page + one secure WebSocket, on your Wi-Fi only
         ▼                                         ▲ Screen Preview: pictures (JPEG) or Live (H.264)
-Companion.exe on the PC  ──►  Windows mouse, keyboard and clipboard
+Companion.exe on the PC  ──►  Windows mouse, keyboard and clipboard; photos into Pictures › Companion
 ```
 
 - **The PC serves the phone app itself,** on your home network. Nothing is relayed through the internet, and no port

@@ -13,14 +13,17 @@ class FakeSocket implements SocketLike {
   bufferedAmount = 0
   closedWith: number | null = null
   readonly sent: Record<string, unknown>[] = []
+  /** Binary messages (M2.3: a photo's parts). */
+  readonly binary: Uint8Array[] = []
   private readonly events: SocketEvents
 
   constructor(events: SocketEvents) {
     this.events = events
   }
 
-  send(data: string): void {
-    this.sent.push(JSON.parse(data) as Record<string, unknown>)
+  send(data: string | Uint8Array<ArrayBuffer>): void {
+    if (typeof data === 'string') this.sent.push(JSON.parse(data) as Record<string, unknown>)
+    else this.binary.push(new Uint8Array(data))
   }
 
   close(code = 1000): void {
@@ -682,7 +685,10 @@ describe('input path', () => {
     t.connection.start(TOKEN)
     t.socket().open()
     t.socket().receive({ type: 'pair.approved', deviceId: CREDENTIAL.deviceId, secret: CREDENTIAL.secret })
-    t.socket().receive({ type: 'session.ready', sessionId: 's1', hostName: 'PC', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000, secure: true, features: ['clipboard', 'keyboard', 'screen'] })
+    t.socket().receive({ type: 'session.ready', sessionId: 's1', hostName: 'PC', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000, secure: true, features: ['clipboard', 'keyboard', 'screen', 'photos'] })
+    // Photos (M2.3): one offered and cancelled (the send then ends).
+    t.connection.photos.choose([{ name: 'a.jpg', size: 10, type: 'image/jpeg', slice: () => ({ arrayBuffer: () => Promise.resolve(new ArrayBuffer(10)) }) }])
+    t.connection.photos.cancel()
     t.connection.move(1, 1)
     t.connection.scroll(0, 10)
     t.runFrames()
@@ -1060,5 +1066,76 @@ describe('Screen Preview on the session (M2.1)', () => {
     t.socket().receive({ type: 'screen.state', enabled: true, displays: DISPLAYS })
     expect(t.socket().sent.filter((m) => m.type === 'screen.capture')).toHaveLength(1)
     expect(t.connection.screen.getSnapshot()).toMatchObject({ auto: false, problem: null, loading: true })
+  })
+})
+
+describe('photos on the session (M2.3)', () => {
+  function photosReady(features = ['clipboard', 'keyboard', 'photos']) {
+    const t = setup({ paired: true })
+    t.connection.start()
+    t.socket().open()
+    t.socket().receive({ type: 'session.ready', sessionId: 's1', hostName: 'PC', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000, secure: true, features })
+    t.socket().sent.length = 0
+    return t
+  }
+
+  const file = (size: number) => ({
+    name: 'IMG_0001.jpeg',
+    size,
+    type: 'image/jpeg',
+    slice: (start: number, end: number) => ({ arrayBuffer: () => Promise.resolve(new Uint8Array(Math.min(end, size) - start).fill(9).buffer) }),
+  })
+
+  const settle = async () => {
+    for (let i = 0; i < 5; i++) await Promise.resolve()
+  }
+
+  it('offers a photo, sends its bytes as binary messages on the same socket once accepted, and ends the send', async () => {
+    const t = photosReady()
+    t.socket().receive({ type: 'photo.state', enabled: true })
+    expect(t.connection.photos.getSnapshot()).toMatchObject({ available: true, enabled: true })
+
+    t.connection.photos.choose([file(40_000)])
+    expect(t.socket().sent).toEqual([{ v: 1, type: 'photo.offer', id: 1, batch: 1, bytes: 40_000 }])
+    expect(t.socket().binary).toEqual([])
+
+    t.socket().receive({ type: 'photo.accept', id: 1 })
+    await settle()
+    expect(t.socket().binary.map((b) => b.length)).toEqual([32768, 40_000 - 32768])
+    t.socket().receive({ type: 'photo.ack', id: 1, part: 0 })
+    t.socket().receive({ type: 'photo.ack', id: 1, part: 1 })
+    t.socket().receive({ type: 'photo.result', id: 1, ok: true, format: 'jpeg' })
+    expect(t.socket().types()).toEqual(['photo.offer', 'photo.end'])
+    t.socket().receive({ type: 'photo.done', batch: 1, saved: 1, shown: 'opened' })
+    expect(t.connection.photos.getSnapshot().send).toMatchObject({ kind: 'done', saved: 1, shown: 'opened' })
+    expect(t.status().kind).toBe('ready')
+  })
+
+  it('without the photos feature, photo messages are ignored and nothing goes out', () => {
+    const t = photosReady(['clipboard', 'keyboard'])
+    t.socket().receive({ type: 'photo.state', enabled: true })
+    t.socket().receive({ type: 'photo.accept', id: 1 })
+    expect(t.connection.photos.getSnapshot()).toMatchObject({ available: false, enabled: null })
+
+    t.connection.photos.choose([file(1000)])
+    expect(t.socket().sent).toEqual([])
+    expect(t.connection.photos.getSnapshot().items[0]).toMatchObject({ status: 'failed', error: 'not_available' })
+    expect(t.status().kind).toBe('ready')
+  })
+
+  it('a photo on its way when the connection drops goes again, whole, on the next session', async () => {
+    const t = photosReady()
+    t.connection.photos.choose([file(100_000)])
+    t.socket().receive({ type: 'photo.accept', id: 1 })
+    await settle()
+    const old = t.socket()
+    old.serverClose(1006)
+    expect(t.connection.photos.getSnapshot().items[0]!.status).toBe('waiting')
+
+    vi.advanceTimersByTime(1000)
+    t.socket().open()
+    t.socket().receive({ type: 'session.ready', sessionId: 's2', hostName: 'PC', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000, secure: true, features: ['photos'] })
+    expect(t.socket()).not.toBe(old)
+    expect(t.socket().sent.filter((m) => m.type === 'photo.offer')).toEqual([{ v: 1, type: 'photo.offer', id: 2, batch: 2, bytes: 100_000 }])
   })
 })

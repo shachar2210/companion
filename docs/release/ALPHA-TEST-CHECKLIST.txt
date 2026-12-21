@@ -118,6 +118,18 @@ If either fails, that's exactly what we need to hear.
 [ ] The share button: save a screenshot to Photos.
 [ ] (YOU) Untick Screen Preview on the PC: the iPhone stops at once and says why.
 
+9C. PHOTOS TO THE PC
+[ ] On the iPhone: Transfer > Photos > Choose photos > Photo Library, pick one photo.
+    It opens on the PC by itself. Note the file's extension (.jpg or .heic) in
+    Pictures > Companion, and whether the photo's window came to the front.
+[ ] Pick 3 to 5 photos at once: their folder opens on the PC, with them selected.
+[ ] Drag and drop: in the Photos app, hold a photo until it lifts; with another finger
+    go to the Home Screen and open Companion; let go over Companion. "Drop to send to
+    your PC" shows, and the photo arrives. Note it if nothing shows.
+[ ] (YOU) On the PC: Settings > Photos > "Only save them", send a photo: nothing opens,
+    a notification says where it is. Untick "Let paired iPhones send photos": the
+    iPhone says photos are off.
+
 10. RECONNECTING AND RESTARTING
 [ ] Close the Home Screen app completely and open it again: it reconnects without
     pairing again.

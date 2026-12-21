@@ -537,8 +537,11 @@ public sealed class TransferTests : IDisposable
         Assert.Equal(text, _clipboard.Text);
     }
 
+    // The product's own 7 s of silence rather than the harness's 3 s: no test here waits for the idle timeout, and a
+    // large transfer on a machine busy with the rest of the suite was closed for a stall of the test machine, not of the
+    // host (the intermittent failure noted in the M2.0 and M2.3 reports).
     private Task<HostHarness> StartAsync(CapturingLoggerProvider? logger = null) =>
-        HostHarness.StartAsync(o => o with { Tls = _tls, Clipboard = _clipboard }, logger);
+        HostHarness.StartAsync(o => o with { Tls = _tls, Clipboard = _clipboard, IdleTimeout = TimeSpan.FromSeconds(7) }, logger);
 
     private static async Task AssertStillConnected(PhoneClient phone)
     {

@@ -2,7 +2,7 @@ using Companion.Core.RateLimiting;
 
 namespace Companion.Core.Protocol;
 
-/// <summary>Optional capabilities a session may be granted. Wire names: <c>keyboard</c>, <c>clipboard</c>, <c>context</c>, <c>screen</c>.</summary>
+/// <summary>Optional capabilities a session may be granted. Wire names: <c>keyboard</c>, <c>clipboard</c>, <c>context</c>, <c>screen</c>, <c>photos</c>.</summary>
 public enum Feature
 {
     Keyboard,
@@ -20,6 +20,12 @@ public enum Feature
     /// every capture.
     /// </summary>
     Screen,
+
+    /// <summary>
+    /// M2.3: photos from the phone, saved on the PC. Offered only by hosts that keep received photos; on top of the
+    /// feature, the owner's switch on the PC (<see cref="Companion.Core.Photos.PhotoAccess"/>) decides every photo.
+    /// </summary>
+    Photos,
 }
 
 /// <summary>
@@ -40,6 +46,12 @@ public enum MessageBudget
 
     /// <summary>M2.2: Live video's acknowledgements, one per decoded frame.</summary>
     Live,
+
+    /// <summary>
+    /// M2.3: photo offers, cancels and the end of a send. A photo's binary parts draw nothing from it: they are bounded by
+    /// the size the PC accepted, and acknowledged one by one.
+    /// </summary>
+    Photo,
 }
 
 /// <summary>How the host treats one client message type.</summary>
@@ -72,6 +84,12 @@ public sealed record RateBudgets(BudgetSpec Motion, BudgetSpec Control, BudgetSp
 
     /// <summary>M2.2: one <c>live.ack</c> per decoded frame, at most 30 a second; twice that with room for a burst.</summary>
     public BudgetSpec Live { get; init; } = new(90, 60);
+
+    /// <summary>
+    /// M2.3: one <c>photo.offer</c> per photo and one <c>photo.end</c> per send (at most 50 photos), each photo only after
+    /// the previous one's answer: a whole send fits the burst, and small photos on a fast network stay well inside the rate.
+    /// </summary>
+    public BudgetSpec Photo { get; init; } = new(64, 32);
 }
 
 /// <summary>
@@ -88,6 +106,7 @@ public static class MessagePolicy
     private static readonly MessageRule KeyboardInput = new(MessageBudget.Keyboard, ProtocolConstants.DefaultMessageBytes, Feature.Keyboard);
     private static readonly MessageRule ScreenRequest = new(MessageBudget.Screen, ProtocolConstants.DefaultMessageBytes, Feature.Screen);
     private static readonly MessageRule LiveAck = new(MessageBudget.Live, ProtocolConstants.DefaultMessageBytes, Feature.Screen);
+    private static readonly MessageRule PhotoRequest = new(MessageBudget.Photo, ProtocolConstants.DefaultMessageBytes, Feature.Photos);
 
     /// <summary>Rules by wire type name.</summary>
     public static IReadOnlyDictionary<string, MessageRule> ByType { get; } = new Dictionary<string, MessageRule>(StringComparer.Ordinal)
@@ -117,6 +136,9 @@ public static class MessagePolicy
         ["live.stop"] = ScreenRequest,
         ["live.key"] = ScreenRequest,
         ["live.ack"] = LiveAck,
+        ["photo.offer"] = PhotoRequest,
+        ["photo.cancel"] = PhotoRequest,
+        ["photo.end"] = PhotoRequest,
     };
 
     public static string TypeOf(ClientMessage message) => message switch
@@ -146,6 +168,9 @@ public static class MessagePolicy
         LiveStopMessage => "live.stop",
         LiveAckMessage => "live.ack",
         LiveKeyMessage => "live.key",
+        PhotoOfferMessage => "photo.offer",
+        PhotoCancelMessage => "photo.cancel",
+        PhotoEndMessage => "photo.end",
         _ => throw new ArgumentOutOfRangeException(nameof(message), message.GetType().Name, "No rule for this message type."),
     };
 
@@ -187,6 +212,7 @@ public sealed class MessageGate(RateBudgets budgets, TimeProvider time)
     private readonly TokenBucket _transfer = Bucket(budgets.Transfer, time);
     private readonly TokenBucket _screen = Bucket(budgets.Screen, time);
     private readonly TokenBucket _live = Bucket(budgets.Live, time);
+    private readonly TokenBucket _photo = Bucket(budgets.Photo, time);
 
     public Admission Admit(ClientMessage message, int sizeBytes, IReadOnlySet<Feature> granted)
     {
@@ -218,6 +244,7 @@ public sealed class MessageGate(RateBudgets budgets, TimeProvider time)
             MessageBudget.Keyboard => _keyboard,
             MessageBudget.Screen => _screen,
             MessageBudget.Live => _live,
+            MessageBudget.Photo => _photo,
             _ => _transfer,
         };
         if (bucket.TryTake())

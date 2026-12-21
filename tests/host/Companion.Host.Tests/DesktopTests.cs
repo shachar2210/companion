@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.NetworkInformation;
 using Companion.Core.Networking;
 using Companion.Core.Pairing;
+using Companion.Core.Photos;
 using Companion.Desktop;
 using Companion.Windows.Networking;
 using Microsoft.Win32;
@@ -188,6 +189,29 @@ public sealed class DesktopSettingsTests : IDisposable
         Assert.Null((older with { ScreenPreview = true }).Save(_dir));
         Assert.True(DesktopSettings.Load(_dir, out _).ScreenPreview);
         Assert.True(DesktopSettings.Load(_dir, out _).UsesManagedHttps); // Nothing else changed.
+    }
+
+    [Fact]
+    public void Photos_are_on_by_default_in_the_default_folder_and_the_owners_choices_come_back()
+    {
+        var defaultFolder = Path.Combine(_dir, "Photos");
+        var fresh = DesktopSettings.Load(_dir, out _);
+        Assert.Null(fresh.Photos);
+        Assert.Equal(new PhotoSettings(true, defaultFolder, PhotoAfterReceive.Open), DesktopPhotos.ToSettings(fresh.Photos, defaultFolder));
+
+        // The owner's choices, saved: the default folder is kept as "no folder", so it follows Windows when Pictures moves.
+        var chosen = new PhotoSettings(false, defaultFolder, PhotoAfterReceive.Save);
+        Assert.Null((fresh with { Photos = DesktopPhotos.From(chosen, defaultFolder) }).Save(_dir));
+        var json = File.ReadAllText(Path.Combine(_dir, DesktopSettings.FileName));
+        Assert.DoesNotContain("folder\": \"", json, StringComparison.Ordinal);
+        Assert.Equal(chosen, DesktopPhotos.ToSettings(DesktopSettings.Load(_dir, out _).Photos, defaultFolder));
+
+        var elsewhere = new PhotoSettings(true, @"D:\iPhone photos", PhotoAfterReceive.ShowInFolder);
+        Assert.Null((fresh with { Photos = DesktopPhotos.From(elsewhere, defaultFolder) }).Save(_dir));
+        Assert.Equal(elsewhere, DesktopPhotos.ToSettings(DesktopSettings.Load(_dir, out _).Photos, defaultFolder));
+
+        // A folder that isn't a full path, or an unknown choice, falls back to the defaults.
+        Assert.Equal(new PhotoSettings(true, defaultFolder, PhotoAfterReceive.Open), DesktopPhotos.ToSettings(new DesktopPhotos(true, @"relative\photos", "teleport"), defaultFolder));
     }
 
     [Theory]

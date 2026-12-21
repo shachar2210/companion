@@ -1,11 +1,13 @@
 using System.Globalization;
 using System.Windows.Forms;
+using Companion.Core.Photos;
 using Companion.Host;
 
 namespace Companion.Desktop;
 
 /// <summary>
-/// Settings (M1.7; simplified in M1.9): General, Connection, Network and Advanced. Each section says in one line
+/// Settings (M1.7; simplified in M1.9; Screen Preview M2.1, Photos M2.3): General, Screen Preview, Photos, Connection, Network
+/// and Advanced. Each section says in one line
 /// whether all is well. Details, paths and certificate data appear only when the owner asks for them, or by
 /// themselves when something needs the owner.
 /// </summary>
@@ -26,6 +28,14 @@ internal sealed class SettingsPage : Page
     // Screen Preview (M2.1)
     private readonly CheckBox _screenPreview = new() { Text = "Let paired iPhones see this PC's screen", AutoSize = true, Font = Theme.Body, ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 6) };
     private readonly DotLabel _screenNote = new() { Font = Theme.Small, ForeColor = Theme.Muted };
+
+    // Photos (M2.3)
+    private readonly CheckBox _photos = new() { Text = PhotoSettingsWords.Switch, AutoSize = true, Font = Theme.Body, ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 6) };
+    private readonly RadioButton _photoOpen = Choice(PhotoSettingsWords.Open);
+    private readonly RadioButton _photoShow = Choice(PhotoSettingsWords.ShowInFolder);
+    private readonly RadioButton _photoSave = Choice(PhotoSettingsWords.Save);
+    private readonly Label _photoFolder = Ui.Text();
+    private readonly DotLabel _photoNote = new() { Font = Theme.Small, ForeColor = Theme.Muted, Margin = new Padding(0, 6, 0, 0) };
 
     // Connection
     private readonly DotLabel _connection = new() { Font = Theme.Strong, Margin = new Padding(0, 0, 0, 4) };
@@ -78,6 +88,40 @@ internal sealed class SettingsPage : Page
         };
         Add(Section("Screen Preview", _screenPreview, _screenNote));
 
+        _photos.CheckedChanged += (_, _) =>
+        {
+            if (!_updating)
+            {
+                _host.SetPhotos(_host.Photos with { Enabled = _photos.Checked });
+            }
+        };
+        foreach (var (choice, after) in new[] { (_photoOpen, PhotoAfterReceive.Open), (_photoShow, PhotoAfterReceive.ShowInFolder), (_photoSave, PhotoAfterReceive.Save) })
+        {
+            choice.CheckedChanged += (_, _) =>
+            {
+                if (!_updating && choice.Checked)
+                {
+                    _host.SetPhotos(_host.Photos with { After = after });
+                }
+            };
+        }
+
+        var changeFolder = new FlatButton("Change folder…");
+        changeFolder.Click += (_, _) =>
+        {
+            if (_host.ChoosePhotoFolder(_owner) is { Length: > 0 } problem)
+            {
+                _dialogs.Inform("Photos", problem);
+            }
+
+            Refresh(_host);
+        };
+        var openFolder = new FlatButton("Open folder");
+        openFolder.Click += (_, _) => _host.OpenPhotoFolder();
+        var afterHeading = Ui.Text(PhotoSettingsWords.AfterHeading, Theme.Strong);
+        afterHeading.Margin = new Padding(0, 6, 0, 2);
+        Add(Section(PhotoSettingsWords.Heading, _photos, afterHeading, Ui.Stack(_photoOpen, _photoShow, _photoSave), _photoFolder, Ui.Row(changeFolder, openFolder), _photoNote));
+
         var manage = new FlatButton("Manage connection…");
         manage.Click += (_, _) => _navigator.Navigate(PageKind.Connection);
         _renew.Click += async (_, _) =>
@@ -127,6 +171,15 @@ internal sealed class SettingsPage : Page
         Add(Section("Advanced", _version, Ui.Row(restart, data, _technicalToggle), _technical));
     }
 
+    private static RadioButton Choice(string text) => new()
+    {
+        Text = text,
+        AutoSize = true,
+        Font = Theme.Body,
+        ForeColor = Theme.Text,
+        Margin = new Padding(0, 0, 0, 4),
+    };
+
     private static Card Section(string title, params Control[] children)
     {
         var heading = Ui.Text(title, Theme.Heading);
@@ -141,6 +194,11 @@ internal sealed class SettingsPage : Page
         _startWithWindows.Checked = host.StartupChangeable && host.Startup == StartupState.On;
         _startWithWindows.Enabled = host.StartupChangeable;
         _screenPreview.Checked = host.ScreenPreview;
+        var photos = host.Photos;
+        _photos.Checked = photos.Enabled;
+        _photoOpen.Checked = photos.After == PhotoAfterReceive.Open;
+        _photoShow.Checked = photos.After == PhotoAfterReceive.ShowInFolder;
+        _photoSave.Checked = photos.After == PhotoAfterReceive.Save;
         _updating = false;
         _startNote.Text = !host.StartupChangeable ? StartupLockedNote : host.Startup switch
         {
@@ -151,6 +209,10 @@ internal sealed class SettingsPage : Page
 
         // Screen Preview
         (_screenNote.Text, _screenNote.Tone) = ScreenPreviewWords.Describe(host.ScreenPreview, host.Status.ScreenViewer);
+
+        // Photos
+        _photoFolder.Text = PhotoSettingsWords.Folder(photos);
+        (_photoNote.Text, _photoNote.Tone) = PhotoSettingsWords.Describe(photos);
 
         // Connection: one line, the method, and only what needs attention; the rest on request.
         var summary = ConnectionPresenter.Summarize(host.Status, host.Connection, DateTimeOffset.UtcNow);

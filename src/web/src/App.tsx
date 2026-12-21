@@ -5,6 +5,7 @@ import { ButtonBar } from './components/ButtonBar'
 import { ConnectionPanel } from './components/ConnectionPanel'
 import { ContextRow } from './components/ContextRow'
 import { Dock, type PanelKind } from './components/Dock'
+import { DropOverlay } from './components/DropOverlay'
 import { KeyboardPanel } from './components/KeyboardPanel'
 import { RowSheet } from './components/RowSheet'
 import { ScreenPreview } from './components/ScreenPreview'
@@ -14,6 +15,7 @@ import { Touchpad, type TouchpadActions } from './components/Touchpad'
 import { TransferSheet, type TransferTab } from './components/TransferSheet'
 import type { HostConnection } from './connection'
 import { startFrameMonitor, type Diagnostics } from './diagnostics'
+import { filesOfDrop, isFileDrag } from './drop'
 import { KeyboardController, type KeyboardTimers } from './keyboardController'
 import { quickActions } from './keyboardUi'
 import { activeProfile, loadPrefs, profilePage, rememberVersion, savePrefs, versionFor, type WorkspacePrefs } from './profiles'
@@ -61,6 +63,8 @@ export function App({ connection, diagnostics, lab }: { connection: HostConnecti
   const [paletteOpen, setPaletteOpen] = useState(false)
   // Screen Preview (M2.1): over the whole app while open; the touchpad and panels stay as they were underneath.
   const [screenOpen, setScreenOpen] = useState(false)
+  // M2.3: photos dragged over the app (from the Photos app): the drop area shows until they land or leave.
+  const [dropping, setDropping] = useState(false)
   const screenOffered = snapshot.status.kind === 'ready' && snapshot.status.features.includes('screen')
   const keyboard = useMemo(() => new KeyboardController(connection, KEYBOARD_TIMERS), [connection])
 
@@ -219,6 +223,84 @@ export function App({ connection, diagnostics, lab }: { connection: HostConnecti
     setScreenOpen(false)
   }
 
+  // M2.3: photos dropped on the app are sent like chosen ones, and the Transfer panel's Photos tab shows them going.
+  // Kept in a ref so the window's listeners stay registered once, whatever the panels do.
+  const showPhotosRef = useRef<() => void>(() => undefined)
+  useEffect(() => {
+    showPhotosRef.current = () => {
+      if (dragLockedRef.current) changeDragLock(false)
+      if (screenOpen) {
+        connection.screen.close()
+        setScreenOpen(false)
+      }
+      if (panel === 'keyboard') leaveKeyboard()
+      // Whatever sheet was open, the photos on their way are what the owner wants to see now.
+      setSettingsOpen(false)
+      setRowSheet(null)
+      setTransferTab('photos')
+      setPanel('transfer')
+    }
+  })
+
+  useEffect(() => {
+    if (lab) return
+    let depth = 0
+    let watchdog: number | undefined
+    const reset = () => {
+      depth = 0
+      window.clearTimeout(watchdog)
+      setDropping(false)
+    }
+    // A drag that leaves without a dragleave (it happens on iOS) still lets go of the drop area.
+    const keepAlive = () => {
+      window.clearTimeout(watchdog)
+      watchdog = window.setTimeout(reset, 1500)
+    }
+    const enter = (event: DragEvent) => {
+      if (!isFileDrag(event.dataTransfer)) return
+      event.preventDefault()
+      depth += 1
+      keepAlive()
+      setDropping(true)
+    }
+    const over = (event: DragEvent) => {
+      if (!isFileDrag(event.dataTransfer)) return
+      event.preventDefault() // Without this the browser refuses the drop.
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
+      keepAlive()
+      setDropping(true)
+    }
+    const leave = (event: DragEvent) => {
+      if (!isFileDrag(event.dataTransfer)) return
+      depth = Math.max(0, depth - 1)
+      if (depth === 0) reset()
+    }
+    const drop = (event: DragEvent) => {
+      reset()
+      // Text dropped into a text field stays the browser's to handle; files are photos for the PC.
+      if (!isFileDrag(event.dataTransfer)) return
+      // Never let the browser open a dropped photo (or any file) in place of the app.
+      event.preventDefault()
+      const files = filesOfDrop(event.dataTransfer)
+      if (files.length === 0) return
+      connection.photos.choose(files)
+      showPhotosRef.current()
+    }
+    window.addEventListener('dragenter', enter)
+    window.addEventListener('dragover', over)
+    window.addEventListener('dragleave', leave)
+    window.addEventListener('drop', drop)
+    window.addEventListener('dragend', reset)
+    return () => {
+      window.clearTimeout(watchdog)
+      window.removeEventListener('dragenter', enter)
+      window.removeEventListener('dragover', over)
+      window.removeEventListener('dragleave', leave)
+      window.removeEventListener('drop', drop)
+      window.removeEventListener('dragend', reset)
+    }
+  }, [connection, lab])
+
   const changeSettings = (next: Settings) => {
     setSettings(next)
     saveSettings(next)
@@ -296,6 +378,7 @@ export function App({ connection, diagnostics, lab }: { connection: HostConnecti
         />
       )}
       {rowSheet && <RowSheet prefs={workspace} foreground={snapshot.foreground} focus={rowSheet.focus} onChange={changeWorkspace} onClose={() => setRowSheet(null)} />}
+      {dropping && <DropOverlay />}
     </div>
   )
 }

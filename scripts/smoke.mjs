@@ -48,6 +48,7 @@ async function connectPhone(url) {
   let seq = 0
   return {
     send: (message) => socket.send(JSON.stringify({ v: 1, ...message })),
+    sendBinary: (bytes) => socket.send(bytes),
     input: (message) => socket.send(JSON.stringify({ v: 1, ...message, seq: ++seq })),
     next: (timeoutMs = 8000) =>
       queue.length > 0
@@ -177,6 +178,22 @@ try {
   if (typedCode !== 4009) fail(`expected close 4009 for keyboard input, got ${typedCode}`)
   if (host.output().includes('CANARY') || host.output().includes('[dry-run] keyboard')) fail('refused keyboard input reached the host')
   pass('keyboard input over HTTP is refused with 4009 and nothing is typed (the dry run printed no keyboard line)')
+
+  step('Photos need HTTPS: the development transport never takes one (M2.3)')
+  const sender = await connectPhone(`ws://127.0.0.1:${port}/ws`)
+  sender.send({ type: 'auth.request', deviceId: approved.deviceId, secret: approved.secret })
+  if ((await sender.next()).type !== 'session.ready') fail('re-authentication failed')
+  sender.send({ type: 'photo.offer', id: 1, batch: 1, bytes: 1000 })
+  const offerCode = await sender.closed
+  if (offerCode !== 4009) fail(`expected close 4009 for a photo offer over HTTP, got ${offerCode}`)
+  const raw = await connectPhone(`ws://127.0.0.1:${port}/ws`)
+  raw.send({ type: 'auth.request', deviceId: approved.deviceId, secret: approved.secret })
+  if ((await raw.next()).type !== 'session.ready') fail('re-authentication failed')
+  raw.sendBinary(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]))
+  const binaryCode = await raw.closed
+  if (binaryCode !== 1003) fail(`expected close 1003 for a binary message without an accepted photo, got ${binaryCode}`)
+  if (host.output().includes('Photos:') || host.output().includes('[dry-run] would')) fail('a refused photo reached the host')
+  pass('a photo offer over HTTP is refused with 4009, a binary message without an accepted photo with 1003; nothing was saved or shown')
 
   step('Re-authentication and revocation')
   const again = await connectPhone(`ws://127.0.0.1:${port}/ws`)

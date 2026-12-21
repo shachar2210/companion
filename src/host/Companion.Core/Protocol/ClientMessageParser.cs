@@ -169,6 +169,10 @@ public static class ClientMessageParser
                 "live.stop" => new LiveStopMessage(),
                 "live.ack" => new LiveAckMessage(fields.Integer("seq", 1, int.MaxValue)),
                 "live.key" => new LiveKeyMessage(),
+                // M2.3: any positive size parses; one larger than the PC takes is answered (too_large), not a protocol error.
+                "photo.offer" => new PhotoOfferMessage(fields.Integer("id", 1, int.MaxValue), fields.Integer("batch", 1, int.MaxValue), fields.Integer("bytes", 1, int.MaxValue)),
+                "photo.cancel" => new PhotoCancelMessage(fields.Integer("id", 1, int.MaxValue)),
+                "photo.end" => new PhotoEndMessage(fields.Integer("batch", 1, int.MaxValue)),
                 _ => null,
             };
 

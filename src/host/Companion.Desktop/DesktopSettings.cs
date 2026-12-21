@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Companion.Core.Photos;
 using Companion.Host;
 
 namespace Companion.Desktop;
@@ -55,6 +56,12 @@ internal sealed record DesktopSettings
     /// Settings; no phone can change it. A test copy (<c>--state-dir</c>) keeps its own.
     /// </summary>
     public bool ScreenPreview { get; init; }
+
+    /// <summary>
+    /// M2.3: photos from paired iPhones. Absent: on, saved in <c>Pictures\Companion</c> (a test copy: its own folder), and
+    /// opened when they arrive. No phone can change it.
+    /// </summary>
+    public DesktopPhotos? Photos { get; init; }
 
     public const string ManagedHttps = "managed";
 
@@ -143,6 +150,40 @@ internal sealed record DesktopSettings
             return $"the settings couldn't be saved ({ex.GetType().Name})";
         }
     }
+}
+
+/// <summary>
+/// The owner's photo settings as <c>desktop.json</c> keeps them (M2.3). A null <see cref="Folder"/> is the default folder,
+/// so it follows Windows when Pictures moves; <see cref="After"/> is <c>open</c>, <c>folder</c> or <c>save</c>.
+/// </summary>
+internal sealed record DesktopPhotos(bool Enabled = true, string? Folder = null, string? After = null)
+{
+    public const string Open = "open";
+
+    public const string ShowInFolder = "folder";
+
+    public const string Save = "save";
+
+    /// <summary>The settings the host uses; a folder that isn't a full path falls back to <paramref name="defaultFolder"/>.</summary>
+    public static PhotoSettings ToSettings(DesktopPhotos? photos, string defaultFolder) => new(
+        photos?.Enabled ?? true,
+        photos?.Folder is { Length: > 0 } folder && Path.IsPathFullyQualified(folder) ? folder : defaultFolder,
+        photos?.After switch
+        {
+            ShowInFolder => PhotoAfterReceive.ShowInFolder,
+            Save => PhotoAfterReceive.Save,
+            _ => PhotoAfterReceive.Open,
+        });
+
+    public static DesktopPhotos From(PhotoSettings settings, string defaultFolder) => new(
+        settings.Enabled,
+        string.Equals(Path.TrimEndingDirectorySeparator(settings.Folder), Path.TrimEndingDirectorySeparator(defaultFolder), StringComparison.OrdinalIgnoreCase) ? null : settings.Folder,
+        settings.After switch
+        {
+            PhotoAfterReceive.ShowInFolder => ShowInFolder,
+            PhotoAfterReceive.Save => Save,
+            _ => Open,
+        });
 }
 
 /// <summary>The first-run setup (M1.7): started, and finished or not. Every step's own state is checked separately.</summary>

@@ -1,7 +1,7 @@
 # Companion: notes for Claude Code
 
 Phone-to-PC companion: a Windows host (C#/.NET 10) plus a phone web client (React/TS/Vite) talking over
-one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: `docs/reports/m0-report.md`, `docs/reports/m0.5-report.md`, then `docs/reports/m1.0a-report.md`, `docs/reports/m1.1-report.md`, `docs/m1.2-keyboard.md`, `docs/reports/m1.3-report.md`, `docs/reports/m1.4-report.md`, `docs/reports/m1.5-report.md`, `docs/reports/m1.6-report.md`, `docs/reports/m1.7-report.md`, `docs/reports/m1.8-report.md` (the reliability review: findings, what is still a risk, and a manual checklist) and `docs/reports/m1.9-report.md` (two connection methods, Local HTTPS experimental: `docs/local-https.md`; simpler Settings), then `docs/reports/m2.0-audit.md` (the release-readiness audit: findings, residual risks, what the owner still decides), then `docs/reports/m2.2-report.md` (Screen Preview's tap to click and Live video: completion report, measurements, device checklist) (milestone reports and plans live in `docs/reports`; plan: `docs/reports/m1-plan.md`; later phases: `docs/reports/m1.5-profiles-proposal.md`; the desktop app: `docs/desktop.md`; HTTPS for new users: `docs/https-setup.md`; publishing: `docs/release-checklist.md`; what each release contains and what is still unverified:
+one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: `docs/reports/m0-report.md`, `docs/reports/m0.5-report.md`, then `docs/reports/m1.0a-report.md`, `docs/reports/m1.1-report.md`, `docs/m1.2-keyboard.md`, `docs/reports/m1.3-report.md`, `docs/reports/m1.4-report.md`, `docs/reports/m1.5-report.md`, `docs/reports/m1.6-report.md`, `docs/reports/m1.7-report.md`, `docs/reports/m1.8-report.md` (the reliability review: findings, what is still a risk, and a manual checklist) and `docs/reports/m1.9-report.md` (two connection methods, Local HTTPS experimental: `docs/local-https.md`; simpler Settings), then `docs/reports/m2.0-audit.md` (the release-readiness audit: findings, residual risks, what the owner still decides), then `docs/reports/m2.2-report.md` (Screen Preview's tap to click and Live video: completion report, measurements, device checklist), then `docs/reports/m2.3-report.md` (photos from the iPhone to the PC; design and the owner's checklist: `docs/photos.md`) (milestone reports and plans live in `docs/reports`; plan: `docs/reports/m1-plan.md`; later phases: `docs/reports/m1.5-profiles-proposal.md`; the desktop app: `docs/desktop.md`; HTTPS for new users: `docs/https-setup.md`; publishing: `docs/release-checklist.md`; what each release contains and what is still unverified:
 `docs/release-notes.md`; the tester's checklist shipped in the ZIP: `docs/release/ALPHA-TEST-CHECKLIST.txt`).
 
 ## Commands (run from the repo root)
@@ -271,7 +271,7 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
     the certificate, switching methods and expiry are unverified until the owner has run the rest of
     `docs/local-https.md` §9. Trusted HTTPS stays the preselected, recommended choice unless the owner decides
     otherwise. Don't call Local HTTPS safer or easier in general.
-- Settings (M1.9; Screen Preview added in M2.1): General, Screen Preview, Connection, Network, Advanced. Each shows one line when all is well; details, paths and
+- Settings (M1.9; Screen Preview added in M2.1, Photos in M2.3): General, Screen Preview, Photos, Connection, Network, Advanced. Each shows one line when all is well; details, paths and
   certificate data only on request (or when something needs the owner). Manage connection and Install on your iPhone
   are pages of Settings (not in the rail). Allowed networks are listed and forgotten one at a time (confirmed).
 - Onboarding order (M1.9 polish, `docs/reports/m1.9-report.md` §12): Safari and the Home Screen app keep separate storage on
@@ -342,12 +342,35 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
     only from a tap with the file already on the phone; it never claims a save the page can't know about, and never
     exports an older full picture once newer light ones show (unless made for sharing). Turning the switch off lets go
     of the phone's pictures.
+- Photos (M2.3, `docs/photos.md`): photos from the iPhone, saved on the PC and shown when a send ends.
+  - **Who:** the `photos` feature is granted like `keyboard`, only by hosts that keep photos (`CompanionServerOptions.Photos`),
+    and every photo also needs the owner's switch (`PhotoAccess`, Settings › Photos, `desktop.json` `photos`), **on** by
+    default (a paired phone can already type anything; the switch turns photos off). No message changes it; off stops a
+    photo on its way, and `photo.state` tells the phone.
+  - **Binary from the phone:** only the parts of a photo the PC accepted (`photo.accept`), 1 to 32 KB each, at most
+    `PhotoProtocol.MaxInFlight` (8) unacknowledged, never beyond the size offered (else `4000`). Any other binary message
+    still closes the session (`1003`); after the PC stops a photo, up to 8 strays are discarded until the next offer.
+  - **Judged by the bytes:** a photo is kept only if `ImageFormats.Detect` recognizes its first bytes (JPEG, PNG, HEIC,
+    GIF, WebP; SVG, video, RAW never), checked as soon as 64 bytes arrived (`not_image` at once). The PC chooses the
+    name (`PhotoFileNames`: time of arrival, ` (2)` …) and the extension (from the format): never a name, type or path
+    from the phone, and never overwrite a file.
+  - **Nothing partial on disk:** the whole photo in memory, then a temporary file renamed (`PhotoStore`). Cancel, the
+    30 s stall, the switch and every session end path (`PhotoSession.Abort`) drop it. Folder checks, writing and the
+    shell run on the session's worker chain, never on the receive loop.
+  - **Shown only on `photo.end`:** one photo opens in its app, several open in their folder selected (`IPhotoShell`:
+    `ShellPhotoViewer`, STA, no error UI), or nothing (the owner's choice); a session that ends first shows nothing.
+  - **Tests:** a fake shell (`FakePhotoShell`) and temporary folders only; the dry run's `DryRunPhotoShell` opens nothing,
+    and with `--state-dir` photos go to `<state-dir>\Photos`, never the owner's Pictures. Never call `ShellPhotoViewer`
+    from a test or a check: it opens windows on the owner's desktop.
+  - **Privacy:** counts and sizes only in logs, Activity and reports (`PhotoBatchReport`, `PhotoWords`); folders in words
+    ("Pictures › Companion"), the full path only in Settings' technical details. The phone keeps the chosen files in
+    memory only and never sends their names.
 - Test copies (`--state-dir`, `--port`: `DesktopLaunch.MayChangeStartup` false) use only their own folder's
   certificate files and token, and show Start with Windows as unavailable; they never write or delete the Run entry.
   Each `--state-dir` is its own single instance (`SingleInstance.NameFor`, M2.0), so a second test copy or a
   verification run never wakes or blocks one that is running; options without `--state-dir` share one name.
-- Release (M1.7, M2.0): the version is `<Version>` in `Directory.Build.props` (0.1.0-alpha.5: the M2.2 release
-  candidate, Screen Preview and Live; 0.1.0-alpha.4, published 2026-11-15 from `f9c8881`, the M2.0 one; 0.1.0-alpha.3 is packaged from `6831dcb`, whose ZIP names its id from before the history rewrite, 0.1.0-alpha.2 is the earlier private Alpha's ZIP;
+- Release (M1.7, M2.0): the version is `<Version>` in `Directory.Build.props` (0.1.0-alpha.6: the M2.3 release
+  candidate, photos to the PC; 0.1.0-alpha.5: the M2.2 release candidate, Screen Preview and Live; 0.1.0-alpha.4, published 2026-11-15 from `f9c8881`, the M2.0 one; 0.1.0-alpha.3 is packaged from `6831dcb`, whose ZIP names its id from before the history rewrite, 0.1.0-alpha.2 is the earlier private Alpha's ZIP;
   never reuse a version for different contents). Packages go to `dist/release`, never `dist/companion`.
   `package-release.mjs` packages only a committed working tree (the ZIP names its commit) and removes the developer
   console host (`Companion.Host.exe`), which `release-check.mjs` refuses.

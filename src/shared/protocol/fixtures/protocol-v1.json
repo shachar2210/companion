@@ -13,12 +13,13 @@
     "keyboard": { "burst": 120, "perSecond": 60, "whenExceeded": "close" },
     "transfer": { "burst": 256, "perSecond": 128, "whenExceeded": "close" },
     "screen": { "burst": 20, "perSecond": 8, "whenExceeded": "close" },
-    "live": { "burst": 90, "perSecond": 60, "whenExceeded": "close" }
+    "live": { "burst": 90, "perSecond": 60, "whenExceeded": "close" },
+    "photo": { "burst": 64, "perSecond": 32, "whenExceeded": "close" }
   },
   "features": {
-    "$comment": "Feature names that session.ready may grant. The host grants them only over TLS, to a device paired over TLS, from this PC or an approved network. 'clipboard' (M1.1) covers text transfer both ways. 'keyboard' (M1.2) covers input.text, input.key, input.key_hold and action.run. 'context' (M1.5) covers context.app and action.run with 'app'; only a host that can tell which app is in front offers it.",
-    "known": ["keyboard", "clipboard", "context", "screen"],
-    "implemented": ["keyboard", "clipboard", "context", "screen"]
+    "$comment": "Feature names that session.ready may grant. The host grants them only over TLS, to a device paired over TLS, from this PC or an approved network. 'clipboard' (M1.1) covers text transfer both ways. 'keyboard' (M1.2) covers input.text, input.key, input.key_hold and action.run. 'context' (M1.5) covers context.app and action.run with 'app'; only a host that can tell which app is in front offers it. 'photos' (M2.3) covers photo.offer, photo.cancel, photo.end and the binary parts of an accepted photo; only a host that keeps received photos offers it.",
+    "known": ["keyboard", "clipboard", "context", "screen", "photos"],
+    "implemented": ["keyboard", "clipboard", "context", "screen", "photos"]
   },
   "clientMessageTypes": {
     "$comment": "Every client-to-host type: its rate budget, largest size in UTF-8 bytes, and the feature a session needs to send it (null = always allowed once authenticated). Messages needing a feature the session lacks close it with 4009.",
@@ -46,7 +47,10 @@
     "live.start": { "budget": "screen", "maxBytes": 1024, "feature": "screen" },
     "live.stop": { "budget": "screen", "maxBytes": 1024, "feature": "screen" },
     "live.key": { "budget": "screen", "maxBytes": 1024, "feature": "screen" },
-    "live.ack": { "budget": "live", "maxBytes": 1024, "feature": "screen" }
+    "live.ack": { "budget": "live", "maxBytes": 1024, "feature": "screen" },
+    "photo.offer": { "budget": "photo", "maxBytes": 1024, "feature": "photos" },
+    "photo.cancel": { "budget": "photo", "maxBytes": 1024, "feature": "photos" },
+    "photo.end": { "budget": "photo", "maxBytes": 1024, "feature": "photos" }
   },
   "screen": {
     "$comment": "Screen Preview (M2.1). The 'screen' feature is granted like 'keyboard' (TLS, a device paired over TLS, an approved network), and only by hosts that can capture the screen. On top of it, the owner's Screen Preview switch on the PC decides every capture; no message can change it. The phone sends screen.open when the preview opens: the host answers screen.state {enabled, displays} (displays only while enabled) and shows on the PC that this phone is viewing its screen; it sends screen.state again whenever the owner turns the switch on or off while the preview is open, and never to a phone that didn't open it. screen.capture {id, display?, quality?} asks for one picture (display: an index into displays, default 0, the primary; a display that is gone falls back to 0; quality: 'preview' (the default, Auto Refresh: at most 1920 px on the long side, JPEG 80) or 'full' (a picture the owner asked for: native resolution up to 3840 px, JPEG 90; a full picture over maxImageBytes falls back to the preview settings). The answer carries the id: screen.refused {id, error}, or screen.frame {id, display, width, height, format, bytes, parts, displays} followed by exactly 'parts' binary WebSocket messages of at most partBytes bytes each, in order, together 'bytes' bytes of a JPEG. Text messages may arrive between the parts; a screen.refused with the frame's id ('stopped' or 'disabled') ends it early, and its parts are discarded. One capture at a time per session ('busy' otherwise); the phone asks for the next one only after the previous answer, and gives up after captureTimeoutMs. Auto Refresh asks for 'preview' pictures at one of autoRefreshRates a second (the owner's choice on the phone; autoRefreshMs, once a second, by default), only after the previous picture arrived and showed, and slows down by itself when pictures take long (the connection stays idle at least as long as a picture takes); the 'screen' budget allows twice the fastest rate. screen.close, the end of the session or the owner's switch stops a picture on its way. Pictures are never written to disk, logged or cached; binary messages are host-to-phone only (a phone's binary message still closes the session).",
@@ -73,6 +77,38 @@
     "supersededGraceMs": 1500,
     "qualities": { "720p": [1280, 720], "1080p": [1920, 1080] },
     "reasons": ["stopped", "disabled", "unavailable", "locked", "failed", "busy"]
+  },
+  "photos": {
+    "$comment": "Photos from the phone to the PC (M2.3). The 'photos' feature is granted like 'keyboard' (TLS, a device paired over TLS, an approved network), and only by hosts that keep received photos; on top of it the owner's switch on the PC (on by default, Settings › Photos) decides every photo, and photo.state {enabled} tells the phone: once after session.ready, then whenever the owner changes it. One photo at a time per session: photo.offer {id, batch, bytes} (id and batch are the phone's own counters, ids strictly increasing in a session; bytes at most maxPhotoBytes). The host answers photo.result {id, ok: false, error} or photo.accept {id}; only then does the phone send the photo as binary WebSocket messages of 1 to partBytes bytes each, in order, together exactly 'bytes' bytes, never more than maxInFlight of them unacknowledged. The host acknowledges each part (photo.ack {id, part}, counted from 0) and, once all arrived, checks that the bytes are a photo in one of 'formats' (judged by the content, never by a name or type the phone gives), writes it into the owner's folder under a name the PC chooses (with the extension of the format it found) and answers photo.result {id, ok: true, format} or {id, ok: false, error}. A photo that turns out not to be one is refused as soon as its first bytes show it ('not_image'); after the PC stops a photo (not_image, disabled, timeout) up to maxInFlight parts the phone had already sent are discarded; any other binary message, a binary message larger than partBytes or empty, or more bytes than offered, closes the session. photo.cancel {id} abandons the photo arriving (result 'cancelled'); nothing partial is ever written. photo.end {batch} ends one send of the owner's: the host then shows the photos of that batch it saved, as the owner chose on the PC (one photo opens in its app, several open in their folder, selected), and answers photo.done {batch, saved, shown} with shown one of 'shown'. A photo or an acknowledgement idle for idleTimeoutMs abandons the photo ('timeout'). Every end of the session abandons the photo arriving, and shows nothing. Results carry codes, never file names, paths or contents.",
+    "maxPhotoBytes": 67108864,
+    "partBytes": 32768,
+    "maxInFlight": 8,
+    "maxBatch": 50,
+    "idleTimeoutMs": 30000,
+    "formats": ["jpeg", "png", "heic", "gif", "webp"],
+    "errors": ["busy", "duplicate", "disabled", "too_large", "not_image", "no_space", "write_failed", "cancelled", "timeout"],
+    "shown": ["opened", "folder", "none"],
+    "formatExamples": [
+      { "name": "JPEG (JFIF)", "hex": "ffd8ffe000104a46494600010100000100010000", "format": "jpeg" },
+      { "name": "JPEG with Exif, as an iPhone writes it", "hex": "ffd8ffe1fffe45786966000049492a0008000000", "format": "jpeg" },
+      { "name": "PNG (an iPhone screenshot)", "hex": "89504e470d0a1a0a0000000d494844520000042e", "format": "png" },
+      { "name": "HEIC, as an iPhone writes it", "hex": "000000186674797068656963000000006d69663168656963", "format": "heic" },
+      { "name": "HEIF whose compatible brands say HEIC", "hex": "0000001c667479706d696631000000006d696631686569636d696166", "format": "heic" },
+      { "name": "GIF89a", "hex": "47494638396101000100800000ffffff00000021", "format": "gif" },
+      { "name": "WebP", "hex": "524946462400000057454250565038200c000000", "format": "webp" },
+      { "name": "AVIF (not offered)", "hex": "0000001c667479706176696600000000617669666d6966316d696166", "format": null },
+      { "name": "an MP4 video", "hex": "000000206674797069736f6d0000020069736f6d69736f32617663316d703431", "format": null },
+      { "name": "an iPhone video (QuickTime)", "hex": "00000014667479707174202000000000717420200000000877696465", "format": null },
+      { "name": "a WAV file (RIFF, not WebP)", "hex": "524946462400000057415645666d742010000000", "format": null },
+      { "name": "a Windows program", "hex": "4d5a90000300000004000000ffff0000b8000000", "format": null },
+      { "name": "an HTML page", "hex": "3c21444f43545950452068746d6c3e3c68746d6c3e", "format": null },
+      { "name": "an SVG drawing", "hex": "3c73766720786d6c6e733d22687474703a2f2f7777", "format": null },
+      { "name": "a PDF", "hex": "255044462d312e370a25e2e3cfd30a312030206f62", "format": null },
+      { "name": "a ZIP archive", "hex": "504b03041400000008000000210000000000000000", "format": null },
+      { "name": "a JPEG start with no marker after it", "hex": "ffd8ff00000000000000", "format": null },
+      { "name": "too short to tell", "hex": "ffd8", "format": null },
+      { "name": "nothing", "hex": "", "format": null }
+    ]
   },
   "transfers": {
     "$comment": "Text transfer (M1.1). Senders split text so that each part's JSON-escaped text (escaped as JSON.stringify does) is at most partTextBytes UTF-8 bytes, and send the next part only after transfer.ack for the previous one. maxTextBytes is the UTF-8 size of the whole text; maxTypeChars counts UTF-16 units. A transfer that sees no part or acknowledgement for idleTimeoutMs is abandoned. Results carry error and warning codes, never text. The 'lab' delivery saves a keyboard-lab recording (development only, S2) on the PC when the host runs with --keyboard-lab; otherwise it fails with not_available. A warning on a successful Paste in PC app means the text is on the PC clipboard but Ctrl+V was not pressed.",
@@ -202,7 +238,12 @@
       { "name": "start Live at 1080p on display 2", "message": { "v": 1, "type": "live.start", "display": 1, "quality": "1080p" } },
       { "name": "stop Live", "message": { "v": 1, "type": "live.stop" } },
       { "name": "decoded up to frame 31", "message": { "v": 1, "type": "live.ack", "seq": 31 } },
-      { "name": "a key frame, please", "message": { "v": 1, "type": "live.key" } }
+      { "name": "a key frame, please", "message": { "v": 1, "type": "live.key" } },
+      { "name": "offer a photo, the first of a send", "message": { "v": 1, "type": "photo.offer", "id": 1, "batch": 1, "bytes": 2451221 } },
+      { "name": "offer the largest photo the PC takes", "message": { "v": 1, "type": "photo.offer", "id": 2, "batch": 1, "bytes": 67108864 } },
+      { "name": "offer a photo larger than the PC takes (it answers too_large)", "message": { "v": 1, "type": "photo.offer", "id": 3, "batch": 2, "bytes": 67108865 } },
+      { "name": "stop sending a photo", "message": { "v": 1, "type": "photo.cancel", "id": 3 } },
+      { "name": "the owner's send is over", "message": { "v": 1, "type": "photo.end", "batch": 2 } }
     ],
     "invalid": [
       { "name": "malformed JSON", "raw": "{\"v\":1,\"type\":", "error": "malformed" },
@@ -331,7 +372,18 @@
       { "name": "a point with a right-click action", "raw": "{\"v\":1,\"type\":\"screen.point\",\"id\":1,\"frame\":1,\"x\":0.5,\"y\":0.5,\"action\":\"right\"}", "error": "invalid_field" },
       { "name": "Live at an unknown quality", "raw": "{\"v\":1,\"type\":\"live.start\",\"quality\":\"4k\"}", "error": "invalid_field" },
       { "name": "Live of display 16", "raw": "{\"v\":1,\"type\":\"live.start\",\"display\":16}", "error": "invalid_field" },
-      { "name": "an acknowledgement of frame 0", "raw": "{\"v\":1,\"type\":\"live.ack\",\"seq\":0}", "error": "invalid_field" }
+      { "name": "an acknowledgement of frame 0", "raw": "{\"v\":1,\"type\":\"live.ack\",\"seq\":0}", "error": "invalid_field" },
+      { "name": "a photo offer without its size", "raw": "{\"v\":1,\"type\":\"photo.offer\",\"id\":1,\"batch\":1}", "error": "invalid_field" },
+      { "name": "a photo offer of zero bytes", "raw": "{\"v\":1,\"type\":\"photo.offer\",\"id\":1,\"batch\":1,\"bytes\":0}", "error": "invalid_field" },
+      { "name": "a photo offer of a fractional size", "raw": "{\"v\":1,\"type\":\"photo.offer\",\"id\":1,\"batch\":1,\"bytes\":1000.5}", "error": "invalid_field" },
+      { "name": "a photo offer whose size is text", "raw": "{\"v\":1,\"type\":\"photo.offer\",\"id\":1,\"batch\":1,\"bytes\":\"1000\"}", "error": "invalid_field" },
+      { "name": "a photo offer larger than any size the protocol counts", "raw": "{\"v\":1,\"type\":\"photo.offer\",\"id\":1,\"batch\":1,\"bytes\":2147483648}", "error": "invalid_field" },
+      { "name": "a photo offer with id 0", "raw": "{\"v\":1,\"type\":\"photo.offer\",\"id\":0,\"batch\":1,\"bytes\":1000}", "error": "invalid_field" },
+      { "name": "a photo offer without a batch", "raw": "{\"v\":1,\"type\":\"photo.offer\",\"id\":1,\"bytes\":1000}", "error": "invalid_field" },
+      { "name": "a photo offer in a negative batch", "raw": "{\"v\":1,\"type\":\"photo.offer\",\"id\":1,\"batch\":-1,\"bytes\":1000}", "error": "invalid_field" },
+      { "name": "a photo cancel without an id", "raw": "{\"v\":1,\"type\":\"photo.cancel\"}", "error": "invalid_field" },
+      { "name": "the end of a send without its batch", "raw": "{\"v\":1,\"type\":\"photo.end\"}", "error": "invalid_field" },
+      { "name": "the end of batch 0", "raw": "{\"v\":1,\"type\":\"photo.end\",\"batch\":0}", "error": "invalid_field" }
     ]
   },
   "hostToClient": {
@@ -366,7 +418,16 @@
       { "name": "Live running at 1280 x 720", "message": { "v": 1, "type": "live.state", "state": "running", "display": 0, "width": 1280, "height": 720, "quality": "720p", "encoder": "Windows H.264 encoder (software) · Desktop Duplication" } },
       { "name": "Live paused: the PC is locked", "message": { "v": 1, "type": "live.state", "state": "paused", "display": 0, "width": 0, "height": 0, "quality": "720p", "reason": "locked" } },
       { "name": "a key frame in three parts", "message": { "v": 1, "type": "live.frame", "seq": 1, "key": true, "bytes": 70000, "parts": 3 } },
-      { "name": "Live's numbers", "message": { "v": 1, "type": "live.stats", "fps": 29.5, "kbps": 2400, "captureMs": 4.2, "encodeMs": 3.1, "rttMs": 38.5, "skipped": 0 } }
+      { "name": "Live's numbers", "message": { "v": 1, "type": "live.stats", "fps": 29.5, "kbps": 2400, "captureMs": 4.2, "encodeMs": 3.1, "rttMs": 38.5, "skipped": 0 } },
+      { "name": "the PC takes photos", "message": { "v": 1, "type": "photo.state", "enabled": true } },
+      { "name": "photos are off on the PC", "message": { "v": 1, "type": "photo.state", "enabled": false } },
+      { "name": "send photo 1", "message": { "v": 1, "type": "photo.accept", "id": 1 } },
+      { "name": "the first part of photo 1 arrived", "message": { "v": 1, "type": "photo.ack", "id": 1, "part": 0 } },
+      { "name": "photo 1 saved as a JPEG", "message": { "v": 1, "type": "photo.result", "id": 1, "ok": true, "format": "jpeg" } },
+      { "name": "photo 2 refused: not a photo", "message": { "v": 1, "type": "photo.result", "id": 2, "ok": false, "error": "not_image" } },
+      { "name": "one photo saved and opened", "message": { "v": 1, "type": "photo.done", "batch": 1, "saved": 1, "shown": "opened" } },
+      { "name": "three photos saved and shown in their folder", "message": { "v": 1, "type": "photo.done", "batch": 2, "saved": 3, "shown": "folder" } },
+      { "name": "nothing saved, nothing shown", "message": { "v": 1, "type": "photo.done", "batch": 3, "saved": 0, "shown": "none" } }
     ],
     "invalid": [
       { "name": "malformed JSON", "raw": "{", "error": "malformed" },
@@ -405,7 +466,16 @@
       { "name": "a pointing answer without an id", "raw": "{\"v\":1,\"type\":\"screen.pointed\"}", "error": "invalid_field" },
       { "name": "a pointing refusal without an error", "raw": "{\"v\":1,\"type\":\"screen.point_refused\",\"id\":1}", "error": "invalid_field" },
       { "name": "a live frame whose parts can't hold its bytes", "raw": "{\"v\":1,\"type\":\"live.frame\",\"seq\":1,\"key\":false,\"bytes\":100000,\"parts\":2}", "error": "invalid_field" },
-      { "name": "a live state that isn't one", "raw": "{\"v\":1,\"type\":\"live.state\",\"state\":\"playing\",\"display\":0,\"width\":0,\"height\":0,\"quality\":\"720p\"}", "error": "invalid_field" }
+      { "name": "a live state that isn't one", "raw": "{\"v\":1,\"type\":\"live.state\",\"state\":\"playing\",\"display\":0,\"width\":0,\"height\":0,\"quality\":\"720p\"}", "error": "invalid_field" },
+      { "name": "a photo state without enabled", "raw": "{\"v\":1,\"type\":\"photo.state\"}", "error": "invalid_field" },
+      { "name": "a photo state that is text", "raw": "{\"v\":1,\"type\":\"photo.state\",\"enabled\":\"yes\"}", "error": "invalid_field" },
+      { "name": "accepting photo 0", "raw": "{\"v\":1,\"type\":\"photo.accept\",\"id\":0}", "error": "invalid_field" },
+      { "name": "a photo part acknowledged with a negative number", "raw": "{\"v\":1,\"type\":\"photo.ack\",\"id\":1,\"part\":-1}", "error": "invalid_field" },
+      { "name": "a photo part acknowledged with a fraction", "raw": "{\"v\":1,\"type\":\"photo.ack\",\"id\":1,\"part\":0.5}", "error": "invalid_field" },
+      { "name": "a photo result without ok", "raw": "{\"v\":1,\"type\":\"photo.result\",\"id\":1}", "error": "invalid_field" },
+      { "name": "a photo result with a numeric error", "raw": "{\"v\":1,\"type\":\"photo.result\",\"id\":1,\"ok\":false,\"error\":3}", "error": "invalid_field" },
+      { "name": "the end of a send with a negative count", "raw": "{\"v\":1,\"type\":\"photo.done\",\"batch\":1,\"saved\":-1,\"shown\":\"none\"}", "error": "invalid_field" },
+      { "name": "the end of a send without what was shown", "raw": "{\"v\":1,\"type\":\"photo.done\",\"batch\":1,\"saved\":1}", "error": "invalid_field" }
     ]
   }
 }

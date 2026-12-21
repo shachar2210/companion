@@ -1,4 +1,4 @@
-# Security (M0 → M2.2)
+# Security (M0 → M2.3)
 
 > **Two transports.** With `--tls-cert`/`--tls-key` the host serves HTTPS/WSS with a publicly trusted
 > certificate ([s1-https.md](s1-https.md)). With `--insecure-dev-http` it serves the unencrypted
@@ -168,7 +168,8 @@ or replayed. A double click is two clicks at one pixel under one hold of the inp
   M2.2 report). Measured: input calls under 0.3 ms and pongs around a millisecond on loopback during full-load Live.
 - *Same trust:* a session that may control the mouse could already see the effects of what it does; the screen adds
   disclosure, which is why it has its own switch, off by default, separate from pairing.
-- The phone never sends binary messages: one closes the session.
+- The phone never sends binary messages for the screen: one closes the session. (Since M2.3 the only binary messages a
+  phone may send are the parts of a photo the PC accepted; below.)
 
 **Malformed input:** every screen and Live field is range-checked by the host's parser (display 0 to 15, ids at least
 1, coordinates fractions in [0, 1), exactly one of `frame` and `live`, known actions and qualities; fixtures for each
@@ -185,6 +186,57 @@ phone accepts.
 - **Time of check to time of use:** a change *inside* the same window between the picture and the tap (a list
   scrolling) can't be detected; live frames keep that window to about the network delay, still pictures to 3 s.
 - **TCP head-of-line:** on lossy Wi-Fi a resent packet delays what follows it, input included, briefly.
+
+## M2.3: photos from the iPhone to the PC
+
+Photos arrive as files on the PC and open there. Reviewed for the M2.3 branch (2026-12-21).
+
+**Who can send a photo.** The session has the `photos` feature (HTTPS, a device paired over HTTPS, an allowed network:
+the same rule as the keyboard), every `photo.*` message requires it, and the owner's switch on the PC is on (Settings ›
+Photos; `desktop.json` `photos`). The switch is **on by default**, unlike Screen Preview's: a paired phone can already
+type anything on the PC, so taking photos it chooses to send adds no power over the PC, and it discloses nothing of the
+PC. Turning it off stops a photo on its way at once. No message can change it. Over the development transport there are
+no photos at all.
+
+**What reaches the disk, and how.**
+
+- **Only images, judged by their bytes.** The first bytes must be a JPEG, PNG, HEIC, GIF or WebP (`ImageFormats`, the
+  fixtures' examples include an EXE, HTML, SVG, PDF, ZIP, MP4, QuickTime, WAV and AVIF, all refused). A name or type
+  from the phone is never consulted; none is even sent.
+- **The PC chooses the name and the extension:** `Photo <date> <time>.<jpg|png|heic|gif|webp>` in the owner's folder,
+  ` (2)` … when taken. So no phone can write outside the folder (no path from the phone), overwrite a file (renamed
+  with `overwrite: false`), or leave something Windows would run or render as a page (`.exe`, `.lnk`, `.url`, `.html`,
+  `.svg`…): the extension always names an image format.
+- **Nothing partial.** A photo stays in memory until every byte arrived and its first bytes checked out; then a
+  temporary file is written and renamed. Cancel, a 30 s stall, the switch, and every end of the session drop it.
+- **Bounded:** 64 MiB a photo, one photo at a time per session (a second offer is `busy`), the room left on the drive
+  checked first (64 MiB must stay free), offers on their own rate budget (64, then 32 a second).
+
+**What opens.** Only when the phone ends a send (`photo.end`), and only the files the PC itself wrote in that send: one
+opens with Windows' "open" verb for its image extension (no error dialog: without an app for the format, its folder
+opens instead), several open in File Explorer, selected (`SHOpenFolderAndSelectItems`, never a command line). The
+owner can choose *Show them in their folder* or *Only save them* instead.
+
+**The phone's binary messages.** Until M2.3 any binary message from a phone closed the session. Now the parts of an
+accepted photo are taken: each 1 to 32 KB, never more than offered, at most 8 unacknowledged; an empty or oversized
+part, or bytes beyond the size offered, close the session (`4000`, `1009`); any other binary message still does
+(`1003`). After the PC stops a photo, at most 8 parts already on their way are discarded, then the rule is strict again.
+The receive loop only copies a part into memory and acknowledges it; the folder, the disk and the shell are handled on
+a worker, so the touchpad and keyboard never wait for them.
+
+**Privacy.** The phone sends no file names. Logs, Activity and the console carry counts, sizes and the folder in words
+("Pictures › Companion"), never a file name or content; results carry codes. On the phone the chosen photos stay in
+memory (thumbnails as `blob:` URLs, let go when cleared); the service worker never sees them. Location data inside a
+photo travels as the iPhone gives it: iOS's picker removes the location unless the owner turns it on in the picker's
+Options (to verify on the owner's iPhone, `photos.md`).
+
+**Residual risks:**
+
+- **Image parsers.** A photo is opened by the owner's photo app (Windows Photos for a JPEG). A crafted image could
+  target a flaw in that app or Windows' codecs; only an image the owner's paired phone sent can get there, and that
+  phone could already type commands. Choose *Only save them* to keep anything from opening by itself.
+- **Disk use:** a paired phone can fill the folder up to 64 MiB short of a full drive, one photo at a time.
+- **Whoever holds your unlocked, paired phone** can put pictures on the PC and open them, as they could use its keyboard.
 
 ## M0 notes
 

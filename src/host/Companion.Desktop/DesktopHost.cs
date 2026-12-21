@@ -1,5 +1,6 @@
 using System.Windows.Forms;
 using Companion.Core.Pairing;
+using Companion.Core.Photos;
 using Companion.Host;
 using Companion.Host.Https;
 using Companion.Host.LocalHttps;
@@ -96,6 +97,18 @@ internal interface IDesktopHost
 
     /// <summary>Turns Screen Preview on or off (the owner's click); off stops every preview at once.</summary>
     void SetScreenPreview(bool on);
+
+    /// <summary>M2.3: the owner's photo settings (on by default; the folder; what happens when photos arrive).</summary>
+    PhotoSettings Photos { get; }
+
+    /// <summary>Changes the photo settings (the owner's click): saved, and in effect at once; off stops a photo on its way.</summary>
+    void SetPhotos(PhotoSettings photos);
+
+    /// <summary>Lets the owner pick the photos' folder; null when cancelled, else a problem in words or "".</summary>
+    string? ChoosePhotoFolder(IWin32Window owner);
+
+    /// <summary>Opens the photos' folder in File Explorer (creating it when it doesn't exist yet).</summary>
+    void OpenPhotoFolder();
 
     /// <summary>Forgets allowed networks (after confirmation); the words for the outcome.</summary>
     string ForgetNetworks();

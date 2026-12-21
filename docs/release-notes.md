@@ -10,6 +10,46 @@ The source of every commit is otherwise the same. ZIPs built before that date na
 | 0.1.0-alpha.3 | `c684646` | `6831dcb` |
 | 0.1.0-alpha.4, first candidate (replaced, never shared) | `50e3aa2` | `a0fdf29` |
 
+## 0.1.0-alpha.6: Photos to the PC (release candidate, 2026-12-21)
+
+Photos from the iPhone, saved on the PC and opened there. Design and the owner's checklist: [photos.md](photos.md); the
+milestone: [M2.3 report](reports/m2.3-report.md).
+
+### New
+
+- **Photos to the PC:** on the iPhone, Transfer › Photos › *Choose photos* (the iPhone's own picker: the library or the
+  camera), or **drag photos from the Photos app onto Companion** ("Drop to send to your PC"). Each photo shows its
+  progress and a tick; the PC saves them in **Pictures › Companion** under names it chooses (`Photo 2026-12-21
+  143205.jpg`) and, when the send is over, opens the photo (several: their folder, with them selected).
+- **Settings › Photos** in the Windows app: *Let paired iPhones send photos to this PC* (on by default), *When photos
+  arrive*: open them, show them in their folder, or only save them (a notification says where; a click opens the
+  folder), and the folder (*Change folder…*, *Open folder*). Activity says how many photos arrived and where.
+- Up to 50 photos at a time, up to 64 MB each; JPEG, PNG, HEIC, GIF and WebP, recognized by their content.
+- A lost connection doesn't lose the send: the photo on its way goes again once the connection is back, and *Try again*
+  sends what didn't arrive.
+- Console host: `--photos-dir <dir>` and `--no-photos`.
+
+### Security
+
+- Only HTTPS sessions of devices paired over HTTPS on allowed networks can send photos, and the owner's switch on the PC
+  can turn them off at once. The PC keeps a photo only when its own bytes are an image, names it itself, gives it the
+  extension of its format, never overwrites a file, and never writes anything partial. Names never leave the iPhone,
+  and nothing about a photo is logged beyond counts and sizes. Details:
+  [security.md](security.md#m23-photos-from-the-iphone-to-the-pc).
+- The phone may now send binary messages, but only the parts of a photo the PC accepted; any other still ends the
+  session, as before.
+
+### Not verified yet
+
+- On a real iPhone: the picker's format (HEIC converted to JPEG or not), drag and drop from the Photos app (in Safari
+  and the Home Screen app), Live Photos, location data, and whether Windows brings the photo's window to the front. The
+  checklist is in [photos.md](photos.md#what-is-not-verified-yet-the-owners-iphone).
+
+### Changed
+
+- The Transfer panel has three tabs: From PC, To PC and Photos. The dock's Transfer button is now called "Transfer" for
+  VoiceOver too (it was "Transfer text").
+
 ## 0.1.0-alpha.5: Screen Preview, Live video, tap to click (release candidate, 2026-11-24)
 
 The first release with Screen Preview: the PC's screen on the iPhone or iPad, as pictures or live video, and clicking

@@ -24,8 +24,10 @@ public static class FeaturePolicy
     /// (Windows, <see cref="Companion.Core.Context.IForegroundApps"/>); the rule of who gets it is the same.
     /// <see cref="Feature.Screen"/> (M2.1) likewise only by hosts that can capture the screen; each capture also needs
     /// the owner's switch on the PC (<see cref="Companion.Core.Screen.ScreenAccess"/>), which no phone can change.
+    /// <see cref="Feature.Photos"/> (M2.3) only by hosts that keep received photos; each photo also needs the owner's
+    /// switch (<see cref="Companion.Core.Photos.PhotoAccess"/>, on by default), which no phone can change either.
     /// </remarks>
-    public static IReadOnlyList<Feature> Implemented { get; } = [Feature.Keyboard, Feature.Clipboard, Feature.Context, Feature.Screen];
+    public static IReadOnlyList<Feature> Implemented { get; } = [Feature.Keyboard, Feature.Clipboard, Feature.Context, Feature.Screen, Feature.Photos];
 
     private static readonly IReadOnlySet<Feature> None = new HashSet<Feature>();
 
@@ -42,6 +44,7 @@ public static class FeaturePolicy
         Feature.Clipboard => "clipboard",
         Feature.Context => "context",
         Feature.Screen => "screen",
+        Feature.Photos => "photos",
         _ => throw new ArgumentOutOfRangeException(nameof(feature)),
     };
 }

@@ -8,7 +8,8 @@ then make both sides pass.
 
 ## Framing and limits
 
-- UTF-8 JSON text frames, one message per frame. Binary frames are rejected (close `1003`).
+- UTF-8 JSON text frames, one message per frame. Binary frames are rejected (close `1003`), with one exception since
+  M2.3: the parts of a photo the PC accepted ([Photos](#photos-m23)).
 - Every message has `"v": 1` and a `"type"`. Unknown fields are ignored; unknown types are errors.
 - **Size (M1.0a).** Before authentication the host reads at most **1024 bytes** per frame. An
   authenticated session may send frames up to **32 KB**, but every message must also fit its own
@@ -24,6 +25,9 @@ then make both sides pass.
   | control | hello, `ping`, `input.button`, `input.drag_start`, `input.release_all` | 60 | 30 | session **closed** (`4008`) |
   | keyboard | reserved for M1.2 | 120 | 60 | session closed (`4008`) |
   | transfer | `transfer.text`, `transfer.ack`, `transfer.cancel`, `clipboard.get` | 256 | 128 | session closed (`4008`) |
+  | screen | Screen Preview's requests (M2.1, M2.2) | 20 | 8 | session closed (`4008`) |
+  | live | `live.ack` (M2.2) | 90 | 60 | session closed (`4008`) |
+  | photo | `photo.offer`, `photo.cancel`, `photo.end` (M2.3); a photo's binary parts draw nothing | 64 | 32 | session closed (`4008`) |
 
   Closing instead of dropping keeps the reliable-message guarantee: closing releases every button.
 - **Order of checks** for each message: parse and validate, then size for its type, then the
@@ -74,6 +78,10 @@ Input is accepted only after `session.ready`. Pings are allowed in any state aft
 | `live.stop` | M2.2: stop Live video | screen; needs `screen` |
 | `live.ack` | M2.2: `seq`: every live frame up to it is decoded (flow control) | live (90 burst, 60/s); needs `screen` |
 | `live.key` | M2.2: a key frame, please | screen; needs `screen` |
+| `photo.offer` | M2.3: `id` (1 to 2³¹−1, the phone's counter, strictly increasing in a session), `batch` (the owner's send, 1 to 2³¹−1), `bytes` (1 to 2³¹−1; more than 64 MiB is answered `too_large`). Nothing else: no name, no type | photo; needs `photos` |
+| `photo.cancel` | M2.3: `id`: stop the photo arriving (nothing partial is kept) | photo; needs `photos` |
+| `photo.end` | M2.3: `batch`: the owner's send is over; the PC shows what it saved | photo; needs `photos` |
+| *(binary)* | M2.3: a part of the accepted photo: 1 to 32 768 bytes, in order, never more than 8 unacknowledged | needs `photos` and an accepted photo |
 
 `deviceName` rejects control, format (bidi override, zero-width), separator, private-use and
 unassigned characters, because it is shown in the PC's approval prompt.
@@ -84,7 +92,7 @@ unassigned characters, because it is shown in the PC's approval prompt.
 |---|---|
 | `pair.pending` | `code`: six digits, also shown on the PC; `expiresInMs` |
 | `pair.approved` | `deviceId`, `secret`: the device credential, sent exactly once |
-| `session.ready` | `sessionId`, `hostName`, `heartbeatIntervalMs`, `idleTimeoutMs`; `secure`: true over TLS (HTTPS/WSS); `features`: the optional features the host granted: `clipboard` (M1.1), `keyboard` (M1.2), `context` (M1.5, on hosts that can tell the app in front) and `screen` (M2.1, on hosts that can capture the screen) over HTTPS, empty over the development transport |
+| `session.ready` | `sessionId`, `hostName`, `heartbeatIntervalMs`, `idleTimeoutMs`; `secure`: true over TLS (HTTPS/WSS); `features`: the optional features the host granted: `clipboard` (M1.1), `keyboard` (M1.2), `context` (M1.5, on hosts that can tell the app in front), `screen` (M2.1, on hosts that can capture the screen) and `photos` (M2.3, on hosts that keep received photos) over HTTPS, empty over the development transport |
 | `pong` | `t`: echoed from the ping; host timing for [diagnostics](diagnostics.md): `receivedAt`, `sentAt` (host monotonic ms; only differences matter), `maxGapMs` (longest silence from this client), `maxStallMs` (longest host stall), `maxInputMs` (slowest SendInput call), all since the previous pong |
 | `transfer.text` | `id` (of the `clipboard.get`), `source`: `clipboard`, `part`, `parts`, `text` |
 | `transfer.ack` | `id`, `part`: the host received this part from the phone |
@@ -100,6 +108,11 @@ unassigned characters, because it is shown in the PC's approval prompt.
 | `live.state` | M2.2: `state` (`running`, `paused`, `stopped`), `display`, `width`, `height`, `quality`, `reason` (when paused or stopped: `stopped`, `disabled`, `unavailable`, `locked`, `failed`, `busy`), `encoder` (diagnostics) |
 | `live.frame` | M2.2: `seq`, `key`, `bytes`, `parts`; exactly `parts` **binary** messages follow, one H.264 access unit (Annex B, Constrained Baseline); a still picture's parts never come between |
 | `live.stats` | M2.2, every 2 s while frames flow: `fps`, `kbps`, `captureMs`, `encodeMs`, `rttMs`, `skipped` |
+| `photo.state` | M2.3, with `photos` only: `enabled`: whether the owner lets the PC take photos now; once after `session.ready`, then whenever it changes |
+| `photo.accept` | M2.3: `id`: send that photo's parts now |
+| `photo.ack` | M2.3: `id`, `part` (from 0): that part arrived |
+| `photo.result` | M2.3: `id`, `ok`; `format` (on success: `jpeg`, `png`, `heic`, `gif` or `webp`, what its bytes are) or `error`: `busy`, `duplicate`, `disabled`, `too_large`, `not_image`, `no_space`, `write_failed`, `cancelled`, `timeout`. Never a name or path |
+| `photo.done` | M2.3: `batch`, `saved` (photos of it the PC saved), `shown`: `opened` (the one photo opened in its app), `folder` (their folder opened, them selected) or `none` |
 
 ## Semantics
 
@@ -126,7 +139,8 @@ unassigned characters, because it is shown in the PC's approval prompt.
   approved network. The development transport never gets one, not even on loopback. Each client
   message type declares the feature it needs (`clientMessageTypes`); every touchpad message needs
   none. A message that needs a feature the session lacks closes it with `4009`. Since M1.1 every
-  transfer message needs `clipboard`; since M1.2 every keyboard message needs `keyboard` (below).
+  transfer message needs `clipboard`; since M1.2 every keyboard message needs `keyboard` (below); since M2.3 every
+  photo message needs `photos`.
 - **Head-of-line blocking.** All messages share one TCP connection, so a large frame delays the ones
   behind it. Transfers are therefore stop-and-wait in both directions (below): at most one part of
   about 16 KB is ever queued ahead of pointer input or a pong.
@@ -361,6 +375,27 @@ A picture of the PC's screen on the phone, one at a time: [screen-preview.md](sc
   places the pointer there. It never clicks; clicking stays `input.button`, at wherever the pointer is. Applied in order
   with the touchpad and keyboard; answered with `screen.pointed` or `screen.point_refused`.
 
+## Photos (M2.3)
+
+Photos from the phone to the PC: [photos.md](photos.md) has the design and the owner's checklist.
+- **Who.** The `photos` feature is granted like `keyboard` (TLS, a device paired over TLS, an approved network), and only
+  by hosts that keep received photos. On top of it, the owner's switch on the PC (on by default) decides every photo; no
+  message can change it. `photo.state` tells the phone, once after `session.ready` and whenever it changes.
+- **One at a time.** `photo.offer` → `photo.accept` (the PC checked the switch, the size, its folder and the room on its
+  drive) or `photo.result` with an error. Only after the accept does the phone send the bytes, as **binary messages**
+  of 1 to 32 768 bytes, in order, together exactly `bytes`, never more than 8 unacknowledged. A second offer before the
+  first one's result is `busy`; ids must increase (`duplicate`).
+- **Checked by its bytes.** Once the first 64 bytes arrived, the PC checks that they start a JPEG, PNG, HEIC, GIF or
+  WebP (the fixtures' `photos.formatExamples`); if not, `not_image` at once, and up to 8 parts already on their way are
+  discarded. Any other binary message closes the session (`1003`); an empty one, one larger than 32 768 bytes, or bytes
+  beyond the size offered close it with `4000` (or `1009`).
+- **Written whole, named by the PC.** All of it in memory first; then a temporary file, renamed to
+  `Photo <date> <time>.<extension of its format>` (with ` (2)` … when taken), never overwriting a file. Cancel, a
+  30-second stall (`timeout`), the switch and every end of the session drop it: nothing partial is ever on disk.
+- **Shown when the send ends.** `photo.end` → the PC shows the send's saved photos as the owner chose (one opens in its
+  app, several in their folder, selected; or nothing) and answers `photo.done`. A session that ends first shows nothing.
+- **Never logged.** Counts and sizes only; results carry codes.
+
 ## Keyboard lab (S2, development only)
 
 `transfer.text` with `deliver`: `lab` saves a keyboard-lab recording from the phone's `?lab` page as a
@@ -375,7 +410,7 @@ chooses the file name and never overwrites a file (`write_failed` if it can't wr
 | code | meaning | client behavior |
 |---|---|---|
 | 1001 | host shutting down; LAN access closed because the PC's network changed; or trust suspended because a revocation couldn't be saved | reconnect with backoff (keep the credential) |
-| 1003 / 1009 | binary frame / message too big | (client bug) |
+| 1003 / 1009 | binary frame (other than an accepted photo's part) / message too big | (client bug) |
 | 4000 | protocol error | stop; offer "Try again" |
 | 4001 | unsupported protocol version | stop; offer "Reload" |
 | 4002 | unknown/expired device credential | forget credential; ask to pair |
@@ -399,7 +434,8 @@ unknown fields) and new client message types, because a page always comes from a
 as itself, and a stale page only sends types its host already knows. M0.5 added `input.zoom`,
 `input.drag_start` and the pong timing fields this way; M1.0a added `secure`, `features`, `4009` and
 the per-type limits; M1.1 added the transfer messages. M1.5 added the host message `context.app` (to sessions
-granted `context`). A page from before M1.5 stops on it as an unknown type (left open across
+granted `context`). M2.3 added the photo messages, and the phone's binary messages for an accepted photo (a host from
+before M2.3 never grants `photos`, so a page never sends them there). A page from before M1.5 stops on it as an unknown type (left open across
 the update, it says "Update needed" from M1.5 on); the service worker's marked offline copy reloads into
 the PC's current page once the PC answers. A bump becomes necessary once clients can be newer than hosts (e.g. a
 separately hosted client, see [https-trusted-origin.md](reports/https-trusted-origin.md)).

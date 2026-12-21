@@ -1123,8 +1123,30 @@ button {
   font-size: 17px;
 }
 
+/* M2.3: three tabs (From PC, To PC, Photos) share the header's width with Done; the heading is for VoiceOver only. */
 .transfer-header .segmented {
-  margin-left: auto;
+  flex: 1;
+  min-width: 0;
+}
+
+.transfer-header .segmented button {
+  flex: 1;
+  min-width: 0;
+  padding: 0 6px;
+  white-space: nowrap;
+}
+
+/* Read by VoiceOver, not shown. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 
 .segmented button[role='tab'][aria-selected='true'] {
@@ -2610,4 +2632,217 @@ button {
   padding: 0 8px;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+}
+
+/*
+ * Photos to the PC (M2.3): the picker's button, a grid of the photos with their progress, and the drop area that shows
+ * while photos are dragged over the app.
+ */
+.photo-pick {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  min-height: 48px;
+  cursor: pointer;
+}
+
+/* The input stays in the label (Safari opens its picker for the tap on it) but takes no room and isn't seen. */
+.photo-pick input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.photo-pick[data-disabled='true'] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.photo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(60px, 1fr));
+  gap: 6px;
+  max-height: 22dvh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+
+.photo-tile {
+  position: relative;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--surface-pressed);
+}
+
+.photo-tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  -webkit-user-drag: none;
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+
+.photo-glyph {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: var(--muted);
+}
+
+/* Waiting photos are dimmed; ones that didn't go are dimmed further. */
+.photo-tile[data-status='waiting'] img,
+.photo-tile[data-status='waiting'] .photo-glyph {
+  opacity: 0.55;
+}
+
+.photo-tile:is([data-status='failed'], [data-status='skipped'], [data-status='cancelled']) img,
+.photo-tile:is([data-status='failed'], [data-status='skipped'], [data-status='cancelled']) .photo-glyph {
+  opacity: 0.35;
+  filter: grayscale(1);
+}
+
+.photo-progress {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  left: 6px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgb(0 0 0 / 0.35);
+}
+
+.photo-progress span {
+  display: block;
+  height: 100%;
+  background: #fff;
+  transform-origin: left;
+  transition: transform 120ms linear;
+}
+
+.photo-spinner {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
+  border: 2.5px solid rgb(255 255 255 / 0.45);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: overlay-spin 0.8s linear infinite;
+}
+
+.photo-badge {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: 0 0 0 2px var(--surface);
+  animation: card-in 160ms ease-out;
+}
+
+.photo-badge[data-tone='ok'] {
+  background: var(--ok);
+}
+
+.photo-badge[data-tone='bad'] {
+  background: var(--bad);
+}
+
+.photos-body .transfer-actions .transfer-button {
+  flex: 1;
+}
+
+/* Above everything, the Screen Preview and the sheets included: whatever is open, a drop lands here. */
+.drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+  animation: card-in 120ms ease-out;
+}
+
+.drop-card {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  width: min(100%, 340px);
+  padding: 28px 20px;
+  border: 2px dashed var(--accent);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--accent);
+  text-align: center;
+}
+
+.drop-card strong {
+  color: var(--text);
+  font-size: 18px;
+}
+
+.drop-card span {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+/* Photos on their way, while the Transfer panel is closed: a dot on its dock button. */
+.dock-button[data-busy='true'] {
+  position: relative;
+}
+
+.dock-button[data-busy='true']::after {
+  content: '';
+  position: absolute;
+  top: 7px;
+  right: calc(50% - 18px);
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--accent);
+  animation: dock-busy 1.2s ease-in-out infinite;
+}
+
+@keyframes dock-busy {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dock-button[data-busy='true']::after {
+    animation: none;
+  }
+
+  .photo-progress span {
+    transition: none;
+  }
+
+  .photo-badge,
+  .drop-overlay {
+    animation: none;
+  }
 }

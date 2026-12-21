@@ -2,6 +2,7 @@ using Companion.Core.Clipboard;
 using Companion.Core.Context;
 using Companion.Core.Networking;
 using Companion.Core.Pairing;
+using Companion.Core.Photos;
 using Companion.Core.Protocol;
 using Companion.Core.Screen;
 
@@ -99,6 +100,18 @@ public sealed record CompanionServerOptions
 
     /// <summary>The owner's Screen Preview switch (off by default); null keeps Screen Preview off.</summary>
     public ScreenAccess? ScreenAccess { get; init; }
+
+    /// <summary>
+    /// Photos from paired phones (M2.3): the owner's settings (on or off, the folder, what happens after). Null means this
+    /// host keeps no photos, and then it never grants the <c>photos</c> feature.
+    /// </summary>
+    public PhotoAccess? Photos { get; init; }
+
+    /// <summary>How received photos are shown (Windows' shell, or the dry run's stand-in); null: saved, never shown.</summary>
+    public IPhotoShell? PhotoShell { get; init; }
+
+    /// <summary>The free bytes on a folder's drive (tests: their own); null asks Windows.</summary>
+    internal Func<string, long?>? PhotoFreeSpace { get; init; }
 
     /// <summary>How long an app must stay in front before the phone hears of it (Alt+Tab passes through several).</summary>
     public TimeSpan ContextDebounce { get; init; } = TimeSpan.FromMilliseconds(350);

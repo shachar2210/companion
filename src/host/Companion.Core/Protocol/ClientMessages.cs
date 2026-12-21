@@ -230,3 +230,17 @@ public sealed record LiveAckMessage(int Seq) : ClientMessage;
 
 /// <summary>M2.2: the phone needs a key frame (<c>live.key</c>): its decoder started over or lost its place.</summary>
 public sealed record LiveKeyMessage : ClientMessage;
+
+/// <summary>
+/// M2.3: the phone offers a photo of <paramref name="Bytes"/> bytes (<c>photo.offer</c>), as part of the owner's send
+/// <paramref name="Batch"/>. <paramref name="Id"/> is the phone's own counter, strictly increasing in a session. Nothing of
+/// the photo comes along (no name, no type): the PC answers <c>photo.accept</c> or <c>photo.result</c>, and only after an
+/// accept does the phone send the bytes, as binary messages.
+/// </summary>
+public sealed record PhotoOfferMessage(int Id, int Batch, int Bytes) : ClientMessage;
+
+/// <summary>M2.3: abandon photo <paramref name="Id"/> while it arrives (<c>photo.cancel</c>); nothing partial is written.</summary>
+public sealed record PhotoCancelMessage(int Id) : ClientMessage;
+
+/// <summary>M2.3: the owner's send <paramref name="Batch"/> is over (<c>photo.end</c>): the PC shows what it saved, as the owner chose.</summary>
+public sealed record PhotoEndMessage(int Batch) : ClientMessage;

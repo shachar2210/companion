@@ -6,6 +6,7 @@ using Companion.Core.Clipboard;
 using Companion.Core.Context;
 using Companion.Core.Input;
 using Companion.Core.Pairing;
+using Companion.Core.Photos;
 using Companion.Core.Protocol;
 using Companion.Core.Screen;
 using Microsoft.AspNetCore.Builder;
@@ -51,7 +52,8 @@ public sealed class CompanionServer : IAsyncDisposable
         // capture the screen never offers Screen Preview (M2.1).
         var features = options.Features
             .Where(f => f != Feature.Context || options.Foreground is not null)
-            .Where(f => f != Feature.Screen || options.ScreenCapture is not null);
+            .Where(f => f != Feature.Screen || options.ScreenCapture is not null)
+            .Where(f => f != Feature.Photos || options.Photos is not null);
         _options = options with { Features = [.. features] };
         _time = time;
 
@@ -83,6 +85,11 @@ public sealed class CompanionServer : IAsyncDisposable
         {
             ScreenPreview = new ScreenPreviewService(capture, options.ScreenAccess ?? new ScreenAccess(), time: time, live: options.LiveVideo);
         }
+
+        if (options.Photos is { } photos)
+        {
+            Photos = new PhotoService(photos, options.PhotoShell ?? NoPhotoShell.Instance, time, options.PhotoFreeSpace);
+        }
     }
 
     public InputDispatcher Input { get; }
@@ -94,6 +101,9 @@ public sealed class CompanionServer : IAsyncDisposable
 
     /// <summary>Screen Preview (M2.1): the owner's switch and who is viewing; null when the host can't capture the screen.</summary>
     public ScreenPreviewService? ScreenPreview { get; }
+
+    /// <summary>Photos from paired phones (M2.3): the owner's settings and every finished send; null when this host keeps none.</summary>
+    public PhotoService? Photos { get; }
 
     public DeviceRegistry Devices { get; }
 
@@ -300,6 +310,7 @@ public sealed class CompanionServer : IAsyncDisposable
         StallMonitor.Dispose();
         Apps?.Dispose();
         ScreenPreview?.Dispose();
+        Photos?.Dispose();
         Input.ReleaseAll();
     }
 
@@ -395,7 +406,7 @@ public sealed class CompanionServer : IAsyncDisposable
             var remote = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
             var connection = new ControlConnection(
                 socket, remote, ArrivedViaLan(context), _options, Sessions, Pairing, Devices, _time, Clock, StallMonitor,
-                _options.Clipboard ?? UnavailableClipboard.Instance, report => TransferFinished?.Invoke(report), () => TextInjecting?.Invoke(), _lab, Apps, ScreenPreview);
+                _options.Clipboard ?? UnavailableClipboard.Instance, report => TransferFinished?.Invoke(report), () => TextInjecting?.Invoke(), _lab, Apps, ScreenPreview, Photos);
             await connection.RunAsync();
         }
         finally

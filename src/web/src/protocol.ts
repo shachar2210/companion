@@ -67,6 +67,22 @@ export interface ScreenDisplay {
   primary: boolean
 }
 
+/** Photos from this phone to the PC (M2.3, fixtures `photos`). */
+export const PHOTO_MAX_BYTES = 67108864
+/** A photo travels in binary messages of at most this many bytes, after the PC accepted it. */
+export const PHOTO_PART_BYTES = 32768
+/** Never more parts than this sent and not yet acknowledged by the PC. */
+export const PHOTO_MAX_IN_FLIGHT = 8
+/** The most photos one send carries. */
+export const PHOTO_MAX_BATCH = 50
+export const PHOTO_IDLE_TIMEOUT_MS = 30000
+/** What the PC keeps, judged by the bytes themselves. */
+export const PHOTO_FORMATS = ['jpeg', 'png', 'heic', 'gif', 'webp'] as const
+export const PHOTO_ERRORS = ['busy', 'duplicate', 'disabled', 'too_large', 'not_image', 'no_space', 'write_failed', 'cancelled', 'timeout'] as const
+/** What the PC did when a send was over: opened the one photo, opened their folder (selected), or nothing. */
+export const PHOTO_SHOWN = ['opened', 'folder', 'none'] as const
+export type PhotoShown = (typeof PHOTO_SHOWN)[number]
+
 /** Pairing (fixtures, `pairing`): the code typed from the PC screen, and how many wrong ones withdraw it. */
 export const PAIRING_CODE_DIGITS = 8
 export const MAX_PAIRING_CODE_ATTEMPTS = 5
@@ -146,6 +162,12 @@ export type ClientMessage =
   | { type: 'live.ack'; seq: number }
   /** M2.2: a key frame, please (the decoder started over). */
   | { type: 'live.key' }
+  /** M2.3: a photo of `bytes` bytes, part of the owner's send `batch`; its bytes follow as binary messages once accepted. */
+  | { type: 'photo.offer'; id: number; batch: number; bytes: number }
+  /** M2.3: stop sending photo `id` (nothing partial is kept on the PC). */
+  | { type: 'photo.cancel'; id: number }
+  /** M2.3: the owner's send is over: the PC shows what it saved, as the owner chose there. */
+  | { type: 'photo.end'; batch: number }
 
 /** What the PC does with text from the phone: put it on its clipboard, also press Ctrl+V, or type it. */
 export type TransferDelivery = 'clipboard' | 'paste' | 'type' | 'lab'
@@ -211,6 +233,16 @@ export type HostMessage =
   | { type: 'live.frame'; seq: number; key: boolean; bytes: number; parts: number }
   /** M2.2: Live's numbers on the PC over the last couple of seconds (diagnostics). */
   | { type: 'live.stats'; fps: number; kbps: number; captureMs: number; encodeMs: number; rttMs: number; skipped: number }
+  /** M2.3: whether the owner lets the PC take photos now (after session.ready, and whenever it changes). */
+  | { type: 'photo.state'; enabled: boolean }
+  /** M2.3: send photo `id` now, as binary messages. */
+  | { type: 'photo.accept'; id: number }
+  /** M2.3: part `part` (from 0) of photo `id` arrived. */
+  | { type: 'photo.ack'; id: number; part: number }
+  /** M2.3: photo `id` was saved (`format`: what its bytes are) or not (`error`: a code; a newer PC may send another). */
+  | { type: 'photo.result'; id: number; ok: boolean; error?: string; format?: string }
+  /** M2.3: the send `batch` is over on the PC: `saved` photos, and what it `shown` (a newer PC may send another word). */
+  | { type: 'photo.done'; batch: number; saved: number; shown: string }
 
 export type ParseError = 'malformed' | 'unsupported_version' | 'unknown_type' | 'invalid_field'
 
@@ -377,9 +409,37 @@ export function parseHostMessage(raw: string): ParseResult {
         ? ok({ type: 'live.stats', fps: fps as number, kbps: kbps as number, captureMs: captureMs as number, encodeMs: encodeMs as number, rttMs: rttMs as number, skipped: skipped as number })
         : fail('invalid_field')
     }
+    case 'photo.state': {
+      const { enabled } = value
+      return typeof enabled === 'boolean' ? ok({ type: 'photo.state', enabled }) : fail('invalid_field')
+    }
+    case 'photo.accept': {
+      const { id } = value
+      return isPositiveInteger(id) ? ok({ type: 'photo.accept', id }) : fail('invalid_field')
+    }
+    case 'photo.ack': {
+      const { id, part } = value
+      return isPositiveInteger(id) && isIndex(part) ? ok({ type: 'photo.ack', id, part }) : fail('invalid_field')
+    }
+    case 'photo.result': {
+      const { id, ok: saved, error, format } = value
+      if (!isPositiveInteger(id) || typeof saved !== 'boolean') return fail('invalid_field')
+      if (error !== undefined && !isShortText(error)) return fail('invalid_field')
+      if (format !== undefined && !isShortText(format)) return fail('invalid_field')
+      return ok({ type: 'photo.result', id, ok: saved, ...(error !== undefined && { error }), ...(format !== undefined && { format }) })
+    }
+    case 'photo.done': {
+      const { batch, saved, shown } = value
+      return isPositiveInteger(batch) && isIndex(saved) && isShortText(shown) ? ok({ type: 'photo.done', batch, saved, shown }) : fail('invalid_field')
+    }
     default:
       return typeof value.type === 'string' ? fail('unknown_type') : fail('invalid_field')
   }
+}
+
+/** A code or word from the PC: a string, and short (never shown as anything but our own words for it). */
+function isShortText(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 64
 }
 
 /** Only the fields this page knows, so nothing else a host sends is kept. */

@@ -1,6 +1,7 @@
 using System.Globalization;
 using Companion.Core.Networking;
 using Companion.Core.Pairing;
+using Companion.Core.Photos;
 using Companion.Host;
 using Companion.Host.Https;
 using Companion.Host.LocalHttps;
@@ -363,4 +364,74 @@ internal static class ScreenPreviewWords
         (true, null) => ("On: a paired iPhone shows this PC's screen while Screen Preview is open on it. Companion shows it here, on the Overview and in the notification area. Nothing is recorded or saved.", Tone.Neutral),
         _ => ("Off: iPhones can't see this PC's screen. Turn it on to check the screen from your iPhone; nothing is recorded or saved.", Tone.Neutral),
     };
+}
+
+/// <summary>Settings › Photos in words (M2.3): what the choices mean, and what changed.</summary>
+internal static class PhotoSettingsWords
+{
+    public const string Heading = "Photos";
+
+    public const string Switch = "Let paired iPhones send photos to this PC";
+
+    public const string AfterHeading = "When photos arrive";
+
+    public const string Open = "Open them: one in its app, several in their folder, selected";
+
+    public const string ShowInFolder = "Show them in their folder, selected";
+
+    public const string Save = "Only save them (a notification says where)";
+
+    /// <summary>The line under the section: on or off, and where they go.</summary>
+    public static (string Text, Tone Tone) Describe(PhotoSettings photos) => photos.Enabled
+        ? ($"On: on your iPhone, open Transfer › Photos and choose photos, or drag them from the Photos app onto Companion. They're saved in {photos.FolderDisplay}.", Tone.Good)
+        : ("Off: iPhones can't send photos to this PC. Tick the box to take photos from your paired iPhone.", Tone.Neutral);
+
+    public static string Folder(PhotoSettings photos) => $"Saved in {photos.FolderDisplay}";
+
+    /// <summary>The Activity line for a change the owner made.</summary>
+    public static string Changed(PhotoSettings before, PhotoSettings after)
+    {
+        if (before.Enabled != after.Enabled)
+        {
+            return after.Enabled
+                ? $"Photos: on. Paired iPhones can send photos to this PC; they're saved in {after.FolderDisplay}."
+                : "Photos: off. iPhones can't send photos to this PC.";
+        }
+
+        if (!string.Equals(before.Folder, after.Folder, StringComparison.OrdinalIgnoreCase))
+        {
+            return $"Photos: new photos are saved in {after.FolderDisplay}.";
+        }
+
+        return after.After switch
+        {
+            PhotoAfterReceive.ShowInFolder => "Photos: when photos arrive, Companion shows them in their folder.",
+            PhotoAfterReceive.Save => "Photos: when photos arrive, Companion only saves them and says where.",
+            _ => "Photos: when photos arrive, Companion opens them.",
+        };
+    }
+
+    /// <summary>Whether Companion can write in <paramref name="folder"/> (it tries, with a file it removes at once): null, or why not.</summary>
+    public static string? CheckWritable(string folder)
+    {
+        if (!Path.IsPathFullyQualified(folder))
+        {
+            return "Choose a folder on this PC.";
+        }
+
+        var probe = Path.Combine(folder, $".companion-check-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            Directory.CreateDirectory(folder);
+            using (new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose))
+            {
+            }
+
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return $"Companion can't save photos in that folder ({ex.GetType().Name}). Choose another one.";
+        }
+    }
 }

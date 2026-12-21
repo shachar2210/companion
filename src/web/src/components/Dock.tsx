@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useSyncExternalStore, type ReactNode } from 'react'
 import type { HostConnection } from '../connection'
 import type { MouseButtonsSetting } from '../settings'
 import { ButtonBar } from './ButtonBar'
@@ -25,11 +25,14 @@ interface DockProps {
  * Keyboard needs a tap of its own (onClick), because it opens the iPhone keyboard within the tap.
  */
 export function Dock({ panel, onToggle, connection, ready, mouseButtons, dragLocked, onDragLockChange }: DockProps) {
+  // M2.3: photos still on their way show on the Transfer button while its panel is closed (open, it shows them itself).
+  const photos = useSyncExternalStore(connection.photos.subscribe, connection.photos.getSnapshot)
+  const sending = panel !== 'transfer' && (photos.send.kind === 'waiting' || photos.send.kind === 'sending' || photos.send.kind === 'finishing')
   return (
     <nav className="dock" aria-label="Modes">
       <div className="dock-modes">
         <DockButton className="keyboard-toggle" label="Keyboard" active={panel === 'keyboard'} onClick={() => onToggle('keyboard')} icon={KEYBOARD} />
-        <DockButton className="transfer-toggle" label="Transfer" accessibleName="Transfer text" active={panel === 'transfer'} onClick={() => onToggle('transfer')} icon={TRANSFER} />
+        <DockButton className="transfer-toggle" label="Transfer" accessibleName={sending ? 'Transfer, sending photos' : undefined} busy={sending} active={panel === 'transfer'} onClick={() => onToggle('transfer')} icon={TRANSFER} />
         <DockButton className="actions-toggle" label="Actions" active={panel === 'actions'} onClick={() => onToggle('actions')} icon={ACTIONS} />
       </div>
       {mouseButtons === 'compact' && <ButtonBar variant="compact" connection={connection} enabled={ready} dragLocked={dragLocked} onDragLockChange={onDragLockChange} />}
@@ -37,9 +40,9 @@ export function Dock({ panel, onToggle, connection, ready, mouseButtons, dragLoc
   )
 }
 
-function DockButton({ className, label, accessibleName, active, onClick, icon }: { className: string; label: string; accessibleName?: string; active: boolean; onClick: () => void; icon: ReactNode }) {
+function DockButton({ className, label, accessibleName, active, busy = false, onClick, icon }: { className: string; label: string; accessibleName?: string; active: boolean; busy?: boolean; onClick: () => void; icon: ReactNode }) {
   return (
-    <button type="button" className={`dock-button ${className}`} aria-label={accessibleName ?? label} aria-expanded={active} onClick={onClick}>
+    <button type="button" className={`dock-button ${className}`} aria-label={accessibleName ?? label} aria-expanded={active} data-busy={busy ? 'true' : undefined} onClick={onClick}>
       {icon}
       <span className="dock-label" aria-hidden="true">
         {label}

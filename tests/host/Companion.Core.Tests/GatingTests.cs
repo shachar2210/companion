@@ -31,10 +31,10 @@ public sealed class FeaturePolicyTests
     }
 
     [Fact]
-    public void The_keyboard_clipboard_context_and_screen_are_implemented_and_only_a_fully_secure_session_gets_them()
+    public void The_keyboard_clipboard_context_screen_and_photos_are_implemented_and_only_a_fully_secure_session_gets_them()
     {
-        Assert.Equal([Feature.Keyboard, Feature.Clipboard, Feature.Context, Feature.Screen], FeaturePolicy.Implemented);
-        Assert.Equal(new HashSet<Feature> { Feature.Keyboard, Feature.Clipboard, Feature.Context, Feature.Screen }, FeaturePolicy.Grant(new SessionSecurity(true, true, true)));
+        Assert.Equal([Feature.Keyboard, Feature.Clipboard, Feature.Context, Feature.Screen, Feature.Photos], FeaturePolicy.Implemented);
+        Assert.Equal(new HashSet<Feature> { Feature.Keyboard, Feature.Clipboard, Feature.Context, Feature.Screen, Feature.Photos }, FeaturePolicy.Grant(new SessionSecurity(true, true, true)));
         Assert.Empty(FeaturePolicy.Grant(new SessionSecurity(EncryptedTransport: false, DevicePairedSecurely: true, NetworkApproved: true)));
         Assert.Empty(FeaturePolicy.Grant(new SessionSecurity(EncryptedTransport: true, DevicePairedSecurely: false, NetworkApproved: true)));
         Assert.Empty(FeaturePolicy.Grant(new SessionSecurity(EncryptedTransport: true, DevicePairedSecurely: true, NetworkApproved: false)));
@@ -73,6 +73,38 @@ public sealed class MessageGateTests
         Assert.Equal(Admission.Accept, gate.Admit(new PingMessage(1), 30, screen));
         _time.Advance(TimeSpan.FromSeconds(1));
         Assert.Equal(Admission.Accept, gate.Admit(new ScreenCaptureMessage(100, 0), 60, screen));
+    }
+
+    [Fact]
+    public void Photo_messages_need_the_photos_feature_and_a_whole_send_fits_their_own_budget()
+    {
+        var gate = new MessageGate(RateBudgets.Default, _time);
+        var photos = new HashSet<Feature> { Feature.Photos };
+        var everythingElse = new HashSet<Feature> { Feature.Keyboard, Feature.Clipboard, Feature.Context, Feature.Screen };
+
+        Assert.Equal(Admission.FeatureUnavailable, gate.Admit(new PhotoOfferMessage(1, 1, 1000), 60, None));
+        Assert.Equal(Admission.FeatureUnavailable, gate.Admit(new PhotoCancelMessage(1), 40, everythingElse));
+        Assert.Equal(Admission.FeatureUnavailable, gate.Admit(new PhotoEndMessage(1), 40, everythingElse));
+        Assert.Equal(Admission.TooLarge, gate.Admit(new PhotoOfferMessage(1, 1, 1000), 1025, photos));
+
+        // The largest send (50 offers and its end) at once fits the burst; a flood past it closes the session.
+        for (var i = 0; i < Companion.Core.Photos.PhotoProtocol.MaxBatch; i++)
+        {
+            Assert.Equal(Admission.Accept, gate.Admit(new PhotoOfferMessage(i + 1, 1, 1000), 60, photos));
+        }
+
+        Assert.Equal(Admission.Accept, gate.Admit(new PhotoEndMessage(1), 40, photos));
+        for (var i = 0; i < RateBudgets.Default.Photo.Burst - Companion.Core.Photos.PhotoProtocol.MaxBatch - 1; i++)
+        {
+            Assert.Equal(Admission.Accept, gate.Admit(new PhotoCancelMessage(i + 1), 40, photos));
+        }
+
+        Assert.Equal(Admission.RateLimited, gate.Admit(new PhotoOfferMessage(99, 2, 1000), 60, photos));
+
+        // Its own budget: photos never use up what the touchpad's buttons and pings need.
+        Assert.Equal(Admission.Accept, gate.Admit(new PingMessage(1), 30, photos));
+        _time.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(Admission.Accept, gate.Admit(new PhotoOfferMessage(100, 2, 1000), 60, photos));
     }
 
     [Fact]

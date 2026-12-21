@@ -7,6 +7,7 @@ using Companion.Core.Context;
 using Companion.Core.Input;
 using Companion.Core.Keyboard;
 using Companion.Core.Pairing;
+using Companion.Core.Photos;
 using Companion.Core.Protocol;
 using Companion.Core.Screen;
 using Companion.Core.Transfers;
@@ -93,6 +94,11 @@ public sealed class ProtocolContractTests
                 "live.state" => HostMessageJsonContext.Default.LiveStateMessage,
                 "live.frame" => HostMessageJsonContext.Default.LiveFrameMessage,
                 "live.stats" => HostMessageJsonContext.Default.LiveStatsMessage,
+                "photo.state" => HostMessageJsonContext.Default.PhotoStateMessage,
+                "photo.accept" => HostMessageJsonContext.Default.PhotoAcceptMessage,
+                "photo.ack" => HostMessageJsonContext.Default.PhotoAckMessage,
+                "photo.result" => HostMessageJsonContext.Default.PhotoResultMessage,
+                "photo.done" => HostMessageJsonContext.Default.PhotoDoneMessage,
                 var other => throw new InvalidOperationException($"No C# type for '{other}'"),
             };
 
@@ -139,6 +145,7 @@ public sealed class ProtocolContractTests
             ["transfer"] = (RateBudgets.Default.Transfer, "close"),
             ["screen"] = (RateBudgets.Default.Screen, "close"),
             ["live"] = (RateBudgets.Default.Live, "close"),
+            ["photo"] = (RateBudgets.Default.Photo, "close"),
         };
 
         Assert.Equal(expected.Keys.Order(), budgets.EnumerateObject().Select(p => p.Name).Where(n => n != "$comment").Order());
@@ -181,6 +188,12 @@ public sealed class ProtocolContractTests
             Assert.Equal(Feature.Clipboard, MessagePolicy.For(parsed).Feature);
             Assert.Equal(MessageBudget.Transfer, MessagePolicy.For(parsed).Budget);
         }
+        else if (parsed is PhotoOfferMessage or PhotoCancelMessage or PhotoEndMessage)
+        {
+            // M2.3: every photo message needs the photos feature and draws from its own budget.
+            Assert.Equal(Feature.Photos, MessagePolicy.For(parsed).Feature);
+            Assert.Equal(MessageBudget.Photo, MessagePolicy.For(parsed).Budget);
+        }
         else if (parsed is LiveAckMessage)
         {
             // M2.2: Live's acknowledgements need the screen feature and have a budget of their own (30 a second).
@@ -208,13 +221,49 @@ public sealed class ProtocolContractTests
     }
 
     [Fact]
-    public void Features_match_the_contract_and_the_keyboard_clipboard_context_and_screen_are_implemented()
+    public void Features_match_the_contract_and_the_keyboard_clipboard_context_screen_and_photos_are_implemented()
     {
         var features = Fixtures.GetProperty("features");
 
         Assert.Equal(Enum.GetValues<Feature>().Select(FeaturePolicy.WireName), features.GetProperty("known").EnumerateArray().Select(e => e.GetString()));
         Assert.Equal(FeaturePolicy.Implemented.Select(FeaturePolicy.WireName), features.GetProperty("implemented").EnumerateArray().Select(e => e.GetString()));
-        Assert.Equal([Feature.Keyboard, Feature.Clipboard, Feature.Context, Feature.Screen], FeaturePolicy.Implemented);
+        Assert.Equal([Feature.Keyboard, Feature.Clipboard, Feature.Context, Feature.Screen, Feature.Photos], FeaturePolicy.Implemented);
+    }
+
+    [Fact]
+    public void Photo_limits_formats_and_codes_match_the_contract()
+    {
+        var photos = Fixtures.GetProperty("photos");
+
+        Assert.Equal(PhotoProtocol.MaxPhotoBytes, photos.GetProperty("maxPhotoBytes").GetInt32());
+        Assert.Equal(PhotoProtocol.PartBytes, photos.GetProperty("partBytes").GetInt32());
+        Assert.Equal(PhotoProtocol.MaxInFlight, photos.GetProperty("maxInFlight").GetInt32());
+        Assert.Equal(PhotoProtocol.MaxBatch, photos.GetProperty("maxBatch").GetInt32());
+        Assert.Equal(PhotoProtocol.IdleTimeout.TotalMilliseconds, photos.GetProperty("idleTimeoutMs").GetDouble());
+        Assert.Equal(ImageFormats.All.Select(ImageFormats.WireName), photos.GetProperty("formats").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(PhotoProtocol.Errors.All, photos.GetProperty("errors").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(PhotoProtocol.Shown.All, photos.GetProperty("shown").EnumerateArray().Select(e => e.GetString()));
+
+        // A part is a WebSocket message the session reads whole; a whole send's offers and its end fit the burst.
+        Assert.Equal(ProtocolConstants.MaxFrameBytes, PhotoProtocol.PartBytes);
+        Assert.True(PhotoProtocol.MaxBatch + 2 <= RateBudgets.Default.Photo.Burst);
+        Assert.True(ImageFormats.HeadBytes <= PhotoProtocol.PartBytes);
+    }
+
+    public static TheoryData<string> FormatExamples =>
+        [.. Fixtures.GetProperty("photos").GetProperty("formatExamples").EnumerateArray().Select(e => e.GetProperty("name").GetString()!)];
+
+    [Theory]
+    [MemberData(nameof(FormatExamples))]
+    public void Photos_are_recognized_by_their_own_bytes_as_the_contract_shows(string name)
+    {
+        var example = Fixtures.GetProperty("photos").GetProperty("formatExamples").EnumerateArray().Single(e => e.GetProperty("name").GetString() == name);
+        var bytes = Convert.FromHexString(example.GetProperty("hex").GetString()!);
+        var expected = example.GetProperty("format");
+
+        var format = ImageFormats.Detect(bytes);
+
+        Assert.Equal(expected.ValueKind == JsonValueKind.Null ? null : expected.GetString(), format is { } f ? ImageFormats.WireName(f) : null);
     }
 
     [Fact]
@@ -512,6 +561,17 @@ public sealed class ProtocolContractTests
                 Assert.Equal(expected.GetProperty("seq").GetInt32(), ack.Seq);
                 break;
             case LiveStopMessage or LiveKeyMessage:
+                break;
+            case PhotoOfferMessage offer:
+                Assert.Equal(expected.GetProperty("id").GetInt32(), offer.Id);
+                Assert.Equal(expected.GetProperty("batch").GetInt32(), offer.Batch);
+                Assert.Equal(expected.GetProperty("bytes").GetInt32(), offer.Bytes);
+                break;
+            case PhotoCancelMessage cancel:
+                Assert.Equal(expected.GetProperty("id").GetInt32(), cancel.Id);
+                break;
+            case PhotoEndMessage end:
+                Assert.Equal(expected.GetProperty("batch").GetInt32(), end.Batch);
                 break;
             case TextInputMessage text:
                 Assert.Equal(expected.GetProperty("seq").GetInt64(), text.Seq);

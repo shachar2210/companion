@@ -7,6 +7,7 @@ using Companion.Core.Context;
 using Companion.Core.Input;
 using Companion.Core.Networking;
 using Companion.Core.Pairing;
+using Companion.Core.Photos;
 using Companion.Core.Screen;
 using Companion.Core.Transfers;
 using Companion.Host.Https;
@@ -17,6 +18,7 @@ using Companion.Windows.Input;
 using Companion.Windows.Networking;
 using Companion.Windows.Live;
 using Companion.Windows.Screen;
+using Companion.Windows.Shell;
 using Companion.Windows.Storage;
 using Microsoft.Extensions.Logging;
 
@@ -70,6 +72,13 @@ internal sealed record HostRuntimeOptions
     /// </summary>
     public ScreenAccess? ScreenAccess { get; init; }
 
+    /// <summary>
+    /// M2.3: the owner's photo settings. The desktop app keeps one for its lifetime (from its settings, changed only in its
+    /// window); the console host's comes from <c>--photos-dir</c> and <c>--no-photos</c>. Null: this host takes no photos.
+    /// Only HTTPS sessions can send any.
+    /// </summary>
+    public PhotoAccess? Photos { get; init; }
+
     public bool UsesTls => CertificatePath is not null || Managed is not null || Local is not null;
 
     public static HostRuntimeOptions From(HostCommandLine commandLine) => new()
@@ -87,6 +96,7 @@ internal sealed record HostRuntimeOptions
         NoDnsUpdate = commandLine.NoDnsUpdate,
         Local = commandLine.LocalHttps ? new LocalHttpsOptions(LocalHttpsOptions.DefaultDirectory(commandLine.ResolvedStateDirectory)) : null,
         ScreenAccess = new ScreenAccess(commandLine.ScreenPreview),
+        Photos = commandLine.NoPhotos ? null : new PhotoAccess(new PhotoSettings(true, commandLine.ResolvedPhotosDirectory, PhotoAfterReceive.Open)),
     };
 }
 
@@ -127,6 +137,9 @@ internal sealed record HostPlatform
 
     /// <summary>Live video (M2.2). Null: Windows' desktop, or the dry run's pattern (tests: a fake).</summary>
     public Func<ILiveVideo?>? LiveVideo { get; init; }
+
+    /// <summary>M2.3: how received photos are shown. Null: Windows' shell, or the dry run's stand-in (tests: a fake).</summary>
+    public Func<IPhotoShell>? PhotoShell { get; init; }
 
     public Action<ILoggingBuilder>? ConfigureLogging { get; init; }
 
@@ -333,6 +346,9 @@ internal sealed class HostRuntime : IAsyncDisposable
 
     public event Action<TransferReport>? TransferFinished;
 
+    /// <summary>M2.3: a phone's send of photos ended (counts and what was shown, never names or contents). Any thread.</summary>
+    public event Action<PhotoBatchReport>? PhotosReceived;
+
     /// <summary>Text or keys are about to be injected into the focused window, which may be the console.</summary>
     public event Action? TextInjecting;
 
@@ -503,6 +519,15 @@ internal sealed class HostRuntime : IAsyncDisposable
             live = _platform.LiveVideo is { } liveFactory ? liveFactory() : _options.DryRun ? new DryRunLiveVideo() : new Win32LiveVideo();
         }
 
+        // M2.3: photos from paired phones. Only HTTPS sessions can get the photos feature, so without a certificate there is
+        // no place for them at all. The dry run saves them but never opens anything on this PC.
+        var photos = _tls is not null ? _options.Photos : null;
+        IPhotoShell? photoShell = null;
+        if (photos is not null)
+        {
+            photoShell = _platform.PhotoShell?.Invoke() ?? (_options.DryRun ? new DryRunPhotoShell(text => Raise(NoticeLevel.Info, text)) : new ShellPhotoViewer());
+        }
+
         var options = new CompanionServerOptions
         {
             Endpoint = endpoint.IsLoopback ? endpoint : _platform.Listen?.Invoke(endpoint) ?? endpoint,
@@ -517,6 +542,8 @@ internal sealed class HostRuntime : IAsyncDisposable
             ScreenCapture = screen,
             LiveVideo = live,
             ScreenAccess = _options.ScreenAccess,
+            Photos = photos,
+            PhotoShell = photoShell,
         };
 
         var server = CompanionServer.Create(options, input, configureLogging: _platform.ConfigureLogging);
@@ -1033,6 +1060,15 @@ internal sealed class HostRuntime : IAsyncDisposable
                 RaiseStatus();
             };
         }
+
+        if (server.Photos is { } photos)
+        {
+            photos.BatchFinished += report =>
+            {
+                Raise(report.Saved > 0 ? NoticeLevel.Success : NoticeLevel.Warning, PhotoWords.Describe(report));
+                PhotosReceived?.Invoke(report);
+            };
+        }
     }
 
     private DnsSyncReport? _dnsFirst;
@@ -1159,6 +1195,10 @@ internal sealed class HostRuntime : IAsyncDisposable
         notes = [.. notes, new(false, _tls is not null
             ? "Transfer    text both ways with paired phones, only when the phone asks; the clipboard is never read otherwise"
             : "Transfer    off: text transfer needs HTTPS (--tls-cert)")];
+
+        notes = [.. notes, new(false, _tls is null || server.Photos is null
+            ? _tls is null ? "Photos      off: photos from phones need HTTPS (--tls-cert)" : "Photos      off (--no-photos)"
+            : $"Photos      from paired phones, only when the phone sends them; saved in {server.Photos.Access.Settings.Folder}")];
 
         notes = [.. notes, new(false, _tls is null
             ? "Profiles    off: the phone's action row needs HTTPS (--tls-cert)"

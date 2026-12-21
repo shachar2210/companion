@@ -141,6 +141,36 @@ public sealed record LiveFrameMessage(int Seq, bool Key, int Bytes, int Parts) :
 /// </summary>
 public sealed record LiveStatsMessage(double Fps, int Kbps, double CaptureMs, double EncodeMs, double RttMs, int Skipped) : HostMessage("live.stats");
 
+/// <summary>
+/// M2.3: whether the owner lets the PC take photos right now (<c>photo.state</c>): once after <c>session.ready</c> to a
+/// session with the <c>photos</c> feature, then whenever the owner changes it.
+/// </summary>
+public sealed record PhotoStateMessage(bool Enabled) : HostMessage("photo.state");
+
+/// <summary>M2.3: send photo <paramref name="Id"/> now (<c>photo.accept</c>): its parts follow as binary messages.</summary>
+public sealed record PhotoAcceptMessage(int Id) : HostMessage("photo.accept");
+
+/// <summary>M2.3: part <paramref name="Part"/> (counted from 0) of photo <paramref name="Id"/> arrived (<c>photo.ack</c>).</summary>
+public sealed record PhotoAckMessage(int Id, int Part) : HostMessage("photo.ack");
+
+/// <summary>
+/// M2.3: photo <paramref name="Id"/> was saved (<paramref name="Ok"/>, with the <paramref name="Format"/> its bytes are) or
+/// not (<paramref name="Error"/>, a code from <see cref="Companion.Core.Photos.PhotoProtocol.Errors"/>). Never a file name
+/// or a path.
+/// </summary>
+public sealed record PhotoResultMessage(
+    int Id,
+    bool Ok,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Error = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Format = null) : HostMessage("photo.result");
+
+/// <summary>
+/// M2.3: the owner's send <paramref name="Batch"/> is over on the PC too (<c>photo.done</c>): <paramref name="Saved"/>
+/// photos of it were saved, and <paramref name="Shown"/> says what the PC did (a code from
+/// <see cref="Companion.Core.Photos.PhotoProtocol.Shown"/>).
+/// </summary>
+public sealed record PhotoDoneMessage(int Batch, int Saved, string Shown) : HostMessage("photo.done");
+
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(PairPendingMessage))]
 [JsonSerializable(typeof(PairApprovedMessage))]
@@ -159,4 +189,9 @@ public sealed record LiveStatsMessage(double Fps, int Kbps, double CaptureMs, do
 [JsonSerializable(typeof(LiveStateMessage))]
 [JsonSerializable(typeof(LiveFrameMessage))]
 [JsonSerializable(typeof(LiveStatsMessage))]
+[JsonSerializable(typeof(PhotoStateMessage))]
+[JsonSerializable(typeof(PhotoAcceptMessage))]
+[JsonSerializable(typeof(PhotoAckMessage))]
+[JsonSerializable(typeof(PhotoResultMessage))]
+[JsonSerializable(typeof(PhotoDoneMessage))]
 public sealed partial class HostMessageJsonContext : JsonSerializerContext;

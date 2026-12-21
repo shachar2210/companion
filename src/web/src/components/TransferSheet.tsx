@@ -2,8 +2,10 @@ import { useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { HostConnection } from '../connection'
 import { MAX_TYPE_CHARS, type TransferDelivery } from '../protocol'
 import { httpUrl, utf8Length, type Incoming, type Outgoing, type TransferSnapshot } from '../transfer'
+import { PhotosPanel } from './PhotosPanel'
 
-export type TransferTab = 'from-pc' | 'to-pc'
+/** The Transfer panel's tabs: text from the PC, text to it, and photos to it (M2.3). */
+export type TransferTab = 'from-pc' | 'to-pc' | 'photos'
 
 interface TransferSheetProps {
   connection: HostConnection
@@ -16,22 +18,23 @@ interface TransferSheetProps {
 }
 
 /**
- * Text transfer, both ways, in a panel below the touchpad (the pad stays usable above it). Every
- * transfer starts with a tap: nothing is sent or read in the background. Received text is shown as
- * plain text, never as HTML, and lives only in memory.
+ * Transfer, in a panel below the touchpad (the pad stays usable above it): text both ways, and photos to the PC
+ * (M2.3). Every transfer starts with a tap (or, for photos, a drop): nothing is sent or read in the background.
+ * Received text is shown as plain text, never as HTML, and lives only in memory.
  */
 export function TransferSheet({ connection, tab, onTabChange, draft, onDraftChange, onClose }: TransferSheetProps) {
   const transfers = useSyncExternalStore(connection.transfers.subscribe, connection.transfers.getSnapshot)
 
   return (
-    <section className="transfer-sheet" aria-label="Transfer text">
+    <section className="transfer-sheet" aria-label="Transfer text and photos">
       <header className="transfer-header">
-        <h2>Transfer</h2>
-        <div className="segmented" role="tablist" aria-label="Direction">
+        <h2 className="visually-hidden">Transfer</h2>
+        <div className="segmented" role="tablist" aria-label="What to transfer">
           {(
             [
               ['from-pc', 'From PC'],
               ['to-pc', 'To PC'],
+              ['photos', 'Photos'],
             ] as const
           ).map(([value, label]) => (
             <button key={value} type="button" role="tab" aria-selected={tab === value} onClick={() => onTabChange(value)}>
@@ -44,13 +47,23 @@ export function TransferSheet({ connection, tab, onTabChange, draft, onDraftChan
         </button>
       </header>
 
-      <Availability transfers={transfers} />
-      {tab === 'from-pc' ? (
-        <FromPc connection={connection} transfers={transfers} />
+      {tab === 'photos' ? (
+        <PhotosPanel connection={connection} />
       ) : (
-        <ToPc connection={connection} transfers={transfers} draft={draft} onDraftChange={onDraftChange} />
+        <>
+          <Availability transfers={transfers} />
+          {tab === 'from-pc' ? (
+            <FromPc connection={connection} transfers={transfers} />
+          ) : (
+            <ToPc connection={connection} transfers={transfers} draft={draft} onDraftChange={onDraftChange} />
+          )}
+        </>
       )}
-      <p className="transfer-note">Sent only when you tap. Nothing is kept on this iPhone or in Windows clipboard history.</p>
+      <p className="transfer-note">
+        {tab === 'photos'
+          ? 'Sent only when you choose or drop them. Nothing is kept on this iPhone.'
+          : 'Sent only when you tap. Nothing is kept on this iPhone or in Windows clipboard history.'}
+      </p>
     </section>
   )
 }

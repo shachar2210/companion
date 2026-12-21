@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Windows.Forms;
 using Companion.Core.Networking;
 using Companion.Core.Pairing;
+using Companion.Core.Photos;
 using Companion.Core.Screen;
 using Companion.Host;
 using Companion.Host.Https;
@@ -28,6 +29,10 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
 
     // M2.1: the owner's Screen Preview switch, one for the app's lifetime, so a host restart keeps it as it is.
     private readonly ScreenAccess _screenAccess;
+
+    // M2.3: the owner's photo settings, likewise one for the app's lifetime; the folder they default to.
+    private readonly PhotoAccess _photoAccess;
+    private readonly string _defaultPhotoFolder;
     private readonly Control _ui = new();
     private readonly TrayIcons _icons = new();
     private readonly Icon _windowIcon;
@@ -47,6 +52,9 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
     private bool _quitting;
     private long _lastErrorBalloon;
 
+    // What a click on the balloon showing now does (M2.3: open the photos' folder); null opens the window.
+    private Action? _balloonClick;
+
     public TrayApplication(DesktopLaunch launch)
     {
         _launch = launch;
@@ -55,6 +63,12 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
         _errors = new ErrorLog(Path.Combine(_stateDirectory, "desktop-errors.log"));
         _settings = DesktopSettings.Load(_stateDirectory, out var settingsProblem);
         _screenAccess = new ScreenAccess(_settings.ScreenPreview);
+
+        // A copy started with its own state folder (a test copy) keeps its photos there too, never in the owner's Pictures.
+        _defaultPhotoFolder = launch.Overrides?.PhotosDirectory is { } photos ? Path.GetFullPath(photos)
+            : launch.Overrides?.StateDirectory is not null ? Path.Combine(_stateDirectory, "Photos")
+            : PhotoSettings.DefaultFolder;
+        _photoAccess = new PhotoAccess(DesktopPhotos.ToSettings(_settings.Photos, _defaultPhotoFolder));
         _windowIcon = TrayIcons.LoadMark(new Size(32, 32));
         _http = new Lazy<HttpClient>(() =>
         {
@@ -92,7 +106,20 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
 
         _tray.ContextMenuStrip = menu;
         _tray.DoubleClick += (_, _) => OpenWindow(PageKind.Overview);
-        _tray.BalloonTipClicked += (_, _) => OpenWindow(PageKind.Overview);
+        _tray.BalloonTipClicked += (_, _) =>
+        {
+            var click = _balloonClick;
+            _balloonClick = null;
+            if (click is not null)
+            {
+                click();
+            }
+            else
+            {
+                OpenWindow(PageKind.Overview);
+            }
+        };
+        _tray.BalloonTipClosed += (_, _) => _balloonClick = null;
         UpdateStatus();
         _tray.Visible = true;
 
@@ -236,6 +263,7 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
         });
         runtime.SessionEnded += c => Post(() => Log(Tone.Neutral, $"Disconnected: “{c.Device?.Name}” ({c.EndReason}); its buttons and keys were released."));
         runtime.CertificateDownloaded += () => Post(() => _window?.OnCertificateDownloaded()); // Activity has the runtime's own line.
+        runtime.PhotosReceived += report => Post(() => OnPhotosReceived(report));
         runtime.LanChanged += change => Post(() => Log(change.State == LanAccessState.Open ? Tone.Good : Tone.Warning, change.State switch
         {
             LanAccessState.Open => "Network verified again: phones on the LAN can connect.",
@@ -346,14 +374,34 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
         _window?.AddActivity(entry);
     }
 
-    private void Balloon(string title, string text, ToolTipIcon icon)
+    /// <param name="onClick">What a click on it does; null opens the window.</param>
+    private void Balloon(string title, string text, ToolTipIcon icon, Action? onClick = null)
     {
         if (_quitting)
         {
             return;
         }
 
+        _balloonClick = onClick;
         _tray.ShowBalloonTip(5000, title, text, icon);
+    }
+
+    /// <summary>
+    /// M2.3: a send of photos ended. Activity has the runtime's line; when nothing opened on the PC (the owner chose to only
+    /// save them, or Windows couldn't show them), a notification says where they are, and a click opens that folder.
+    /// </summary>
+    private void OnPhotosReceived(PhotoBatchReport report)
+    {
+        if (report.Saved > 0 && report.Shown == PhotoProtocol.Shown.None)
+        {
+            var folder = _photoAccess.Settings.Folder;
+            var from = report.DeviceName is { Length: > 0 } name ? $" from “{name}”" : string.Empty;
+            Balloon(
+                report.Saved == 1 ? $"A photo{from}" : $"{report.Saved} photos{from}",
+                $"Saved in {report.Folder}. Click to open the folder.",
+                ToolTipIcon.Info,
+                () => OpenPhotoFolderAt(folder));
+        }
     }
 
     // ---- IDesktopHost: status
@@ -456,6 +504,70 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
             ? "Screen Preview: on. A paired iPhone can now show this PC's screen when you open Screen Preview on it."
             : "Screen Preview: off. iPhones can't see this PC's screen.");
         UpdateStatus();
+    }
+
+    public PhotoSettings Photos => _photoAccess.Settings;
+
+    public void SetPhotos(PhotoSettings photos)
+    {
+        var before = _photoAccess.Settings;
+        if (photos == before)
+        {
+            return;
+        }
+
+        _settings = _settings with { Photos = DesktopPhotos.From(photos, _defaultPhotoFolder) };
+        if (_settings.Save(_stateDirectory) is { } problem)
+        {
+            Log(Tone.Warning, $"Photos: {problem}; the choice holds until Companion quits.");
+        }
+
+        // Takes effect at once: off stops a photo on its way, and a connected iPhone hears it.
+        _photoAccess.Settings = photos;
+        Log(Tone.Neutral, PhotoSettingsWords.Changed(before, photos));
+        UpdateStatus();
+    }
+
+    public string? ChoosePhotoFolder(IWin32Window owner)
+    {
+        var current = _photoAccess.Settings.Folder;
+        using var dialog = new FolderBrowserDialog
+        {
+            Description = "Choose where photos from your iPhone go",
+            UseDescriptionForTitle = true,
+            ShowNewFolderButton = true,
+            InitialDirectory = Directory.Exists(current) ? current : Path.GetDirectoryName(current) ?? string.Empty,
+        };
+        if (dialog.ShowDialog(owner) != DialogResult.OK || string.IsNullOrWhiteSpace(dialog.SelectedPath))
+        {
+            return null;
+        }
+
+        var folder = dialog.SelectedPath;
+        if (PhotoSettingsWords.CheckWritable(folder) is { } problem)
+        {
+            return problem;
+        }
+
+        SetPhotos(_photoAccess.Settings with { Folder = folder });
+        return string.Empty;
+    }
+
+    public void OpenPhotoFolder() => OpenPhotoFolderAt(_photoAccess.Settings.Folder);
+
+    private void OpenPhotoFolderAt(string folder)
+    {
+        try
+        {
+            Directory.CreateDirectory(folder);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            Log(Tone.Warning, $"Photos: the folder couldn't be created ({ex.GetType().Name}). Choose another one in Settings › Photos.");
+            return;
+        }
+
+        MainWindow.OpenFolder(folder);
     }
 
     public string ForgetNetworks()
@@ -578,7 +690,11 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
 
     // ---- IDesktopHost: first-run setup
 
-    private HostRuntimeOptions CurrentOptions() => _launch.RuntimeOptions(_settings, _stateDirectory) with { ScreenAccess = _screenAccess };
+    private HostRuntimeOptions CurrentOptions() => _launch.RuntimeOptions(_settings, _stateDirectory) with
+    {
+        ScreenAccess = _screenAccess,
+        Photos = _launch.Overrides?.NoPhotos == true ? null : _photoAccess,
+    };
 
     private ManagedHttpsOptions ManagedOptions(string hostName) =>
         new(ManagedHttpsOptions.DefaultDirectory(_stateDirectory), hostName)
@@ -881,6 +997,7 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
                     break;
             }
 
+            details.Add(new("Photos folder", _photoAccess.Settings.Folder));
             details.Add(new("Data folder", _stateDirectory));
             details.Add(new("Error log", Path.Combine(_stateDirectory, "desktop-errors.log")));
             return details;

@@ -3,6 +3,7 @@ import type { CredentialStore } from './credentials'
 import { DIAGNOSTIC_PING_MS, type Diagnostics } from './diagnostics'
 import { LatencyTracker, type LatencySummary } from './latency'
 import { LiveVideoClient, type LiveEnvironment } from './liveVideo'
+import { PhotoClient, type PhotoEnvironment } from './photos'
 import { ScreenPreviewClient, type ScreenEnvironment } from './screenPreview'
 import { isAction, isKeyName, isModifier, orderModifiers, planEdit, MAX_CONTEXT, MAX_KEY_REPEAT, type ActionDefinition, type KeyName, type Modifier } from './keys'
 import { TransferClient } from './transfer'
@@ -100,7 +101,8 @@ export interface ConnectionSnapshot {
 export interface SocketLike {
   readonly readyState: number
   readonly bufferedAmount: number
-  send(data: string): void
+  /** Text: a message. Binary (M2.3): a part of a photo the PC accepted. */
+  send(data: string | Uint8Array<ArrayBuffer>): void
   close(code?: number, reason?: string): void
 }
 
@@ -129,6 +131,8 @@ export interface ConnectionOptions {
   screenEnvironment?: ScreenEnvironment
   /** Live video's browser parts (tests: fakes). */
   liveEnvironment?: LiveEnvironment
+  /** M2.3: timers and thumbnails for photos (tests: fakes). */
+  photoEnvironment?: PhotoEnvironment
 }
 
 const OPEN = 1
@@ -206,6 +210,9 @@ export class HostConnection {
   /** Text transfer to and from the PC over this connection (only while the host grants the clipboard feature). */
   readonly transfers: TransferClient
 
+  /** Photos to the PC (M2.3), on this same authenticated socket (only while the host grants the photos feature). */
+  readonly photos: PhotoClient
+
   private snapshot: ConnectionSnapshot
   private socket: SocketLike | null = null
   private pairing: PendingPairing | null = null
@@ -244,6 +251,16 @@ export class HostConnection {
     this.snapshot = { status: { kind: 'connecting' }, paired: stored !== null, knownHost: stored?.hostName ?? null, latency: null, keyboardRefusal: null, pairing: null, stops: 0, foreground: null, heldPairing: false }
     this.screen = new ScreenPreviewClient((message) => this.send(message), options.screenEnvironment)
     this.live = new LiveVideoClient((message) => this.send(message), options.liveEnvironment)
+    this.photos = new PhotoClient(
+      {
+        send: (message) => this.send(message),
+        sendBinary: (data) => {
+          if (this.socket?.readyState === OPEN) this.socket.send(data)
+        },
+        bufferedAmount: () => this.socket?.bufferedAmount ?? 0,
+      },
+      options.photoEnvironment,
+    )
     this.transfers = new TransferClient(
       { send: (message) => this.send(message), bufferedAmount: () => this.socket?.bufferedAmount ?? 0 },
       {
@@ -414,6 +431,7 @@ export class HostConnection {
   dispose(): void {
     this.teardown()
     this.transfers.dispose()
+    this.photos.dispose()
     this.listeners.clear()
   }
 
@@ -620,7 +638,8 @@ export class HostConnection {
   private onMessage(data: unknown): void {
     this.lastHeard = this.now()
     if (data instanceof ArrayBuffer) {
-      // Only Screen Preview sends binary: a still picture's parts or a live frame's, after their header, never mixed.
+      // Only Screen Preview's pictures come as binary (a photo's parts go the other way): a still picture's parts or a
+      // live frame's, after their header, never mixed.
       if (this.ready && this.features.includes('screen')) {
         if (this.binaryTarget === 'live') this.live.binary(data)
         else this.screen.binary(data)
@@ -653,6 +672,14 @@ export class HostConnection {
       case 'transfer.result':
         this.transfers.handle(message)
         break
+      case 'photo.state':
+      case 'photo.accept':
+      case 'photo.ack':
+      case 'photo.result':
+      case 'photo.done':
+        // Only a session granted the photos feature hears these; anything else is ignored.
+        if (this.ready && this.features.includes('photos')) this.photos.handle(message)
+        break
       case 'session.ready': {
         // Signed in with the stored credential: a QR link that came along wasn't needed.
         if (this.pairing?.afterAuth) this.pairing = null
@@ -670,6 +697,8 @@ export class HostConnection {
         this.startHeartbeat()
         this.setStatus({ kind: 'ready', hostName: message.hostName, secure: message.secure, features: message.features })
         this.screen.sessionStarted(message.features)
+        // Last: photos chosen or dropped while this connection was coming back go out now.
+        this.photos.sessionStarted(message.features, message.secure)
         break
       }
       case 'input.refused':
@@ -837,6 +866,8 @@ export class HostConnection {
     this.ready = false
     this.features = []
     this.transfers.sessionEnded()
+    // A photo on its way is put back in line (the PC keeps nothing partial); the send goes on once connected again.
+    this.photos.sessionEnded()
     // A picture on its way belonged to that session; Auto Refresh and Live stop with it.
     this.screen.sessionEnded()
     this.live.sessionEnded()
