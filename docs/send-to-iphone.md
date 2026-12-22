@@ -37,6 +37,9 @@ arrives.
   few seconds (lock the iPhone to see it). *Turn off* is there too.
 - **On the PC**, *Settings › Send to your iPhone › Notify iPhones when something waits for them* (on by default) is the
   owner's switch, and the line under it says which iPhones have them on.
+- **Not while Companion is open on the iPhone:** what the PC sends then shows in Transfer › From PC at once. One goes when
+  Companion is closed or in the background, also when it went there while something was on its way (the PC checks again
+  once the iPhone's connection ends or stops answering). Opening Companion clears it.
 - **What they say:** counts and kinds, the PC's name. Never a file name.
 - **How they travel:** Web Push. The PC encrypts each notification for that iPhone alone (RFC 8291, aes128gcm) and posts
   it to the iPhone's push service (Apple's, `*.push.apple.com`), identified with VAPID (RFC 8292). Apple sees that a
@@ -95,17 +98,22 @@ last chunk                                    ──▶   a File in memory: thum
    the PC post to an address of its choosing (the LAN, this PC, anywhere else).
 4. Every later session the page hands the subscription over again if the PC lost it (a subscription made for another
    key is let go; the owner turns notifications on again).
-5. When items wait: 3 seconds after the last was added (so a drop of ten files is one notification), if no session of
-   the phone is taking them and the owner's switch is on, the PC notifies every subscribed, trusted device. Items it
-   already announced aren't announced again.
+5. When items wait: 3 seconds after the last was added (so a drop of ten files is one notification), and again 3 seconds
+   after the phone's session ended or stopped answering (30 s) with items still waiting, if no session of the phone is
+   taking them and the owner's switch is on, the PC notifies every subscribed, trusted device. Items it already announced
+   aren't announced again (also after a restart of the host). The first version checked only once, after an item was
+   added: a photo sent while the iPhone was on its way to the background brought nothing (the owner, 2026-12-22).
 6. The phone's service worker shows every push as a notification (Safari takes the permission back from a page whose
-   pushes show nothing), with the PC's words only when they are plain text, and a tap focuses Companion or opens it.
+   pushes show nothing), with the PC's words only when they are plain text, and a tap focuses Companion or opens it. A
+   newer notification closes the older one with its tag first, so it alerts again (one that only replaces another
+   arrives silently); Companion, once connected and taking files, closes the waiting one.
 
 The VAPID token is a JWT (ES256) naming the push service as its audience, expiring 12 hours ahead (Apple: at most a
 day), with the subject `mailto:companion@example.com`: a self-hosted PC has no contact address of its own, and Companion
 never sends the owner's e-mail address to a push service. A token is reused until less than an hour of it is left
-(Apple: no more often than hourly). Requests carry `TTL: 43200`, `Urgency`, and `Topic: companion-waiting`, so a newer
-notification replaces an undelivered one. A `404` or `410` answer forgets that subscription; other refusals go to
+(Apple: no more often than hourly). Requests carry `TTL: 43200`, `Urgency: high` (Apple: "To attempt to deliver the
+notification immediately, specify high"; a lower urgency lets it wait for the phone's power considerations), and
+`Topic: companion-waiting`, so a newer notification replaces an undelivered one. A `404` or `410` answer forgets that subscription; other refusals go to
 Activity with their status and Apple's reason code.
 
 ### Where things are kept
@@ -134,6 +142,18 @@ Logs, Activity and reports have counts and sizes only: never a file name, a path
   *Your iPhone was told by a notification.*), *Sending to your iPhone…*, then a line per item (*Holiday.jpg · 2.4 MB ·
   on “iPhone”*). Buttons: *Choose files…*, *Add to Explorer's Send to*, *Cancel sending*, *Clear list*.
 - Activity: *Send to iPhone: “iPhone” received 2 photos and a file (4.1 MB).*, *Notifications: “iPhone” was notified.*
+
+## Tried on the owner's iPhone (2026-12-22)
+
+With the alpha.7 candidate, in the Home Screen app:
+
+- **Works:** photos sent from the PC arrive in Transfer › From PC; Explorer's Send to works; the PC's own
+  notifications (the notification area) show; the **test notification arrives** (so Apple accepts the PC's VAPID token,
+  placeholder subject included).
+- **Didn't:** no notification when a photo was sent with Companion in the background. Fixed the same day (step 5 above:
+  the PC checks again once the iPhone's connection ends or stops answering; urgent delivery; each notification alerts).
+  To check again on the iPhone.
+- With Companion open there is no notification, by design: the photo shows at once.
 
 ## What is not verified yet (the owner's iPhone)
 

@@ -48,6 +48,7 @@ public sealed class Outbox(TimeProvider? time = null)
     private readonly List<Entry> _entries = [];
     private int _lastId;
     private volatile bool _notifyPhone = true;
+    private int _announcedUpTo;
 
     public TimeProvider Time { get; } = time ?? TimeProvider.System;
 
@@ -341,6 +342,26 @@ public sealed class Outbox(TimeProvider? time = null)
         }
 
         Changed?.Invoke();
+        // It waits again: a session that can take it does, else the phone hears of it (unless it was told already).
+        Waiting?.Invoke();
+    }
+
+    /// <summary>
+    /// Whether the waiting items up to <paramref name="highestId"/> include some the phone wasn't told of yet; if so, they
+    /// count as told from now on. Kept with the outbox (the app's lifetime), so a restarted host doesn't repeat them.
+    /// </summary>
+    internal bool TryAnnounce(int highestId)
+    {
+        lock (_gate)
+        {
+            if (highestId <= _announcedUpTo)
+            {
+                return false;
+            }
+
+            _announcedUpTo = highestId;
+            return true;
+        }
     }
 
     /// <summary>Items that waited too long are let go (under <see cref="_gate"/>).</summary>

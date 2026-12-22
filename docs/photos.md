@@ -149,6 +149,11 @@ Report what happened in each; the HEIC and location answers decide whether the p
 
 ### Videos and resuming (M2.4): to try on the iPhone
 
+**Tried (the owner, 2026-12-22, alpha.7 candidate):** a video from the picker arrived and opened on the PC, with no
+*Compressing* on the iPhone first; switching to another app mid-way and back, it went on where it was. Not reported yet:
+a very long video (time, the screen staying on), Wi-Fi off and on, dragging a video from Photos.
+
+
 9. **A video from the picker:** Choose photos and videos › a 10-second video. Does iOS say *Compressing* or *Preparing*
    first (the picker may convert it)? Does it arrive as `Video ….mov` (or `.mp4`) and open on the PC? Does the tile
    show its first frame?

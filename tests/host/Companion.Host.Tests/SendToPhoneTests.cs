@@ -356,7 +356,8 @@ public sealed class SendToPhoneTests : IDisposable
 
         var request = Assert.Single(_push.Requests);
         Assert.Equal("https://web.push.apple.com/QGuQyavXutnMH", request.Endpoint);
-        Assert.Equal((PushService.Ttl, "normal", "companion-waiting"), (request.Ttl, request.Urgency, request.Topic));
+        // Urgent: Apple delivers it at once ("normal" may wait for the phone's power considerations).
+        Assert.Equal((PushService.Ttl, "high", "companion-waiting"), (request.Ttl, request.Urgency, request.Topic));
         Assert.StartsWith("vapid t=", request.Authorization, StringComparison.Ordinal);
         Assert.EndsWith($"k={host.Server.Push!.PublicKey}", request.Authorization, StringComparison.Ordinal);
         using var payload = JsonDocument.Parse(PushDecryption.Decrypt(request.Body, browser, auth));
@@ -392,6 +393,82 @@ public sealed class SendToPhoneTests : IDisposable
         _outbox.NotifyPhone = false;
         _outbox.Add([File("b.jpg", new byte[10])]);
         await host.Server.Send.NotifyIfAwayAsync();
+        Assert.Empty(_push.Requests);
+    }
+
+    [Fact]
+    public async Task A_phone_that_leaves_while_something_waits_for_it_hears_of_it_once_it_is_gone()
+    {
+        // The owner's iPhone, 2026-12-22: a photo sent while Companion went to the background brought no notification. The PC
+        // checked once, 3 seconds after the photo was added, while the phone still looked connected, and never again.
+        await using var host = await StartAsync();
+        host.Server.Send!.NotifyAfter = TimeSpan.FromMilliseconds(50);
+        var (phone, deviceId, secret) = await host.PairAsync();
+        await SubscribeAsync(phone);
+
+        _outbox.Add([File("a.jpg", new byte[1000])]);
+        await ReceiveTypeAsync(phone, "file.offer"); // Not answered: Companion is on its way to the background.
+        await Task.Delay(300, TestContext.Current.CancellationToken);
+        Assert.Empty(_push.Requests); // It still looked connected.
+
+        phone.Abort(); // iOS let go of it.
+        await phone.DisposeAsync();
+        await Eventually.TrueAsync(() => _push.Requests.Count == 1, "the phone hears what waits once it is gone");
+        Assert.Equal(("high", "companion-waiting"), (_push.Requests.Single().Urgency, _push.Requests.Single().Topic));
+        Assert.Equal(OutboxState.Waiting, Assert.Single(_outbox.Items).State);
+
+        // Told once: the phone looking in and leaving again without taking it doesn't repeat it.
+        var again = await host.AuthenticateAsync(deviceId, secret);
+        await ReceiveTypeAsync(again, "file.offer");
+        again.Abort();
+        await again.DisposeAsync();
+        await Eventually.TrueAsync(() => _outbox.Items[0].State == OutboxState.Waiting, "the item waits again");
+        await Task.Delay(300, TestContext.Current.CancellationToken);
+        Assert.Single(_push.Requests);
+    }
+
+    [Fact]
+    public async Task A_phone_that_stops_answering_hears_what_waits()
+    {
+        // Its socket stays open (an iPhone that froze the app before closing it): after 30 s without an answer the item waits
+        // again, that session takes nothing more, and the phone is told.
+        await using var host = await StartAsync();
+        host.Server.Send!.NotifyAfter = TimeSpan.FromMilliseconds(50);
+        var (phone, _, _) = await host.PairAsync();
+        await using var _ = phone;
+        await SubscribeAsync(phone);
+        _outbox.Add([File("a.mov", new byte[1000])]);
+        await ReceiveTypeAsync(phone, "file.offer");
+        await Task.Delay(300, TestContext.Current.CancellationToken);
+        Assert.Empty(_push.Requests);
+
+        _outboxTime.Advance(FileProtocol.IdleTimeout);
+        await phone.PingAsync(1); // Every message from the phone checks the time.
+        await ReceiveTypeAsync(phone, "pong");
+
+        await Eventually.TrueAsync(() => _push.Requests.Count == 1, "the phone hears what waits");
+        Assert.Equal(OutboxState.Waiting, Assert.Single(_outbox.Items).State);
+    }
+
+    [Fact]
+    public async Task A_phone_back_within_the_delay_hears_nothing_and_gets_it()
+    {
+        // A short drop (the Wi-Fi, a quick look at another app): the phone is back before the check, and takes it.
+        await using var host = await StartAsync();
+        host.Server.Send!.NotifyAfter = TimeSpan.FromSeconds(2);
+        var (phone, deviceId, secret) = await host.PairAsync();
+        await SubscribeAsync(phone);
+        _outbox.Add([File("a.jpg", new byte[1000])]);
+        await ReceiveTypeAsync(phone, "file.offer");
+        phone.Abort();
+        await phone.DisposeAsync();
+
+        await using var again = await host.AuthenticateAsync(deviceId, secret);
+        var id = (await ReceiveTypeAsync(again, "file.offer")).GetProperty("id").GetInt32();
+        await again.SendAsync(new { v = 1, type = "file.accept", id, from = 0 });
+        await ReceiveAllAsync(again, id, 1000, from: 0);
+        await Eventually.TrueAsync(() => _outbox.Items[0].State == OutboxState.Delivered, "the item is delivered");
+        await Task.Delay(2500, TestContext.Current.CancellationToken);
         Assert.Empty(_push.Requests);
     }
 

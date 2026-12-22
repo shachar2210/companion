@@ -54,6 +54,8 @@ export interface PushEnvironment {
    */
   subscribe(key: string): Promise<BrowserSubscription>
   unsubscribe(): Promise<void>
+  /** Closes the notifications that said something was waiting (Companion is open now, and receives it). */
+  clearWaiting?(): void
   now(): number
 }
 
@@ -89,6 +91,8 @@ export class PushClient {
   sessionStarted(features: readonly string[]): void {
     this.session += 1
     this.update({ available: features.includes('notifications'), connected: true, permission: this.env.permission() })
+    // What waited on the PC arrives now: a notification that said so has done its job.
+    if (features.includes('files')) this.env.clearWaiting?.()
   }
 
   sessionEnded(): void {
@@ -191,6 +195,9 @@ export class PushClient {
   }
 }
 
+/** The tag of the PC's notifications that something waits (the service worker shows them; `companion-waiting` on the PC). */
+const WAITING_TAG = 'companion-waiting'
+
 /** The browser's own push support: the service worker's PushManager, prepared ahead so a tap subscribes at once. */
 export function browserPushEnvironment(standalone: boolean, userAgent: string, maxTouchPoints: number): PushEnvironment {
   const ios = /iPhone|iPad|iPod/.test(userAgent) || (/Macintosh/.test(userAgent) && maxTouchPoints > 1)
@@ -225,6 +232,13 @@ export function browserPushEnvironment(standalone: boolean, userAgent: string, m
       const ready = registration ?? (await navigator.serviceWorker.getRegistration())
       const subscription = await ready?.pushManager.getSubscription()
       await subscription?.unsubscribe()
+    },
+    clearWaiting: () => {
+      if (!capable) return
+      void (async () => {
+        const ready = registration ?? (await navigator.serviceWorker.getRegistration())
+        for (const notification of (await ready?.getNotifications({ tag: WAITING_TAG })) ?? []) notification.close()
+      })().catch(() => undefined)
     },
     now: () => Date.now(),
   }

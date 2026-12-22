@@ -29,6 +29,13 @@ function bytesOf(size: number): Uint8Array<ArrayBuffer> {
   return bytes
 }
 
+/** Byte for byte, in a plain loop: `toEqual` on half a megabyte takes seconds (it timed out once in a busy full run). */
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+  return true
+}
+
 /** Plays the PC for one chunk: its header, then its parts. */
 function chunk(t: ReturnType<typeof setup>, id: number, all: Uint8Array<ArrayBuffer>, offset: number) {
   const length = Math.min(CHUNK, all.length - offset)
@@ -63,7 +70,7 @@ describe('receiving from the PC', () => {
     const file = t.inbox.file(7)!
     expect(file.name).toBe('Holiday.jpg')
     expect(file.type).toBe('image/jpeg')
-    expect(new Uint8Array(await file.arrayBuffer())).toEqual(all)
+    expect(sameBytes(new Uint8Array(await file.arrayBuffer()), all)).toBe(true)
     expect(t.snapshot().receiving).toBe(false)
     expect(t.awake).toEqual([true, false])
   })

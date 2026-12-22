@@ -27,6 +27,7 @@ function setup({ support = 'supported' as PushSupport, permission = 'default' as
       state.current = null
       return Promise.resolve()
     },
+    clearWaiting: () => calls.push('clearWaiting'),
     now: () => clock,
   }
   const client = new PushClient({ send: (message) => sent.push(message) }, env)
@@ -123,6 +124,14 @@ describe('notifications', () => {
     const t = setup()
     t.client.sessionStarted([])
     expect(pushWords(t.snapshot())[0]).toContain('Update Companion on the PC')
+  })
+
+  it('once Companion is connected and takes files, the notification that something waited goes', () => {
+    const t = setup()
+    t.client.sessionStarted(['notifications'])
+    expect(t.calls).toEqual([]) // Without files nothing comes from the PC: a waiting notice stays.
+    t.client.sessionStarted(['files', 'notifications'])
+    expect(t.calls).toEqual(['clearWaiting'])
   })
 
   it('base64url round-trips the PC\'s key', () => {

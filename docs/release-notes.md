@@ -46,11 +46,19 @@ milestone: [M2.4 report](reports/m2.4-report.md).
   known push services, and identify the PC with a placeholder contact, never the owner's e-mail address. Details:
   [security.md](security.md#m24-videos-to-the-pc-files-to-the-iphone-notifications).
 
+### Tried on the owner's iPhone (2026-12-22)
+
+- Photos sent from the PC arrive in Transfer › From PC; Explorer's Send to works; the test notification arrives (Apple
+  accepts the PC's notifications). A video arrived and opened on the PC, with no "Compressing" on the iPhone, and went
+  on where it was after a switch to another app and back.
+- A photo sent while Companion was in the background brought no notification. Fixed before publishing: the PC checks
+  again once the iPhone's connection ends or stops answering, asks Apple to deliver at once, and each notification
+  alerts (an older one is closed first). With Companion open there is none, by design: the photo shows at once.
+
 ### Not verified yet
 
-- Nothing of M2.4 has run on an iPhone yet: videos from the picker (and whether iOS compresses them first), resuming
-  after the app was in the background, Save to Photos from the share sheet, Explorer's Send to, and whether
-  notifications arrive (Apple's push service accepting the PC). The checklists are in
+- The notification fix on the iPhone; Safari; a very long video; Wi-Fi dropping during a send; Save Video and Save to
+  Files from the share sheet. The checklists are in
   [photos.md](photos.md#videos-and-resuming-m24-to-try-on-the-iphone) and
   [send-to-iphone.md](send-to-iphone.md#what-is-not-verified-yet-the-owners-iphone).
 

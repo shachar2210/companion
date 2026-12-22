@@ -399,12 +399,16 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   - **What goes:** counts and kinds with the PC's name (`PushWords`), never a file name; encrypted per subscription
     (RFC 8291, tested against the RFC's vectors), VAPID ES256 with a 12 h token and the placeholder subject
     `mailto:companion@example.com`: never the owner's e-mail address. Only when items wait, no session of that phone takes
-    files, and the owner's switch (`desktop.json` `send.notify`) is on; 3 s after the last item was added.
+    files, and the owner's switch (`desktop.json` `send.notify`) is on; 3 s after the last item was added, and again 3 s
+    after a session ended or stalled with items still waiting (`SendService.ScheduleNotify`: the owner's 2026-12-22 report,
+    a photo sent as the app went to the background brought nothing). Announced items are remembered by the `Outbox`.
+    `Urgency: high` (Apple may hold `normal` for the phone's power considerations).
   - **Tests:** `FakePushTransport` (decrypts what it gets) and loopback stand-ins; the dry run uses
     `DryRunPushTransport`. No test or check reaches a real push service, and the browser check never subscribes.
   - **The service worker** shows a notification for every push (Safari revokes the permission otherwise), uses only plain
-    text from the payload, and a tap only focuses or opens Companion's own page. `pushManager.subscribe` is called
-    straight from the owner's tap.
+    text from the payload, and a tap only focuses or opens Companion's own page. A newer notice closes the older one with
+    its tag first (a replacement would arrive silently); the page closes the waiting notice once connected with `files`.
+    `pushManager.subscribe` is called straight from the owner's tap.
 - Test copies (`--state-dir`, `--port`: `DesktopLaunch.MayChangeStartup` false) use only their own folder's
   certificate files and token, and show Start with Windows as unavailable; they never write or delete the Run entry
   or Explorer's Send to entry.

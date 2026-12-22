@@ -29,7 +29,7 @@ public sealed class SendService : IDisposable
     private readonly PushService? _push;
     private readonly string _hostName;
     private ITimer? _notify;
-    private int _notifiedUpTo;
+    private bool _disposed;
     private (string? Device, int Photos, int Videos, int Files, int Failed, long Bytes) _tally;
 
     public SendService(Outbox outbox, PushService? push, string hostName)
@@ -39,7 +39,15 @@ public sealed class SendService : IDisposable
         _hostName = hostName;
         Outbox.Waiting += OnWaiting;
         Outbox.CancelRequested += OnCancelRequested;
+        if (Outbox.WaitingSummary().HighestId > 0)
+        {
+            // A host that starts again (a network change) while things wait: the phone hears of them, unless it is back first.
+            ScheduleNotify();
+        }
     }
+
+    /// <summary>How long a change waits before the notification check (<see cref="NotifyDelay"/>; tests shorten it).</summary>
+    internal TimeSpan NotifyAfter { get; set; } = NotifyDelay;
 
     /// <summary>The outbox emptied after things went to the phone (from a worker thread): counts, never names.</summary>
     public event Action<SendReport>? Finished;
@@ -65,9 +73,17 @@ public sealed class SendService : IDisposable
 
     internal void Unregister(SendSession session)
     {
+        bool removed;
         lock (_gate)
         {
-            _sessions.Remove(session);
+            removed = _sessions.Remove(session);
+        }
+
+        if (removed)
+        {
+            // The phone left (the app went to the background, the Wi-Fi dropped): what still waits is announced once things
+            // settle, unless the phone is back first.
+            ScheduleNotify();
         }
     }
 
@@ -121,17 +137,30 @@ public sealed class SendService : IDisposable
         lock (_gate)
         {
             sessions = [.. _sessions];
-            if (_push is not null)
-            {
-                // One notification for items added close together; none while the phone is here to take them.
-                _notify?.Dispose();
-                _notify = Outbox.Time.CreateTimer(_ => _ = NotifyIfAwayAsync(), null, NotifyDelay, Timeout.InfiniteTimeSpan);
-            }
         }
 
+        ScheduleNotify();
         foreach (var session in sessions)
         {
             session.Kick();
+        }
+    }
+
+    /// <summary>
+    /// (Re)starts the wait before the notification check, after items were added or went back in line, or the phone's
+    /// session ended: one check once things settle (a drop of ten files is one notification), none while the phone is here.
+    /// </summary>
+    private void ScheduleNotify()
+    {
+        lock (_gate)
+        {
+            if (_push is null || _disposed)
+            {
+                return;
+            }
+
+            _notify?.Dispose();
+            _notify = Outbox.Time.CreateTimer(_ => _ = NotifyIfAwayAsync(), null, NotifyAfter, Timeout.InfiniteTimeSpan);
         }
     }
 
@@ -163,15 +192,19 @@ public sealed class SendService : IDisposable
         var (photos, videos, files, highest) = Outbox.WaitingSummary();
         lock (_gate)
         {
-            if (highest <= _notifiedUpTo || _sessions.Exists(s => s.IsTaking))
+            if (_disposed || highest == 0 || _sessions.Exists(s => s.IsTaking))
             {
                 return;
             }
-
-            _notifiedUpTo = highest;
         }
 
-        var count = await _push.NotifyAsync(new PushNotice($"From {_hostName}", WaitingWords(photos, videos, files), "companion-waiting"));
+        if (!Outbox.TryAnnounce(highest))
+        {
+            return;
+        }
+
+        // Urgent: Apple delivers it at once; a "normal" one may wait for the phone's power considerations (Apple's words).
+        var count = await _push.NotifyAsync(new PushNotice($"From {_hostName}", WaitingWords(photos, videos, files), "companion-waiting", Urgent: true));
         Notified?.Invoke(count);
     }
 
@@ -215,6 +248,7 @@ public sealed class SendService : IDisposable
     {
         lock (_gate)
         {
+            _disposed = true;
             _notify?.Dispose();
             _notify = null;
         }

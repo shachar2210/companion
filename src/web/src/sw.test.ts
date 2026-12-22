@@ -9,6 +9,9 @@ import swSource from '../public/sw.js?raw'
 function load() {
   const listeners = new Map<string, (event: unknown) => void>()
   const shown: { title: string; options: Record<string, unknown> }[] = []
+  // What the notification centre shows: a newer notice with the same tag only alerts when the older one was closed first.
+  const showing: { tag: string; closed: boolean; close: () => void }[] = []
+  const options = { listNotifications: true }
   const opened: string[] = []
   const focused: string[] = []
   const windows: { url: string; focus: () => void }[] = []
@@ -16,9 +19,15 @@ function load() {
     addEventListener: (type: string, listener: (event: unknown) => void) => listeners.set(type, listener),
     location: { origin: 'https://companion.example' },
     registration: {
-      showNotification: (title: string, options: Record<string, unknown>) => {
-        shown.push({ title, options })
+      showNotification: (title: string, notice: Record<string, unknown>) => {
+        shown.push({ title, options: notice })
+        const entry = { tag: String(notice.tag), closed: false, close: () => (entry.closed = true) }
+        showing.push(entry)
         return Promise.resolve()
+      },
+      getNotifications: (filter: { tag: string }) => {
+        if (!options.listNotifications) return Promise.reject(new TypeError('not supported'))
+        return Promise.resolve(showing.filter((n) => !n.closed && n.tag === filter.tag))
       },
     },
     clients: {
@@ -39,7 +48,7 @@ function load() {
     listeners.get(type)!({ ...event, waitUntil: (promise: Promise<unknown>) => (pending = promise) })
     await pending
   }
-  return { fire, shown, opened, focused, windows }
+  return { fire, shown, showing, options, opened, focused, windows }
 }
 
 const data = (value: unknown) => ({ json: () => (typeof value === 'string' ? JSON.parse(value) : value) })
@@ -62,6 +71,26 @@ describe('the service worker shows what the PC says', () => {
       expect(notice.options.tag).toBe('companion-waiting')
       expect(String(notice.options.body)).toContain('waiting')
     }
+  })
+
+  it('a newer notice closes the older one with its tag first, so it alerts again; other tags stay', async () => {
+    const sw = load()
+    await sw.fire('push', { data: data({ title: 'Companion', body: 'Notifications work.', tag: 'companion-test' }) })
+    await sw.fire('push', { data: data({ title: 'From PC', body: 'A photo is waiting. Tap to receive it.', tag: 'companion-waiting' }) })
+    await sw.fire('push', { data: data({ title: 'From PC', body: '2 photos are waiting. Tap to receive them.', tag: 'companion-waiting' }) })
+    expect(sw.shown).toHaveLength(3)
+    expect(sw.showing.map((n) => [n.tag, n.closed])).toEqual([
+      ['companion-test', false],
+      ['companion-waiting', true],
+      ['companion-waiting', false],
+    ])
+  })
+
+  it('still shows the notice where the browser can\'t list its notifications', async () => {
+    const sw = load()
+    sw.options.listNotifications = false
+    await sw.fire('push', { data: data({ title: 'From PC', body: 'A photo is waiting. Tap to receive it.', tag: 'companion-waiting' }) })
+    expect(sw.shown).toHaveLength(1)
   })
 
   it('a tap brings Companion to the front, or opens it, and never another site', async () => {

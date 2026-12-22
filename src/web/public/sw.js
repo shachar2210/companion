@@ -134,8 +134,19 @@ function noticeOf(data) {
 
 self.addEventListener('push', (event) => {
   const notice = noticeOf(event.data)
-  // Always a notification: a push that shows nothing makes Safari take the permission back.
-  event.waitUntil(self.registration.showNotification(notice.title, { body: notice.body, tag: notice.tag, icon: '/icon-192.png', data: { url: '/' } }))
+  event.waitUntil(
+    (async () => {
+      // A newer notice takes the place of an older one with its tag, and alerts again: the older one is closed first (a
+      // notification that replaces one still showing arrives silently).
+      try {
+        for (const older of await withTimeout(self.registration.getNotifications({ tag: notice.tag }), 1000)) older.close()
+      } catch {
+        // No list of notifications here (or it took too long): the new one replaces the old as the browser does.
+      }
+      // Always a notification: a push that shows nothing makes Safari take the permission back.
+      await self.registration.showNotification(notice.title, { body: notice.body, tag: notice.tag, icon: '/icon-192.png', data: { url: '/' } })
+    })(),
+  )
 })
 
 self.addEventListener('notificationclick', (event) => {
