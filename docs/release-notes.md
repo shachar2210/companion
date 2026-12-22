@@ -42,8 +42,8 @@ milestone: [M2.3 report](reports/m2.3-report.md).
 ### Not verified yet
 
 - The owner's first test (2026-12-21, Home Screen app): one photo opened, several opened selected in their folder, and
-  dragging from the Photos app works; the photo's window stayed behind the app in use, since fixed (one empty mouse
-  input lets it come to the front) and to be checked again. Not tried yet: drag and drop in Safari, the picker's format
+  dragging from the Photos app works; the photo's window comes to the front, except after Win+D, when it only flashes
+  on the taskbar (kept that way). Not tried yet: drag and drop in Safari, the picker's format
   (HEIC converted to JPEG or not), Live Photos, location data. The checklist is in
   [photos.md](photos.md#what-is-not-verified-yet-the-owners-iphone).
 

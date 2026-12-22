@@ -97,13 +97,11 @@ In the Home Screen app, with alpha.6: one photo arrived and opened on the PC; se
 **dragging photos from the Photos app onto Companion works**. Not tried: Safari (the drop there), and the rest of the
 checklist below (the file's extension, the camera, Live Photos, location, large and many, the switch).
 
-**The window stayed behind:** the photo opened, but behind the app in use, as Windows does with windows from an app in
-the background. Fixed after that test (`ShellPhotoViewer.LetTheWindowComeToTheFront`): before opening, Companion sends
-one empty mouse input (no movement, no button), which makes it the source of the last input, the one Windows lets bring
-a window to the front, and passes that on to the app that opens (`AllowSetForegroundWindow`, until the next input).
-Checked on the dev PC with a background process started by Task Scheduler (a 1×1 window off-screen): it couldn't come to
-the front, and could after the empty input, three times out of three. That the Photos app and Explorer then come to the
-front is for the owner's next test (item 5).
+**The window in front (the owner, 2026-12-22):** the photo's window comes to the front, until the owner shows the
+desktop (Win+D); after that it only flashes on the taskbar. The owner finds that good enough and keeps it so: Companion
+doesn't force the window forward. A forced version existed briefly (commit `1881dd3`: one empty mouse input and
+`AllowSetForegroundWindow(ASFW_ANY)` before opening, which let a background window on the dev PC come to the front) and
+was taken out again at the owner's request; don't add it back unless the owner asks.
 
 ## What is not verified yet (the owner's iPhone)
 
@@ -124,7 +122,7 @@ disk, the touchpad during a transfer). They can't show what iOS and Windows do. 
    - Several photos at once (tap more photos while holding the first)?
    - In Safari and in the Home Screen app?
 5. **The window in front:** after a send, does the Photos app (or Explorer) come to the front on the PC, or only flash
-   on the taskbar? (alpha.6 as packaged: it stayed behind. With the fix above: to check, for one photo and for several.)
+   on the taskbar? (Answered above: in front, except after Win+D; kept that way.)
 6. **Location:** open a received photo's properties on the PC (Details): is there a GPS location? (iOS's picker removes it
    unless *Options › Location* is on.)
 7. **Large and many:** a 48 MP photo, a panorama, and 30 photos at once: speed, and the touchpad while they go.
