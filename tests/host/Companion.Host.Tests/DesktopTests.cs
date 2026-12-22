@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.NetworkInformation;
 using Companion.Core.Networking;
@@ -61,9 +62,20 @@ public sealed class SingleInstanceTests
         thread.Join();
         Assert.True(crashed!.IsFirst);
 
-        using var next = SingleInstance.Claim(name);
+        // Windows abandons the mutex when the thread's native side has ended, a moment after Join returns (this test failed
+        // now and then on a busy PC). A copy started after a real crash comes seconds later; give it up to 2 s here.
+        var next = SingleInstance.Claim(name);
+        for (var waited = Stopwatch.StartNew(); !next.IsFirst && waited.Elapsed < TimeSpan.FromSeconds(2);)
+        {
+            next.Dispose();
+            Thread.Sleep(20);
+            next = SingleInstance.Claim(name);
+        }
 
-        Assert.True(next.IsFirst); // The abandoned mutex counts as free.
+        using (next)
+        {
+            Assert.True(next.IsFirst); // The abandoned mutex counts as free.
+        }
     }
 
     [Fact]

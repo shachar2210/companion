@@ -94,8 +94,9 @@ photo.end {batch}                       ──▶   shows the send's photos, as 
 ## Tried on the owner's iPhone (2026-12-21)
 
 In the Home Screen app, with alpha.6: one photo arrived and opened on the PC; several opened in their folder, selected;
-**dragging photos from the Photos app onto Companion works**. Not tried: Safari (the drop there), and the rest of the
-checklist below (the file's extension, the camera, Live Photos, location, large and many, the switch).
+**dragging photos from the Photos app onto Companion works**. The owner, 2026-12-22: the photos arrive on the PC as
+**JPEG** (iOS converts HEIC for the picker, as expected), and everything else they tried works. Not tried yet: Safari
+(the drop there); location data and the other items below weren't reported one by one.
 
 **The window in front (the owner, 2026-12-22):** the photo's window comes to the front, until the owner shows the
 desktop (Win+D); after that it only flashes on the taskbar. The owner finds that good enough and keeps it so: Companion
