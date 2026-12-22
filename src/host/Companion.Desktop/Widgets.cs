@@ -556,3 +556,47 @@ internal abstract class Page : Panel
         _body.ResumeLayout(true);
     }
 }
+
+/// <summary>
+/// M2.4: what the window shows while files are dragged over it: the whole window is the place to drop them, and they go to
+/// the iPhone. Drawn, not laid out: it appears and goes with the drag.
+/// </summary>
+internal sealed class DropArea : Panel
+{
+    public const string Title = "Drop to send to your iPhone";
+
+    public const string Detail = "Photos, videos and files wait here until Companion is open on it.";
+
+    public DropArea()
+    {
+        BackColor = Theme.Background;
+        DoubleBuffered = true;
+        AccessibleName = Title;
+        AccessibleRole = AccessibleRole.Grouping;
+    }
+
+    protected override void OnResize(EventArgs eventargs)
+    {
+        base.OnResize(eventargs);
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        var margin = LogicalToDeviceUnits(18);
+        var frame = new Rectangle(margin, margin, Math.Max(0, Width - 2 * margin), Math.Max(0, Height - 2 * margin));
+        e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        using (var pen = new Pen(Theme.Accent, LogicalToDeviceUnits(2)) { DashStyle = System.Drawing.Drawing2D.DashStyle.Dash })
+        {
+            e.Graphics.DrawRectangle(pen, frame);
+        }
+
+        var middle = frame.Top + frame.Height / 2;
+        var titleHeight = TextRenderer.MeasureText(Title, Theme.Heading).Height;
+        TextRenderer.DrawText(e.Graphics, Title, Theme.Heading, new Rectangle(frame.Left, middle - titleHeight, frame.Width, titleHeight), Theme.Text,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.Bottom | TextFormatFlags.EndEllipsis);
+        TextRenderer.DrawText(e.Graphics, Detail, Theme.Body, new Rectangle(frame.Left + margin, middle + LogicalToDeviceUnits(6), Math.Max(0, frame.Width - 2 * margin), titleHeight * 2), Theme.Muted,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.WordBreak);
+    }
+}

@@ -53,8 +53,14 @@ if (commandLine.LocalHttps)
     ui.OfferCertificateKey();
 }
 
+var runtimeOptions = HostRuntimeOptions.From(commandLine);
+if (runtimeOptions.SendFiles.Count > 0)
+{
+    ui.OfferSendKey();
+}
+
 await using var runtime = new HostRuntime(
-    HostRuntimeOptions.From(commandLine),
+    runtimeOptions,
     (request, _) => Task.Run(() =>
     {
         ui.Info(string.Empty);
@@ -181,12 +187,25 @@ ui.StartCommandLoop(new ConsoleCommands(
     ForgetNetworks: ForgetNetworks,
     Quit: Quit,
     NextFakeApp: fakeApps is null ? null : () => ui.Info($"  [dry-run] app in front: {FakeForegroundApps.Describe(fakeApps.Advance())}"),
-    ShowCertificate: runtime.LocalTrust is null ? null : () => _ = ShowCertificateAsync()));
+    ShowCertificate: runtime.LocalTrust is null ? null : () => _ = ShowCertificateAsync(),
+    SendFiles: runtimeOptions.SendFiles.Count == 0 ? null : SendFiles));
 
 await runtime.WaitForShutdownAsync();
 ui.Info("Host stopped; all synthesized buttons were released.");
 ui.Flush();
 return 0;
+
+void SendFiles()
+{
+    // M2.4: counts and sizes only; the console never shows what the files are called.
+    if (runtime.QueueSendFiles() is not { } result)
+    {
+        ui.Warn("  Sending to the phone needs HTTPS (--tls-cert or --local-https).");
+        return;
+    }
+
+    ui.Info($"  {SendWords.Added(result, runtime.PhoneTakesFiles)}");
+}
 
 void ShowNewPairingCode()
 {

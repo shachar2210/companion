@@ -195,6 +195,19 @@ try {
   if (host.output().includes('Photos:') || host.output().includes('[dry-run] would')) fail('a refused photo reached the host')
   pass('a photo offer over HTTP is refused with 4009, a binary message without an accepted photo with 1003; nothing was saved or shown')
 
+  step('Sending to the phone and notifications need HTTPS too (M2.4)')
+  if (!host.output().includes('Send        off: sending to the phone needs HTTPS')) fail('the start-up note must say sending to the phone needs HTTPS')
+  if (!host.output().includes('Notify      off: notifications need HTTPS')) fail('the start-up note must say notifications need HTTPS')
+  for (const message of [{ type: 'file.ack', id: 1, offset: 0 }, { type: 'push.subscribe', endpoint: 'https://web.push.apple.com/QGuQ', p256dh: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4', auth: 'BTBZMqHH6r4Tts7J_aSIgg' }]) {
+    const peer = await connectPhone(`ws://127.0.0.1:${port}/ws`)
+    peer.send({ type: 'auth.request', deviceId: approved.deviceId, secret: approved.secret })
+    if ((await peer.next()).type !== 'session.ready') fail('re-authentication failed')
+    peer.send(message)
+    const refused = await peer.closed
+    if (refused !== 4009) fail(`expected close 4009 for ${message.type} over HTTP, got ${refused}`)
+  }
+  pass('the start-up notes say so, and file.ack and push.subscribe over HTTP are refused with 4009')
+
   step('Re-authentication and revocation')
   const again = await connectPhone(`ws://127.0.0.1:${port}/ws`)
   again.send({ type: 'auth.request', deviceId: approved.deviceId, secret: approved.secret })

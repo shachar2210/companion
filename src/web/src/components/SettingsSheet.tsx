@@ -6,6 +6,7 @@ import { DEFAULT_SETTINGS, SETTING_RANGES, type Settings } from '../settings'
 import { setRowVisible, type WorkspacePrefs } from '../profiles'
 import { phase, statusLabel, tone } from '../statusTone'
 import { ConnectionHelp } from './ConnectionHelp'
+import { NotificationsSection } from './NotificationsSection'
 
 interface SettingsSheetProps {
   settings: Settings
@@ -116,6 +117,8 @@ export function SettingsSheet({ settings, snapshot, diagnostics, diagnosticsSnap
         <button type="button" className="text-button" onClick={onEditRow}>
           Profiles and buttons…
         </button>
+
+        <NotificationsSection connection={connection} />
 
         <ConnectionSection snapshot={snapshot} connection={connection} onClose={onClose} />
 

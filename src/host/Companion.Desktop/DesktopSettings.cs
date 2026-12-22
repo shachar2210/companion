@@ -63,6 +63,12 @@ internal sealed record DesktopSettings
     /// </summary>
     public DesktopPhotos? Photos { get; init; }
 
+    /// <summary>
+    /// M2.4: sending to the iPhone. Absent: iPhones that turned notifications on are notified when something waits for
+    /// them. (The Send to entry in Explorer is a shortcut in the user's SendTo folder, not a setting here.)
+    /// </summary>
+    public DesktopSend? Send { get; init; }
+
     public const string ManagedHttps = "managed";
 
     public const string LocalHttps = "local";
@@ -186,6 +192,10 @@ internal sealed record DesktopPhotos(bool Enabled = true, string? Folder = null,
         });
 }
 
+/// <summary>The owner's choices for sending to the iPhone as <c>desktop.json</c> keeps them (M2.4).</summary>
+/// <param name="Notify">Notify iPhones that turned notifications on when something waits for them.</param>
+internal sealed record DesktopSend(bool Notify = true);
+
 /// <summary>The first-run setup (M1.7): started, and finished or not. Every step's own state is checked separately.</summary>
 internal sealed record SetupProgress(bool Completed, DateTimeOffset Started);
 
@@ -218,9 +228,15 @@ internal sealed partial class DesktopSettingsJson : JsonSerializerContext;
 /// the console host's options (<c>--dry-run</c>, <c>--state-dir</c>, <c>--port</c>, <c>--tls-cert</c>…), which
 /// override the settings; <c>--background</c> (Start with Windows) starts without showing the window.
 /// </summary>
-internal sealed record DesktopLaunch(bool Background, HostCommandLine? Overrides, bool AcmeStaging = false)
+internal sealed record DesktopLaunch(bool Background, HostCommandLine? Overrides, bool AcmeStaging = false, IReadOnlyList<string>? SendPaths = null)
 {
     public const string BackgroundFlag = "--background";
+
+    /// <summary>
+    /// M2.4: how Explorer's Send to entry starts Companion; every argument after it is a file to send to the iPhone. A copy
+    /// already running gets them handed over (<see cref="SendToHandoff"/>).
+    /// </summary>
+    public const string SendFlag = Companion.Windows.Shell.SendToShortcut.Argument;
 
     /// <summary>Developers: get certificates from Let's Encrypt's staging CA (not trusted by phones) to test the setup.</summary>
     public const string StagingFlag = "--acme-staging";
@@ -233,10 +249,19 @@ internal sealed record DesktopLaunch(bool Background, HostCommandLine? Overrides
 
     public static bool TryParse(IReadOnlyList<string> args, out DesktopLaunch launch, out string? error)
     {
-        var background = args.Contains(BackgroundFlag, StringComparer.OrdinalIgnoreCase);
+        // Explorer passes the chosen files after the Send to entry's own argument: they are paths, never options.
+        var send = args.ToList().FindIndex(a => a.Equals(SendFlag, StringComparison.OrdinalIgnoreCase));
+        IReadOnlyList<string>? sendPaths = null;
+        if (send >= 0)
+        {
+            sendPaths = [.. args.Skip(send + 1)];
+            args = [.. args.Take(send)];
+        }
+
+        var background = sendPaths is not null || args.Contains(BackgroundFlag, StringComparer.OrdinalIgnoreCase);
         var staging = args.Contains(StagingFlag, StringComparer.OrdinalIgnoreCase);
         var rest = args.Where(a => !a.Equals(BackgroundFlag, StringComparison.OrdinalIgnoreCase) && !a.Equals(StagingFlag, StringComparison.OrdinalIgnoreCase)).ToList();
-        launch = new DesktopLaunch(background, null, staging);
+        launch = new DesktopLaunch(background, null, staging, sendPaths);
         error = null;
         if (rest.Count == 0)
         {
@@ -291,6 +316,7 @@ internal sealed record DesktopLaunch(bool Background, HostCommandLine? Overrides
             Diagnostics = o?.Diagnostics == true,
             KeyboardLab = o?.KeyboardLab,
             NoDnsUpdate = o?.NoDnsUpdate == true,
+            Notifications = o?.NoNotifications != true,
 
             // The S1 token of this state folder: a copy with its own --state-dir never uses the owner's real token.
             DnsTokenPath = Path.Combine(stateDirectory, "S1", "dynv6-token.dpapi"),

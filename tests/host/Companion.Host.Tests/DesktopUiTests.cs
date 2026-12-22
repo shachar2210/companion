@@ -111,6 +111,51 @@ internal sealed class FakeDesktopHost : IDesktopHost
 
     public void OpenPhotoFolder() => Calls.Add("OpenPhotoFolder");
 
+    public IReadOnlyList<OutboxItem> Outbox { get; set; } = [];
+
+    public bool PhoneTakesFiles { get; set; }
+
+    public string SendToPhone(IReadOnlyList<string> paths)
+    {
+        Calls.Add($"SendToPhone {paths.Count}");
+        return $"{paths.Count} items wait for your iPhone.";
+    }
+
+    public string? ChooseFilesToSend(IWin32Window? owner)
+    {
+        Calls.Add("ChooseFilesToSend");
+        return null;
+    }
+
+    public void CancelSend(int id) => Calls.Add($"CancelSend {id}");
+
+    public void CancelAllSends() => Calls.Add("CancelAllSends");
+
+    public void ClearSent() => Calls.Add("ClearSent");
+
+    public Companion.Windows.Shell.SendToState SendToMenu { get; set; } = Companion.Windows.Shell.SendToState.Off;
+
+    public bool SendToMenuChangeable { get; set; } = true;
+
+    public string? SetSendToMenu(bool on)
+    {
+        Calls.Add($"SendToMenu {on}");
+        SendToMenu = on ? Companion.Windows.Shell.SendToState.On : Companion.Windows.Shell.SendToState.Off;
+        return null;
+    }
+
+    public bool NotifyPhone { get; set; } = true;
+
+    public void SetNotifyPhone(bool on)
+    {
+        Calls.Add($"NotifyPhone {on}");
+        NotifyPhone = on;
+    }
+
+    public bool CanNotify { get; set; } = true;
+
+    public IReadOnlyList<string> NotifiedDevices { get; set; } = [];
+
     public string ForgetNetworks() => "Forgot.";
 
     public void OpenDataFolder() => Calls.Add("OpenDataFolder");
@@ -368,7 +413,7 @@ public sealed class DesktopUiTests
             var host = HostWithDevices();
             using var window = Build(host);
             window.Navigate(PageKind.Settings);
-            var box = Descendants(window).OfType<CheckBox>().Single(c => c.Text == "Let paired iPhones send photos to this PC");
+            var box = Descendants(window).OfType<CheckBox>().Single(c => c.Text == "Let paired iPhones send photos and videos to this PC");
             var choices = Descendants(window).OfType<RadioButton>().Where(r => r.Text.StartsWith("Open them", StringComparison.Ordinal) || r.Text.StartsWith("Show them", StringComparison.Ordinal) || r.Text.StartsWith("Only save", StringComparison.Ordinal)).ToList();
             Assert.True(box.Checked);
             Assert.Equal([true, false, false], choices.Select(c => c.Checked));
@@ -381,7 +426,7 @@ public sealed class DesktopUiTests
             box.Checked = false;
             Assert.Equal(["Photos True Save", "Photos False Save"], host.Calls.Where(c => c.StartsWith("Photos", StringComparison.Ordinal)));
             window.Navigate(PageKind.Settings);
-            Assert.Contains(AllText(window), t => t.StartsWith("Off: iPhones can't send photos to this PC", StringComparison.Ordinal));
+            Assert.Contains(AllText(window), t => t.StartsWith("Off: iPhones can't send photos or videos to this PC", StringComparison.Ordinal));
 
             Click(window, "Open folder");
             host.PhotoFolderChoice = @"D:\iPhone";
@@ -546,6 +591,57 @@ public sealed class DesktopUiTests
             Save(window, Path.Combine(folder!, "1d-overview-screen-preview.png"));
             window.Navigate(PageKind.Settings);
             Save(window, Path.Combine(folder!, "4d-settings-screen-preview.png"));
+
+            // M2.4: sending to the iPhone: the Overview's card with an item in each state, the drop area, and Settings.
+            host.ScreenPreview = false;
+            host.Status = Running("iPhone · Home Screen");
+            host.Connection = host.Connection with { Active = ConnectionMethod.Trusted };
+            var added = DateTimeOffset.UtcNow;
+            host.Outbox =
+            [
+                new OutboxItem(5, "Holiday 2026.jpg", "photo", 2_500_000, OutboxState.Sending, 1_250_000, null, null, added),
+                new OutboxItem(4, "Notes for the meeting.pdf", "file", 150_000, OutboxState.Waiting, 0, null, null, added),
+                new OutboxItem(3, "Clip.mov", "video", 9_000_000, OutboxState.Delivered, 9_000_000, null, "iPhone · Home Screen", added),
+                new OutboxItem(2, "Old.png", "photo", 5_000, OutboxState.Failed, 0, "changed", null, added),
+            ];
+            host.PhoneTakesFiles = true;
+            host.SendToMenu = Companion.Windows.Shell.SendToState.On;
+            host.NotifiedDevices = ["iPhone · Home Screen"];
+            window.Navigate(PageKind.Overview);
+            Save(window, Path.Combine(folder!, "1e-overview-send.png"));
+            // DrawToBitmap paints overlapping siblings in the wrong order, so the drop area is drawn on its own, at the
+            // window's size (it fills the window while files are dragged over it).
+            var drop = Descendants(window).OfType<DropArea>().Single();
+            drop.Visible = true;
+            drop.BringToFront();
+            window.PerformLayout();
+            Application.DoEvents();
+            using (var dropped = new Bitmap(drop.Width, drop.Height))
+            {
+                drop.DrawToBitmap(dropped, new Rectangle(Point.Empty, drop.Size));
+                dropped.Save(Path.Combine(folder!, "1f-overview-drop.png"), ImageFormat.Png);
+            }
+
+            drop.Visible = false;
+            host.Outbox = [];
+            host.PhoneTakesFiles = false;
+            host.SendToMenu = Companion.Windows.Shell.SendToState.Off;
+            window.Navigate(PageKind.Overview);
+            Save(window, Path.Combine(folder!, "1g-overview-send-empty.png"));
+            window.Navigate(PageKind.Settings);
+            // The whole Send to your iPhone section: its last line scrolled into view.
+            var sendTo = Descendants(window).OfType<CheckBox>().Single(c => c.Text.StartsWith("Show “iPhone (Companion)”", StringComparison.Ordinal));
+            var lastLine = sendTo.Parent!.Controls.Cast<Control>().OrderBy(c => c.Bottom).Last();
+            for (Control? parent = sendTo.Parent; parent is not null; parent = parent.Parent)
+            {
+                if (parent is ScrollableControl { AutoScroll: true } scrolling)
+                {
+                    scrolling.ScrollControlIntoView(lastLine);
+                    break;
+                }
+            }
+
+            Save(window, Path.Combine(folder!, "4e-settings-send.png"));
         });
     }
 
@@ -555,6 +651,113 @@ public sealed class DesktopUiTests
         CertificateName = "companion-k7m2xq.local",
         Https = new HttpsHealth("companion-k7m2xq.local", FakeDesktopHost.SampleLocal.Expires, Managed: false, Local: FakeDesktopHost.SampleLocal),
     };
+
+    [Fact]
+    public void The_overview_shows_what_goes_to_the_iPhone_and_how_to_send_more()
+    {
+        OnSta(() =>
+        {
+            var host = HostWithDevices();
+            var added = DateTimeOffset.UtcNow;
+            host.Outbox =
+            [
+                new OutboxItem(3, "Holiday.jpg", "photo", 2_500_000, OutboxState.Sending, 1_250_000, null, null, added),
+                new OutboxItem(4, "Notes.pdf", "file", 150_000, OutboxState.Waiting, 0, null, null, added),
+                new OutboxItem(2, "Clip.mov", "video", 9_000_000, OutboxState.Delivered, 9_000_000, null, "Owner's iPhone", added),
+                new OutboxItem(1, "Old.png", "photo", 5_000, OutboxState.Failed, 0, "changed", null, added),
+            ];
+            using var window = Build(host);
+            window.Navigate(PageKind.Overview);
+
+            var text = AllText(window);
+            Assert.Contains(SendPresenter.Title, text);
+            Assert.Contains("Drag photos, videos or files onto this window, or choose them here.", text);
+            Assert.Contains(text, t => t.StartsWith("Sending to your iPhone", StringComparison.Ordinal));
+            Assert.Contains("Holiday.jpg · 2.4 MB · sending, 50%", text);
+            Assert.Contains("Notes.pdf · 146 KB · waiting", text);
+            Assert.Contains("Clip.mov · 8.6 MB · on “Owner's iPhone”", text);
+            Assert.Contains(text, t => t.StartsWith("Old.png · 5 KB · not sent: it changed since you chose it", StringComparison.Ordinal));
+
+            Click(window, "Cancel sending");
+            Click(window, "Clear list");
+            Click(window, "Choose files…");
+            Click(window, "Add to Explorer's Send to");
+            Assert.Equal(["CancelAllSends", "ClearSent", "ChooseFilesToSend", "SendToMenu True"], host.Calls.Where(c => c is "CancelAllSends" or "ClearSent" or "ChooseFilesToSend" || c.StartsWith("SendToMenu", StringComparison.Ordinal)));
+            window.Navigate(PageKind.Overview);
+            Assert.Contains("Drag photos, videos or files onto this window, or right-click them in File Explorer › Send to › iPhone (Companion).", AllText(window));
+            Assert.DoesNotContain(Descendants(window).OfType<FlatButton>(), b => b.Text == "Add to Explorer's Send to" && b.Visible);
+        });
+    }
+
+    [Fact]
+    public void Files_dropped_on_the_window_go_to_the_iPhone_and_the_overview_says_what_happened()
+    {
+        OnSta(() =>
+        {
+            var host = HostWithDevices();
+            using var window = Build(host);
+            window.Navigate(PageKind.Settings);
+
+            window.SendDropped([@"C:\a\one.jpg", @"C:\a\two.mov"]);
+
+            Assert.Contains("SendToPhone 2", host.Calls);
+            Assert.Equal(PageKind.Overview, window.CurrentPage);
+            Assert.Contains("2 items wait for your iPhone.", AllText(window));
+        });
+    }
+
+    [Fact]
+    public void While_waiting_the_overview_says_to_open_Companion_on_the_iPhone_and_whether_it_was_notified()
+    {
+        var waiting = new OutboxItem(1, "a.jpg", "photo", 1000, OutboxState.Waiting, 0, null, null, DateTimeOffset.UtcNow);
+
+        var (text, tone, busy) = SendPresenter.Headline([waiting], phoneTakes: false, notifiedDevices: 1)!.Value;
+        Assert.Equal("Waiting for your iPhone: open Companion on it to receive it. Your iPhone was told by a notification.", text);
+        Assert.Equal((Tone.Warning, false), (tone, busy));
+        Assert.Equal("Waiting for your iPhone: open Companion on it to receive them.", SendPresenter.Headline([waiting, waiting with { Id = 2 }], false, 0)!.Value.Text);
+        Assert.True(SendPresenter.Headline([waiting], phoneTakes: true, 0)!.Value.Busy);
+        Assert.Null(SendPresenter.Headline([waiting with { State = OutboxState.Delivered }], false, 0));
+        Assert.Contains("within a day", SendPresenter.Item(waiting with { State = OutboxState.Expired }).Text, StringComparison.Ordinal);
+        Assert.Contains("dismissed on the iPhone", SendPresenter.Item(waiting with { State = OutboxState.Cancelled, Error = "dismissed" }).Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Send_to_and_notifications_are_the_owners_choices_and_a_test_copy_never_changes_the_menu()
+    {
+        OnSta(() =>
+        {
+            var host = HostWithDevices();
+            host.NotifiedDevices = ["Owner's iPhone"];
+            using var window = Build(host);
+            window.Navigate(PageKind.Settings);
+            var menu = Descendants(window).OfType<CheckBox>().Single(c => c.Text.StartsWith("Show “iPhone (Companion)”", StringComparison.Ordinal));
+            var notify = Descendants(window).OfType<CheckBox>().Single(c => c.Text == "Notify iPhones when something waits for them");
+            Assert.False(menu.Checked);
+            Assert.True(notify.Checked);
+            Assert.Contains(AllText(window), t => t.StartsWith("On for “Owner's iPhone”.", StringComparison.Ordinal));
+            Assert.DoesNotContain(host.Calls, c => c.StartsWith("SendToMenu", StringComparison.Ordinal) || c.StartsWith("NotifyPhone", StringComparison.Ordinal));
+
+            menu.Checked = true;
+            notify.Checked = false;
+            Assert.Equal(["SendToMenu True", "NotifyPhone False"], host.Calls.Where(c => c.StartsWith("SendToMenu", StringComparison.Ordinal) || c.StartsWith("NotifyPhone", StringComparison.Ordinal)));
+            window.Navigate(PageKind.Settings);
+            Assert.Contains(AllText(window), t => t.Contains("Show more options", StringComparison.Ordinal));
+            Assert.Contains(AllText(window), t => t.StartsWith("Off: iPhones aren't notified.", StringComparison.Ordinal));
+        });
+
+        OnSta(() =>
+        {
+            var host = HostWithDevices();
+            host.SendToMenuChangeable = false;
+            using var window = Build(host);
+            window.Navigate(PageKind.Settings);
+            Assert.False(Descendants(window).OfType<CheckBox>().Single(c => c.Text.StartsWith("Show “iPhone (Companion)”", StringComparison.Ordinal)).Enabled);
+            Assert.Contains(AllText(window), t => t.StartsWith("Not available in this test copy", StringComparison.Ordinal));
+            window.Navigate(PageKind.Overview);
+            Assert.DoesNotContain(Descendants(window).OfType<FlatButton>(), b => b.Text == "Add to Explorer's Send to" && b.Visible);
+        });
+    }
+
 
     private static void Save(Form window, string path)
     {

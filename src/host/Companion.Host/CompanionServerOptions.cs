@@ -113,6 +113,24 @@ public sealed record CompanionServerOptions
     /// <summary>The free bytes on a folder's drive (tests: their own); null asks Windows.</summary>
     internal Func<string, long?>? PhotoFreeSpace { get; init; }
 
+    /// <summary>
+    /// M2.4: what the owner sends from the PC to the phone (drag and drop, Explorer's Send to, a file dialog). The desktop app
+    /// keeps one for its lifetime; null: this host sends nothing, and no session gets the <c>files</c> feature.
+    /// </summary>
+    public Outbox? Outbox { get; init; }
+
+    /// <summary>
+    /// M2.4: where the PC keeps its push identity and the devices' subscriptions. With <see cref="PushTransport"/>, sessions
+    /// get the <c>notifications</c> feature; without either, nothing is ever pushed.
+    /// </summary>
+    public Companion.Core.Notifications.IPushStore? PushStore { get; init; }
+
+    /// <summary>M2.4: how notifications reach push services (HTTPS; the dry run and tests: stand-ins).</summary>
+    public IPushTransport? PushTransport { get; init; }
+
+    /// <summary>M2.4: how long a test notification waits, so the owner can lock the phone to see it arrive (tests: none).</summary>
+    internal TimeSpan PushTestDelay { get; init; } = TimeSpan.FromSeconds(5);
+
     /// <summary>How long an app must stay in front before the phone hears of it (Alt+Tab passes through several).</summary>
     public TimeSpan ContextDebounce { get; init; } = TimeSpan.FromMilliseconds(350);
 

@@ -10,7 +10,8 @@ namespace Companion.Desktop;
 /// <summary>
 /// Companion's window (M1.7): a navigation rail (Overview, Pair a phone, Devices, Settings, Activity) and one page
 /// at a time; the first-run setup takes the whole window until it is finished. Closing it hides it: Companion keeps
-/// running in the notification area. Pairing requests are decided only by a click here.
+/// running in the notification area. Pairing requests are decided only by a click here. M2.4: files dropped anywhere on
+/// the window go to the iPhone (a drop area covers the window while they are dragged over it).
 /// </summary>
 internal sealed class MainWindow : Form, INavigator, IDialogs
 {
@@ -20,6 +21,8 @@ internal sealed class MainWindow : Form, INavigator, IDialogs
     private readonly Dictionary<PageKind, NavItem> _nav = [];
     private readonly Dictionary<PageKind, Page> _pages = [];
     private readonly Label _railStatus = Ui.Muted();
+    private readonly DropArea _dropArea = new() { Dock = DockStyle.Fill, Visible = false };
+    private bool _dropsAccepted;
     private SetupPage? _setup;
     private PageKind _current = PageKind.Overview;
 
@@ -83,6 +86,82 @@ internal sealed class MainWindow : Form, INavigator, IDialogs
 
         Controls.Add(_content);
         Controls.Add(_rail);
+
+        // M2.4: dragging files over any part of the window shows the drop area over all of it; it takes the drop.
+        _dropArea.DragEnter += (_, e) => e.Effect = Files(e) is not null ? DragDropEffects.Copy : DragDropEffects.None;
+        _dropArea.DragOver += (_, e) => e.Effect = Files(e) is not null ? DragDropEffects.Copy : DragDropEffects.None;
+        _dropArea.DragLeave += (_, _) => _dropArea.Visible = false;
+        _dropArea.DragDrop += (_, e) =>
+        {
+            _dropArea.Visible = false;
+            if (Files(e) is { } paths)
+            {
+                // After the drop returns: Explorer waits for this handler, so nothing slow happens inside it.
+                BeginInvoke(() => SendDropped(paths));
+            }
+        };
+        Controls.Add(_dropArea);
+    }
+
+    /// <summary>The files a drag carries; null when it carries none, or while the setup shows (nothing to send to yet).</summary>
+    private string[]? Files(DragEventArgs e) =>
+        !InSetup && e.Data?.GetDataPresent(DataFormats.FileDrop) == true && e.Data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } paths ? paths : null;
+
+    /// <summary>Files dropped on the window (internal: tests drop without a real drag).</summary>
+    internal void SendDropped(IReadOnlyList<string> paths)
+    {
+        var words = _host.SendToPhone(paths);
+        Navigate(PageKind.Overview);
+        if (_pages.TryGetValue(PageKind.Overview, out var page) && page is OverviewPage overview)
+        {
+            overview.ShowSendNote(words);
+        }
+    }
+
+    /// <summary>
+    /// Every control of the window accepts a file drag: the first to see one shows the drop area, which then takes it. Only
+    /// on an STA thread (OLE needs one; the app's and the UI tests' are), never for an off-screen render.
+    /// </summary>
+    private void AcceptDrops(Control control)
+    {
+        if (control == _dropArea || RenderOnly || Thread.CurrentThread.GetApartmentState() != ApartmentState.STA)
+        {
+            return;
+        }
+
+        control.AllowDrop = true;
+        control.DragEnter += (_, e) =>
+        {
+            if (Files(e) is null)
+            {
+                e.Effect = DragDropEffects.None;
+                return;
+            }
+
+            e.Effect = DragDropEffects.Copy;
+            _dropArea.Visible = true;
+            _dropArea.BringToFront();
+        };
+        control.ControlAdded += (_, e) =>
+        {
+            if (e.Control is { } added)
+            {
+                AcceptDrops(added);
+            }
+        };
+        foreach (Control child in control.Controls)
+        {
+            AcceptDrops(child);
+        }
+    }
+
+    /// <summary>M2.4: what the owner sends to the iPhone changed: the Overview's card shows it.</summary>
+    public void OnOutboxChanged()
+    {
+        if (_pages.TryGetValue(PageKind.Overview, out var page) && page is OverviewPage overview && page.Visible)
+        {
+            overview.RefreshSend(_host);
+        }
     }
 
     /// <summary>Set when the app quits: the window closes for real instead of hiding.</summary>
@@ -120,6 +199,12 @@ internal sealed class MainWindow : Form, INavigator, IDialogs
     {
         base.OnHandleCreated(e);
         Theme.ApplyTitleBar(this);
+        if (!_dropsAccepted)
+        {
+            _dropsAccepted = true;
+            _dropArea.AllowDrop = !RenderOnly && Thread.CurrentThread.GetApartmentState() == ApartmentState.STA;
+            AcceptDrops(this);
+        }
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)

@@ -65,6 +65,17 @@ export function App({ connection, diagnostics, lab }: { connection: HostConnecti
   const [screenOpen, setScreenOpen] = useState(false)
   // M2.3: photos dragged over the app (from the Photos app): the drop area shows until they land or leave.
   const [dropping, setDropping] = useState(false)
+  // M2.4: something new from the PC opens Transfer › From PC, unless the owner is busy elsewhere (Screen Preview, the
+  // keyboard or another panel, a sheet, a held button): then the dock's Transfer button shows it.
+  const inbox = useSyncExternalStore(connection.inbox.subscribe, connection.inbox.getSnapshot)
+  const [seenOffers, setSeenOffers] = useState(inbox.offers)
+  if (inbox.offers !== seenOffers) {
+    setSeenOffers(inbox.offers)
+    if (!lab && panel === null && !screenOpen && !settingsOpen && rowSheet === null && !dragLocked) {
+      setTransferTab('from-pc')
+      setPanel('transfer')
+    }
+  }
   const screenOffered = snapshot.status.kind === 'ready' && snapshot.status.features.includes('screen')
   const keyboard = useMemo(() => new KeyboardController(connection, KEYBOARD_TIMERS), [connection])
 

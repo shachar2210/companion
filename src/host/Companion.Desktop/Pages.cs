@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Windows.Forms;
 using Companion.Core.Pairing;
 using Companion.Host;
+using Companion.Windows.Shell;
 
 namespace Companion.Desktop;
 
@@ -42,6 +43,16 @@ internal sealed class OverviewPage : Page
     private readonly FlowLayoutPanel _attention = Ui.Stack();
     private readonly FlowLayoutPanel _actions;
 
+    // M2.4: sending to the iPhone.
+    private readonly Label _sendHint = Ui.Text(color: Theme.Muted);
+    private readonly DotLabel _sendHeadline = new() { Visible = false, Margin = new Padding(0, 2, 0, 6) };
+    private readonly Label _sendNote = Ui.Text(color: Theme.Muted);
+    private readonly FlowLayoutPanel _sendItems = Ui.Stack();
+    private readonly FlatButton _sendChoose = new("Choose files…");
+    private readonly FlatButton _sendMenu = new("Add to Explorer's Send to");
+    private readonly FlatButton _sendCancel = new("Cancel sending", ButtonKind.Quiet);
+    private readonly FlatButton _sendClear = new("Clear list", ButtonKind.Quiet);
+
     public OverviewPage(IDesktopHost host, INavigator navigator)
         : base("Overview")
     {
@@ -65,6 +76,76 @@ internal sealed class OverviewPage : Page
         settings.Click += (_, _) => _navigator.Navigate(PageKind.Settings);
         _actions = Ui.Row(pair, settings);
         Add(_actions);
+
+        // M2.4: what goes to the iPhone, how to send more, and what happened to the latest.
+        var sendTitle = Ui.Text(SendPresenter.Title, Theme.Heading);
+        sendTitle.Margin = new Padding(0, 0, 0, 4);
+        _sendNote.Visible = false;
+        _sendChoose.Click += (_, _) =>
+        {
+            if (_host.ChooseFilesToSend(FindForm()) is { Length: > 0 } words)
+            {
+                ShowSendNote(words);
+            }
+        };
+        _sendMenu.Click += (_, _) =>
+        {
+            ShowSendNote(_host.SetSendToMenu(true) ?? "Added: right-click files in File Explorer › Send to › iPhone (Companion). On Windows 11 it's under Show more options.");
+        };
+        _sendCancel.Click += (_, _) => _host.CancelAllSends();
+        _sendClear.Click += (_, _) => _host.ClearSent();
+        Add(Ui.CardOf(sendTitle, _sendHint, _sendHeadline, _sendItems, _sendNote, Ui.Row(_sendChoose, _sendMenu, _sendCancel, _sendClear)));
+    }
+
+    /// <summary>M2.4: a line under the card about what the owner just did (dropped, chose, added the menu); counts, never names.</summary>
+    public void ShowSendNote(string words)
+    {
+        _sendNote.Text = words;
+        _sendNote.Visible = words.Length > 0;
+        RefreshSend(_host);
+    }
+
+    /// <summary>M2.4: the card: how to send, what is happening, and the latest items.</summary>
+    public void RefreshSend(IDesktopHost host)
+    {
+        var items = host.Outbox;
+        var menu = host.SendToMenu;
+        _sendHint.Text = SendPresenter.Hint(menu);
+        if (SendPresenter.Headline(items, host.PhoneTakesFiles, host.NotifiedDevices.Count) is { } headline)
+        {
+            (_sendHeadline.Text, _sendHeadline.Tone, _sendHeadline.Busy) = headline;
+            _sendHeadline.Visible = true;
+        }
+        else
+        {
+            _sendHeadline.Busy = false;
+            _sendHeadline.Visible = false;
+        }
+
+        _sendItems.SuspendLayout();
+        foreach (Control old in _sendItems.Controls.Cast<Control>().ToList())
+        {
+            old.Dispose();
+        }
+
+        foreach (var item in items.Take(6))
+        {
+            var (text, tone) = SendPresenter.Item(item);
+            _sendItems.Controls.Add(new DotLabel { Text = text, Tone = tone, Font = Theme.Small, Margin = new Padding(0, 0, 0, 3), UseMnemonic = false, AutoEllipsis = true });
+        }
+
+        if (items.Count > 6)
+        {
+            _sendItems.Controls.Add(Ui.Muted($"and {items.Count - 6} more"));
+        }
+
+        _sendItems.Visible = items.Count > 0;
+        _sendItems.ResumeLayout();
+        _sendMenu.Visible = host.SendToMenuChangeable && menu != SendToState.On;
+        _sendMenu.Text = menu == SendToState.OtherLocation ? "Use this copy in Explorer's Send to" : "Add to Explorer's Send to";
+        _sendCancel.Visible = items.Any(i => i.State is OutboxState.Waiting or OutboxState.Sending);
+        _sendClear.Visible = items.Any(i => i.State is not (OutboxState.Waiting or OutboxState.Sending));
+        ReflowAll();
     }
 
     public override void Refresh(IDesktopHost host)
@@ -106,7 +187,7 @@ internal sealed class OverviewPage : Page
         }
 
         _attention.ResumeLayout();
-        ReflowAll();
+        RefreshSend(host);
     }
 
     private void Act(OverviewAction action)

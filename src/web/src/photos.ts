@@ -1,6 +1,7 @@
-// Photos from this phone to the PC (M2.3). Pure logic, no React: what may be sent, one photo at a time, its bytes in
-// binary parts paced by the PC's acknowledgements, the end of each send, and what happens on cancel, a stall or a lost
-// connection. See docs/photos.md and the `photos` section of the protocol fixtures.
+// Photos and videos from this phone to the PC (M2.3; videos and resuming M2.4). Pure logic, no React: what may be sent,
+// one at a time, its bytes in binary parts paced by the PC's acknowledgements, the end of each send, and what happens on
+// cancel, a stall or a lost connection (the PC keeps what arrived, and this phone goes on from there). See docs/photos.md
+// and the `photos` section of the protocol fixtures.
 
 import {
   PHOTO_IDLE_TIMEOUT_MS,
@@ -9,6 +10,7 @@ import {
   PHOTO_MAX_IN_FLIGHT,
   PHOTO_PART_BYTES,
   PHOTO_SHOWN,
+  VIDEO_MAX_BYTES,
   type ClientMessage,
   type HostMessage,
   type PhotoShown,
@@ -44,15 +46,18 @@ export interface PhotoFile {
 export type PhotoStatus = 'waiting' | 'sending' | 'saving' | 'saved' | 'failed' | 'skipped' | 'cancelled'
 
 /**
- * One photo the owner chose. `error` is a code: the PC's (docs/protocol.md) or this page's own: `not_photo` (a video or
- * another file), `empty`, `too_large`, `limit` (more than 50 at once), `unreadable` (this iPhone couldn't read it),
- * `not_available`, `disconnected`, `unconfirmed` (the connection dropped as it arrived: it may be on the PC), `timeout`.
+ * One photo or video the owner chose. `error` is a code: the PC's (docs/protocol.md) or this page's own: `not_photo`
+ * (neither a photo nor a video), `empty`, `too_large`, `limit` (more than 50 at once), `unreadable` (this iPhone
+ * couldn't read it), `videos_unsupported` (the PC takes photos only), `not_available`, `disconnected`, `unconfirmed`
+ * (the connection dropped as it arrived and the PC can't say: it may be on the PC), `timeout`.
  */
 export interface PhotoItem {
   key: number
   /** The file's name on this iPhone: shown here only, never sent. */
   name: string
   bytes: number
+  /** M2.4: a video (by what this iPhone says of it); the PC decides by the bytes. */
+  video?: boolean
   status: PhotoStatus
   /** Bytes the PC acknowledged. */
   sent: number
@@ -61,6 +66,8 @@ export interface PhotoItem {
   format?: string
   /** A thumbnail (blob URL), for the first MAX_PREVIEWS photos. */
   preview?: string
+  /** M2.4: the PC's key for going on with this upload after a lost connection (never shown). */
+  resume?: string
 }
 
 export type PhotoSend =
@@ -82,6 +89,8 @@ export interface PhotoSnapshot {
   secure: boolean
   /** The owner's switch on the PC; null until the PC said. */
   enabled: boolean | null
+  /** M2.4: the PC takes videos too; null until it said (false: an older PC, photos only). */
+  videos: boolean | null
   items: readonly PhotoItem[]
   send: PhotoSend
 }
@@ -100,6 +109,8 @@ export interface PhotoEnvironment {
   /** A thumbnail for a photo (a blob URL), or null. */
   preview(file: PhotoFile): string | null
   revoke(url: string): void
+  /** M2.4: keeps the screen from locking during a send (a long video), and lets it again; best effort. */
+  keepAwake?(on: boolean): void
 }
 
 const browserEnvironment: PhotoEnvironment = {
@@ -108,18 +119,54 @@ const browserEnvironment: PhotoEnvironment = {
   now: () => performance.now(),
   preview: (file) => (file instanceof Blob ? URL.createObjectURL(file) : null),
   revoke: (url) => URL.revokeObjectURL(url),
+  keepAwake: screenWakeLock(),
+}
+
+/**
+ * The Screen Wake Lock (iOS 16.4 and later; in the Home Screen app since iOS 18.4) while something is on its way: a long
+ * video doesn't stop because the screen locked. iOS lets go of it when the app goes to the background; the next session
+ * asks again.
+ */
+export function screenWakeLock(): (on: boolean) => void {
+  let lock: { release(): Promise<void> } | null = null
+  let wanted = false
+  return (on) => {
+    wanted = on
+    const nav = globalThis.navigator as (Navigator & { wakeLock?: { request(type: 'screen'): Promise<{ release(): Promise<void>; released?: boolean }> } }) | undefined
+    if (!on) {
+      lock?.release().catch(() => undefined)
+      lock = null
+      return
+    }
+    if ((lock && !(lock as { released?: boolean }).released) || !nav?.wakeLock || globalThis.document?.visibilityState === 'hidden') return
+    nav.wakeLock
+      .request('screen')
+      .then((granted) => {
+        if (wanted) lock = granted
+        else granted.release().catch(() => undefined)
+      })
+      .catch(() => undefined)
+  }
 }
 
 /** Codes a second try can't change: the file itself is the problem. */
-const FINAL_ERRORS = new Set(['not_photo', 'empty', 'too_large', 'not_image', 'limit'])
+const FINAL_ERRORS = new Set(['not_photo', 'empty', 'too_large', 'not_image', 'limit', 'videos_unsupported'])
 
 const IMAGE_NAME = /\.(jpe?g|png|heic|heif|gif|webp)$/i
+const VIDEO_NAME = /\.(mov|mp4|m4v)$/i
+const VIDEO_TYPES = new Set(['video/quicktime', 'video/mp4', 'video/x-m4v'])
 
 /** Whether a file is a photo by what this iPhone says of it (the PC checks the bytes themselves). */
 export function isPhotoFile(file: Pick<PhotoFile, 'name' | 'type'>): boolean {
   const type = file.type.toLowerCase()
   if (type === 'image/svg+xml') return false // A drawing that can carry scripts, never a photo.
   return type.startsWith('image/') || (type === '' && IMAGE_NAME.test(file.name))
+}
+
+/** M2.4: whether a file is a video the PC takes (QuickTime or MP4), by what this iPhone says of it. */
+export function isVideoFile(file: Pick<PhotoFile, 'name' | 'type'>): boolean {
+  const type = file.type.toLowerCase()
+  return VIDEO_TYPES.has(type) || (type === '' && VIDEO_NAME.test(file.name))
 }
 
 type PhotoHostMessage = Extract<HostMessage, { type: 'photo.state' | 'photo.accept' | 'photo.ack' | 'photo.result' | 'photo.done' }>
@@ -158,7 +205,7 @@ export class PhotoClient {
   private readonly port: PhotoPort
   private readonly env: PhotoEnvironment
   private readonly listeners = new Set<() => void>()
-  private snapshot: PhotoSnapshot = { available: false, connected: false, secure: false, enabled: null, items: [], send: { kind: 'idle' } }
+  private snapshot: PhotoSnapshot = { available: false, connected: false, secure: false, enabled: null, videos: null, items: [], send: { kind: 'idle' } }
   private readonly files = new Map<number, PhotoFile>()
   private keyCounter = 0
   private idCounter = 0
@@ -167,6 +214,8 @@ export class PhotoClient {
   private current: Sending | null = null
   private timer: unknown = null
   private pumpTimer: unknown = null
+  /** M2.4: the next one is a video and the PC hasn't said yet whether it takes videos (photo.state comes right after session.ready). */
+  private awaitingState = false
 
   constructor(port: PhotoPort, env: PhotoEnvironment = browserEnvironment) {
     this.port = port
@@ -187,7 +236,8 @@ export class PhotoClient {
 
   /** A session became ready; photos are available only if the PC granted the photos feature. */
   sessionStarted(features: readonly string[], secure: boolean): void {
-    this.update({ available: features.includes('photos'), connected: true, secure, enabled: null })
+    this.update({ available: features.includes('photos'), connected: true, secure, enabled: null, videos: null })
+    if (this.batch) this.env.keepAwake?.(true) // Asked again: iOS let go of it when the app went to the background.
     if (this.batch && this.snapshot.send.kind === 'waiting') {
       this.clearTimer()
       this.proceed()
@@ -195,21 +245,28 @@ export class PhotoClient {
   }
 
   /**
-   * The session ended. The photo on its way goes back in line (the PC keeps nothing partial), unless all of it had
-   * arrived: then it may be saved already, and sending it again could make a copy. The send waits for the connection.
+   * The session ended. The photo on its way goes back in line: with the PC's resume key (M2.4) it goes on from what the PC
+   * kept, and one the PC saved already is answered without being sent again. Without a key (an older PC, which keeps
+   * nothing partial) it starts over, unless all of it had arrived: then it may be saved already, and sending it again
+   * could make a copy. The send waits for the connection.
    */
   sessionEnded(): void {
     const wasConnected = this.snapshot.connected
-    this.update({ available: false, connected: false, enabled: null })
+    this.update({ available: false, connected: false, enabled: null, videos: null })
+    this.awaitingState = false
     const batch = this.batch
     if (!batch) return
     const current = this.current
     this.current = null
     this.clearPump()
     if (current) {
-      this.setItem(current.key, current.ackedParts * PHOTO_PART_BYTES >= current.bytes
-        ? { status: 'failed', error: 'unconfirmed' }
-        : { status: 'waiting', sent: 0 })
+      const resume = this.snapshot.items.find((item) => item.key === current.key)?.resume
+      const acked = Math.min(current.ackedParts * PHOTO_PART_BYTES, current.bytes)
+      this.setItem(current.key, resume
+        ? { status: 'waiting', sent: acked }
+        : acked >= current.bytes
+          ? { status: 'failed', error: 'unconfirmed' }
+          : { status: 'waiting', sent: 0 })
     }
     if (batch.cancelled) {
       this.finish(null, null)
@@ -222,8 +279,9 @@ export class PhotoClient {
   }
 
   /**
-   * Photos the owner chose (the picker) or dropped on the app. What isn't a photo, is empty or too large is listed as
-   * skipped; at most PHOTO_MAX_BATCH are sent at once. Rows of an earlier, finished send make way for these.
+   * Photos and videos the owner chose (the picker) or dropped on the app. What is neither, is empty or too large is listed
+   * as skipped (a photo up to 64 MB, a video up to 8 GB); at most PHOTO_MAX_BATCH are sent at once. Rows of an earlier,
+   * finished send make way for these.
    */
   choose(files: readonly PhotoFile[]): void {
     const keep = this.batch ? this.snapshot.items : []
@@ -233,16 +291,22 @@ export class PhotoClient {
     const added: PhotoItem[] = []
     for (const file of files) {
       const key = ++this.keyCounter
-      const error = !isPhotoFile(file) ? 'not_photo' : file.size === 0 ? 'empty' : file.size > PHOTO_MAX_BYTES ? 'too_large' : accepted >= PHOTO_MAX_BATCH ? 'limit' : null
+      const video = isVideoFile(file)
+      const error = !video && !isPhotoFile(file) ? 'not_photo'
+        : file.size === 0 ? 'empty'
+        : file.size > (video ? VIDEO_MAX_BYTES : PHOTO_MAX_BYTES) ? 'too_large'
+        : video && this.snapshot.videos === false ? 'videos_unsupported'
+        : accepted >= PHOTO_MAX_BATCH ? 'limit'
+        : null
       if (error) {
-        added.push({ key, name: file.name, bytes: file.size, status: 'skipped', sent: 0, error })
+        added.push({ key, name: file.name, bytes: file.size, status: 'skipped', sent: 0, error, ...(video && { video }) })
         continue
       }
       accepted += 1
       this.files.set(key, file)
       const preview = previews < MAX_PREVIEWS ? this.env.preview(file) : null
       if (preview) previews += 1
-      added.push({ key, name: file.name, bytes: file.size, status: 'waiting', sent: 0, ...(preview && { preview }) })
+      added.push({ key, name: file.name, bytes: file.size, status: 'waiting', sent: 0, ...(video && { video }), ...(preview && { preview }) })
     }
     if (added.length === 0) return
     this.update({ items: [...keep, ...added] })
@@ -271,7 +335,13 @@ export class PhotoClient {
     const again = this.snapshot.items.filter((item) => item.status === 'failed' && !FINAL_ERRORS.has(item.error ?? '') && this.files.has(item.key))
     if (again.length === 0) return
     const keys = new Set(again.map((item) => item.key))
-    this.update({ items: this.snapshot.items.map((item) => (keys.has(item.key) ? { key: item.key, name: item.name, bytes: item.bytes, status: 'waiting', sent: 0, ...(item.preview && { preview: item.preview }) } : item)) })
+    this.update({
+      items: this.snapshot.items.map((item) =>
+        keys.has(item.key)
+          ? { key: item.key, name: item.name, bytes: item.bytes, status: 'waiting', sent: 0, ...(item.video && { video: true }), ...(item.preview && { preview: item.preview }), ...(item.resume && { resume: item.resume }) }
+          : item,
+      ),
+    })
     if (!this.batch) this.start()
   }
 
@@ -291,6 +361,7 @@ export class PhotoClient {
     this.clearTimer()
     this.clearPump()
     this.forget(this.snapshot.items)
+    if (this.batch) this.env.keepAwake?.(false)
     this.batch = null
     this.current = null
     this.listeners.clear()
@@ -299,10 +370,14 @@ export class PhotoClient {
   handle(message: PhotoHostMessage): void {
     switch (message.type) {
       case 'photo.state':
-        this.update({ enabled: message.enabled })
+        this.update({ enabled: message.enabled, videos: message.videos === true })
+        if (this.awaitingState) {
+          this.awaitingState = false
+          if (this.batch && !this.current) this.next()
+        }
         break
       case 'photo.accept':
-        this.onAccept(message.id)
+        this.onAccept(message.id, message.key, message.from)
         break
       case 'photo.ack':
         this.onAck(message.id, message.part)
@@ -321,6 +396,7 @@ export class PhotoClient {
     const keys = this.snapshot.items.filter((item) => item.status === 'waiting').map((item) => item.key).slice(0, PHOTO_MAX_BATCH)
     if (keys.length === 0) return
     this.batch = { id: 0, keys, cancelled: false, ending: false }
+    this.env.keepAwake?.(true)
     this.proceed()
   }
 
@@ -355,7 +431,15 @@ export class PhotoClient {
     const batch = this.batch
     if (!batch || batch.cancelled) return
     if (this.snapshot.enabled === false) this.failWaiting(batch, 'disabled') // Off on the PC: nothing more to offer.
+    if (this.snapshot.videos === false) {
+      // An older PC takes photos only (and would refuse a video's size): videos aren't offered to it.
+      this.setItems(batch.keys, (item) => (item.status === 'waiting' && item.video ? { status: 'skipped', error: 'videos_unsupported' } : null))
+    }
     const item = this.snapshot.items.find((i) => i.status === 'waiting' && batch.keys.includes(i.key))
+    if (item?.video && this.snapshot.videos === null) {
+      this.awaitingState = true // photo.state says whether the PC takes videos: it comes right after session.ready.
+      return
+    }
     if (!item) {
       if (batch.id === 0) this.finish(null, null) // Nothing was offered in this session: nothing for the PC to show.
       else this.end(batch)
@@ -364,8 +448,9 @@ export class PhotoClient {
     if (batch.id === 0) batch.id = ++this.batchCounter
     const id = ++this.idCounter
     this.current = { key: item.key, id, bytes: item.bytes, accepted: false, sentBytes: 0, sentParts: 0, ackedParts: 0, chunk: null, reading: false, progressAt: 0 }
-    this.setItem(item.key, { status: 'sending', sent: 0 })
-    this.port.send({ type: 'photo.offer', id, batch: batch.id, bytes: item.bytes })
+    // Progress stays where a resumed upload was until the PC says where it goes on from.
+    this.setItem(item.key, { status: 'sending', sent: item.resume ? item.sent : 0 })
+    this.port.send({ type: 'photo.offer', id, batch: batch.id, bytes: item.bytes, ...(item.resume && { resume: item.resume }) })
     this.restartStallTimer()
   }
 
@@ -384,6 +469,7 @@ export class PhotoClient {
     this.clearPump()
     this.batch = null
     this.current = null
+    this.env.keepAwake?.(false)
     const items = this.snapshot.items.filter((item) => batch.keys.includes(item.key))
     // The PC counts what it saved in this session; a send the connection interrupted saved some in the one before.
     const savedHere = items.filter((item) => item.status === 'saved').length
@@ -400,10 +486,16 @@ export class PhotoClient {
     if (this.snapshot.items.some((item) => item.status === 'waiting')) this.start()
   }
 
-  private onAccept(id: number): void {
+  /** The PC takes it: from its start, or (M2.4) from where it already has it. Its key goes on with it after a lost connection. */
+  private onAccept(id: number, key: string | undefined, from: number | undefined): void {
     const current = this.current
     if (!current || current.id !== id || current.accepted) return
     current.accepted = true
+    // A start the PC can't mean (beyond the file, or not on a part's boundary) is taken as the beginning.
+    const start = from !== undefined && from < current.bytes && from % PHOTO_PART_BYTES === 0 ? from : 0
+    current.sentBytes = start
+    current.sentParts = current.ackedParts = start / PHOTO_PART_BYTES
+    this.setItem(current.key, { sent: start, ...(key !== undefined && { resume: key }) })
     this.restartStallTimer()
     this.pump()
   }
@@ -429,8 +521,8 @@ export class PhotoClient {
     this.current = null
     this.clearPump()
     this.setItem(current.key, message.ok
-      ? { status: 'saved', sent: current.bytes, ...(message.format !== undefined && { format: message.format }) }
-      : { status: 'failed', error: message.error ?? 'failed' })
+      ? { status: 'saved', sent: current.bytes, resume: undefined, ...(message.format !== undefined && { format: message.format }) }
+      : { status: 'failed', error: message.error ?? 'failed', resume: undefined }) // A refusal leaves nothing on the PC to go on with.
     this.next()
   }
 
@@ -505,7 +597,7 @@ export class PhotoClient {
     this.current = null
     this.clearPump()
     this.port.send({ type: 'photo.cancel', id: current.id })
-    this.setItem(current.key, { status: 'failed', error })
+    this.setItem(current.key, { status: 'failed', error, resume: undefined }) // The cancel lets go of it on the PC.
     this.next()
   }
 
@@ -567,6 +659,7 @@ export class PhotoClient {
       changed = true
       const next: PhotoItem = { ...item, ...update }
       if (update.status !== undefined && update.status !== 'failed' && update.status !== 'skipped') delete next.error
+      if ('resume' in update && update.resume === undefined) delete next.resume
       return next
     })
     if (changed) this.update({ items })

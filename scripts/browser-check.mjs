@@ -11,9 +11,9 @@
 //   the certificate link, compares the fingerprint, verifies the chain and name with Node's TLS against that root
 //   alone, and tells Chrome to accept exactly that server key (nothing is installed in any certificate store).
 import { spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { createHash, X509Certificate } from 'node:crypto'
+import { createHash, randomBytes, X509Certificate } from 'node:crypto'
 import { connect as tlsConnect, checkServerIdentity } from 'node:tls'
 import { join } from 'node:path'
 import { buildAll, poll, startDryRunHost } from './testHost.mjs'
@@ -81,7 +81,12 @@ async function launchBrowser(extraArgs = []) {
 
 step('Building web client and host')
 buildAll()
-const host = await startDryRunHost({ tls, local, keyboardLab: true, screenPreview: true })
+// M2.4: what the PC sends to the phone in this check, made in the check's own folder once Chrome can draw the photo.
+const sendDir = mkdtempSync(join(tmpdir(), 'companion-send-'))
+process.on('exit', () => rmSync(sendDir, { recursive: true, force: true }))
+const sendPhoto = join(sendDir, 'Holiday 2026.jpg')
+const sendNotes = join(sendDir, 'notes.txt')
+const host = await startDryRunHost({ tls, local, keyboardLab: true, screenPreview: true, sendFiles: [sendPhoto, sendNotes] })
 const browser = await launchBrowser(
   tls ? [`--host-resolver-rules=MAP ${host.hostName} 127.0.0.1`]
   : local ? [`--host-resolver-rules=MAP ${host.hostName} 127.0.0.1`, `--ignore-certificate-errors-spki-list=${await verifyLocalCertificate()}`]
@@ -615,8 +620,8 @@ try {
   await sleep(300)
   await screenshot('6-settings.png')
   const sections = await evaluate("[...document.querySelectorAll('.sheet-section')].map((h) => h.textContent)")
-  if (sections.join(',') !== 'Touchpad,Gestures,Controls,Connection,Developer' || !(await evaluate("document.querySelectorAll('.gesture-list li').length >= 4"))) {
-    throw new Error(`Settings should be Touchpad, Gestures, Controls, Connection, Developer; got ${sections.join(', ')}`)
+  if (sections.join(',') !== 'Touchpad,Gestures,Controls,Notifications,Connection,Developer' || !(await evaluate("document.querySelectorAll('.gesture-list li').length >= 4"))) {
+    throw new Error(`Settings should be Touchpad, Gestures, Controls, Notifications, Connection, Developer; got ${sections.join(', ')}`)
   }
   const facts = await evaluate("[...document.querySelectorAll('.facts dt')].map((d) => d.textContent).join(',')")
   if (facts !== 'Status,PC,Address,Security' || !(await evaluate("[...document.querySelectorAll('.sheet button')].some((b) => b.textContent.trim() === 'Forget this PC')"))) {
@@ -781,6 +786,8 @@ try {
         ['IMG_0002.png', Buffer.from(await picture(400, 300, 'image/png', false), 'base64')],
         ['IMG_0003.jpg', Buffer.from(await picture(1600, 1200, 'image/jpeg', true), 'base64')],
         ['notes.jpg', Buffer.from('CANARY-photo this is text, not a photo\n'.repeat(50))],
+        // M2.4: a video, as an iPhone records it (a QuickTime 'ftyp' box, then data).
+        ['IMG_0005.MOV', Buffer.concat([Buffer.from('00000014667479707174202000000000717420200000000877696465', 'hex'), randomBytes(300_000)])],
       ]
       for (const [name, bytes] of inputs) writeFileSync(join(inputDir, name), bytes)
       const large = inputs[2][1].length
@@ -791,8 +798,9 @@ try {
       const mark = host.output().length
       const { root } = await cdp('DOM.getDocument', { depth: 0 })
       const { nodeId } = await cdp('DOM.querySelector', { nodeId: root.nodeId, selector: '.photo-pick input' })
+      if ((await evaluate("document.querySelector('.photo-pick input').accept")) !== 'image/*,video/*') throw new Error('the picker must offer photos and videos once the PC says it takes videos')
       await cdp('DOM.setFileInputFiles', { nodeId, files: inputs.map(([name]) => join(inputDir, name)) })
-      await until("document.querySelectorAll('.photo-tile').length === 4", 'four photos in the list')
+      await until("document.querySelectorAll('.photo-tile').length === 5", 'four photos and a video in the list')
       // The touchpad keeps moving the pointer while the large photo is on its way.
       const pad = await center('.touchpad')
       await touch('touchStart', [[pad.x, pad.y]])
@@ -801,26 +809,26 @@ try {
         await sleep(16)
       }
       await touch('touchEnd', [])
-      await until(`${status}.includes('3 photos are on your PC, shown in their folder.')`, 'three photos saved and shown on the PC', 30000)
+      await until(`${status}.includes('3 photos and a video are on your PC, shown in their folder.')`, 'three photos and a video saved and shown on the PC', 30000)
       const problem = await evaluate(status)
       if (!problem.includes('that one is none of them')) throw new Error(`the text file should be refused as not a photo: ${problem}`)
-      await host.waitFor(() => host.output().slice(mark).includes('[dry-run] would show 3 photo(s) in their folder'), 'the PC showing the photos (dry run)')
+      await host.waitFor(() => host.output().slice(mark).includes('[dry-run] would show 4 photo(s) in their folder'), 'the PC showing the photos and the video (dry run)')
       await host.waitFor(() => /\[dry-run\] [1-9]\d* move\(s\)/.test(host.output().slice(mark)), 'pointer motion during the photos')
-      await host.waitFor(() => /Photos: .* sent 3 photos \([\d.]+ MB\); they're selected in /.test(host.output().slice(mark)), 'the Activity line for the send')
+      await host.waitFor(() => /Photos: .* sent 3 photos and a video \([\d.]+ MB\); they're selected in /.test(host.output().slice(mark)), 'the Activity line for the send')
 
       const saved = readdirSync(photosDir)
-      if (saved.length !== 3 || !saved.every((name) => /^Photo \d{4}-\d{2}-\d{2} \d{6}( \(\d+\))?\.(jpg|png)$/.test(name))) {
-        throw new Error(`the PC should keep three photos under names it chose, got ${JSON.stringify(saved)}`)
+      if (saved.length !== 4 || saved.filter((name) => /^Photo \d{4}-\d{2}-\d{2} \d{6}( \(\d+\))?\.(jpg|png)$/.test(name)).length !== 3 || saved.filter((name) => /^Video \d{4}-\d{2}-\d{2} \d{6}( \(\d+\))?\.mov$/.test(name)).length !== 1) {
+        throw new Error(`the PC should keep three photos and a video under names it chose (no temporary file left), got ${JSON.stringify(saved)}`)
       }
       const savedHashes = new Set(saved.map((name) => sha(readFileSync(join(photosDir, name)))))
-      for (const [name, bytes] of inputs.slice(0, 3)) {
+      for (const [name, bytes] of [...inputs.slice(0, 3), inputs[4]]) {
         if (!savedHashes.has(sha(bytes))) throw new Error(`${name} didn't arrive byte for byte`)
       }
       await screenshot('10b-photos-sent.png')
       await colorScheme('dark')
       await screenshot('10c-photos-sent-dark.png')
       await colorScheme('light')
-      pass(`three photos (one of ${Math.round(large / 1024)} KB) arrive byte for byte under names the PC chose, a text file named .jpg is refused by its bytes, the touchpad keeps working meanwhile, and the PC shows them in their folder`)
+      pass(`three photos (one of ${Math.round(large / 1024)} KB) and a video arrive byte for byte under names the PC chose (Photo …, Video ….mov), a text file named .jpg is refused by its bytes, the touchpad keeps working meanwhile, and the PC shows them in their folder`)
 
       // Drag and drop: photos dragged from the Photos app onto Companion (played with Chrome's own drag events).
       await clickInSheet('Done')
@@ -860,7 +868,7 @@ try {
       await until("document.querySelector('.drop-overlay') === null && document.querySelector('.photo-grid') !== null", 'the Photos tab after the drop')
       await until(`${status}.includes('The photo is on your PC, and open there now.')`, 'the dropped photo saved and opened on the PC')
       await host.waitFor(() => host.output().slice(dropMark).includes('[dry-run] would open the photo in its app'), 'the PC opening the photo (dry run)')
-      if (readdirSync(photosDir).length !== 4) throw new Error('the dropped photo should be saved beside the others')
+      if (readdirSync(photosDir).length !== 5) throw new Error('the dropped photo should be saved beside the others')
       await screenshot('10e-photos-dropped.png')
       // The dot the Transfer button shows while photos go and its panel is closed (only its look: the state is unit-tested).
       await clickInSheet('Done')
@@ -872,6 +880,88 @@ try {
       const output = host.output()
       if (output.includes('CANARY-photo') || output.includes('IMG_000') || output.includes(inputDir)) throw new Error('a photo name, path or content appeared in the host output')
       pass('no photo name, path or content appeared in the host output')
+    }
+  }
+
+  step('M2.4: from the PC to the iPhone, and notifications (the PC sends the check’s own files; nothing reaches a push service)')
+  {
+    if (!secure) {
+      const mark = host.output().length
+      host.press('s')
+      await host.waitFor((o) => o.slice(mark).includes('Sending to the phone needs HTTPS'), 'the console saying sending to the phone needs HTTPS')
+      if ((await evaluate("document.querySelectorAll('.inbox-row').length")) !== 0) throw new Error('nothing may come from the PC over HTTP')
+      pass('over HTTP nothing is sent to the phone, and the console says it needs HTTPS')
+    } else {
+      // The files the PC sends: a photo Chrome draws, and a text file.
+      const drawn = await evaluate(`(() => {
+        const canvas = document.createElement('canvas')
+        canvas.width = 480
+        canvas.height = 320
+        const g = canvas.getContext('2d')
+        const gradient = g.createLinearGradient(0, 0, 480, 320)
+        gradient.addColorStop(0, '#f25f5c')
+        gradient.addColorStop(1, '#247ba0')
+        g.fillStyle = gradient
+        g.fillRect(0, 0, 480, 320)
+        return canvas.toDataURL('image/jpeg', 0.9).split(',')[1]
+      })()`)
+      writeFileSync(sendPhoto, Buffer.from(drawn, 'base64'))
+      writeFileSync(sendNotes, 'CANARY-send notes from the PC\n'.repeat(20))
+      // A stand-in for the share sheet that takes photos only (so the text file goes as a download), recording what it gets.
+      await evaluate(`(() => {
+        window.__sent = []
+        window.__got = []
+        Object.defineProperty(navigator, 'canShare', { configurable: true, value: (data) => Array.isArray(data?.files) && data.files.every((f) => f.type.startsWith('image/')) })
+        Object.defineProperty(navigator, 'share', { configurable: true, value: async (data) => { for (const f of data.files) window.__sent.push({ name: f.name, type: f.type, size: f.size }) } })
+        document.addEventListener('click', (event) => {
+          const link = event.target
+          if (link instanceof HTMLAnchorElement && link.download) {
+            window.__got.push({ name: link.download, blob: link.href.startsWith('blob:') })
+            event.preventDefault()
+          }
+        }, true)
+      })()`)
+
+      // Nothing open: something new from the PC opens Transfer › From PC by itself.
+      if (await evaluate("document.querySelector('.transfer-sheet') !== null")) await clickInSheet('Done')
+      await until("document.querySelector('.transfer-sheet') === null", 'the Transfer panel to close')
+      const mark = host.output().length
+      host.press('s')
+      await host.waitFor((o) => o.slice(mark).includes('Sending 2 items to your iPhone.'), 'the console queuing the two files')
+      await until(`document.querySelector('.transfer-sheet') !== null && document.querySelectorAll('.inbox-row[data-status="received"]').length === 2`, 'both files from the PC in Transfer › From PC', 20000)
+      const tab = await evaluate("document.querySelector('.transfer-header [role=tab][aria-selected=true]')?.textContent")
+      if (tab !== 'From PC') throw new Error(`what the PC sends should open on From PC, not ${tab}`)
+      const names = await evaluate("[...document.querySelectorAll('.inbox-name')].map((n) => n.textContent)")
+      if (!names.includes('Holiday 2026.jpg') || !names.includes('notes.txt')) throw new Error(`the files should keep their names, got ${JSON.stringify(names)}`)
+      if (!(await evaluate("document.querySelector('.inbox-row img') !== null"))) throw new Error('the photo should show as a thumbnail')
+      await host.waitFor((o) => /Send to iPhone: “[^”]+” received a photo and a file \(\d+ KB\)\./.test(o.slice(mark)), 'the Activity line for what reached the phone')
+      await screenshot('10g-from-pc.png')
+
+      // Save: the photo through the share sheet, the text file as a download (a type no browser shows as a page).
+      await evaluate("[...document.querySelectorAll('.inbox-row')].find((r) => r.textContent.includes('Holiday 2026.jpg')).querySelector('.inbox-save').click()")
+      await until('window.__sent.length === 1', 'the photo in the share sheet')
+      const shared = await evaluate('window.__sent[0]')
+      if (shared.name !== 'Holiday 2026.jpg' || shared.type !== 'image/jpeg' || shared.size !== readFileSync(sendPhoto).length) throw new Error(`the share sheet should get the photo whole, got ${JSON.stringify(shared)}`)
+      await evaluate("[...document.querySelectorAll('.inbox-row')].find((r) => r.textContent.includes('notes.txt')).querySelector('.inbox-save').click()")
+      await until('window.__got.length === 1', 'the text file as a download')
+      const got = await evaluate('window.__got[0]')
+      if (got.name !== 'notes.txt' || !got.blob) throw new Error(`the text file should go as a download, got ${JSON.stringify(got)}`)
+      await until("document.querySelectorAll('.inbox-row .inbox-meta')[0].textContent.includes('saved') || document.querySelectorAll('.inbox-row .inbox-meta')[1].textContent.includes('saved')", 'the saved mark')
+      await screenshot('10h-from-pc-saved.png')
+      const output = host.output()
+      if (output.includes('Holiday 2026') || output.includes('CANARY-send') || output.includes(sendDir)) throw new Error('a file name, path or content appeared in the host output')
+      pass('what the PC sends opens Transfer › From PC by itself and arrives whole with its name; Save hands the photo to the share sheet and the text file to a download; the host output names nothing')
+
+      // Notifications, in Settings: offered by the PC; turning them on is the owner's tap (not played here: it would ask a real push service).
+      await clickInSheet('Done')
+      await openSettings()
+      await until("[...document.querySelectorAll('.sheet-section')].some((h) => h.textContent === 'Notifications')", 'the Notifications section')
+      const line = await evaluate("[...document.querySelectorAll('.sheet-section')].find((h) => h.textContent === 'Notifications').nextElementSibling.textContent")
+      if (!/Off\. Turn them on|Home Screen app|can’t show/.test(line)) throw new Error(`unexpected Notifications line: ${line}`)
+      await evaluate("[...document.querySelectorAll('.sheet-section')].find((h) => h.textContent === 'Notifications').scrollIntoView({ block: 'center' })")
+      await screenshot('13d-settings-notifications.png')
+      await closeSettings()
+      pass(`Settings › Notifications explains itself (${line.split('.')[0]}.)`)
     }
   }
 

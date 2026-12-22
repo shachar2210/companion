@@ -55,6 +55,8 @@ class FakeSocket implements SocketLike {
   }
 }
 
+const PUSH_KEY = 'BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8'
+
 function setup({ paired = false, homeScreenFirst = false } = {}) {
   const sockets: FakeSocket[] = []
   const frames: (() => void)[] = []
@@ -75,6 +77,15 @@ function setup({ paired = false, homeScreenFirst = false } = {}) {
     random: () => 0.5,
     diagnostics,
     homeScreenFirst,
+    // M2.4: a browser that can have notifications: subscribing works at once.
+    pushEnvironment: {
+      support: () => 'supported',
+      permission: () => 'granted',
+      current: () => Promise.resolve(null),
+      subscribe: () => Promise.resolve({ endpoint: 'https://web.push.apple.com/QGuQ', p256dh: PUSH_KEY, auth: 'BTBZMqHH6r4Tts7J_aSIgg', serverKey: PUSH_KEY }),
+      unsubscribe: () => Promise.resolve(),
+      now: () => Date.now(),
+    },
     // Live video (M2.2): a decoder that takes everything and shows nothing, so the protocol can be exercised.
     liveEnvironment: {
       supported: () => true,
@@ -680,12 +691,24 @@ describe('input path', () => {
     expect(t.sockets).toHaveLength(2)
   })
 
-  it('sends exactly the fields the protocol contract defines for each message type', () => {
+  it('sends exactly the fields the protocol contract defines for each message type', async () => {
     const t = setup()
     t.connection.start(TOKEN)
     t.socket().open()
     t.socket().receive({ type: 'pair.approved', deviceId: CREDENTIAL.deviceId, secret: CREDENTIAL.secret })
-    t.socket().receive({ type: 'session.ready', sessionId: 's1', hostName: 'PC', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000, secure: true, features: ['clipboard', 'keyboard', 'screen', 'photos'] })
+    t.socket().receive({ type: 'session.ready', sessionId: 's1', hostName: 'PC', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000, secure: true, features: ['clipboard', 'keyboard', 'screen', 'photos', 'files', 'notifications'] })
+    // M2.4: something from the PC (taken, a chunk acknowledged, then dismissed while it arrives), and notifications
+    // (turned on, tested, turned off).
+    t.socket().receive({ type: 'file.offer', id: 1, name: 'a.jpg', kind: 'photo', mime: 'image/jpeg', bytes: 70000 })
+    t.socket().receive({ type: 'file.data', id: 1, offset: 0, bytes: 65536, parts: 2 })
+    t.socket().receiveBinary(32768)
+    t.socket().receiveBinary(32768)
+    t.connection.inbox.dismiss(1)
+    t.socket().receive({ type: 'push.state', key: PUSH_KEY, subscribed: false })
+    await t.connection.push.turnOn()
+    t.socket().receive({ type: 'push.state', key: PUSH_KEY, subscribed: true })
+    t.connection.push.test()
+    await t.connection.push.turnOff()
     // Photos (M2.3): one offered and cancelled (the send then ends).
     t.connection.photos.choose([{ name: 'a.jpg', size: 10, type: 'image/jpeg', slice: () => ({ arrayBuffer: () => Promise.resolve(new ArrayBuffer(10)) }) }])
     t.connection.photos.cancel()
@@ -1137,5 +1160,53 @@ describe('photos on the session (M2.3)', () => {
     t.socket().receive({ type: 'session.ready', sessionId: 's2', hostName: 'PC', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000, secure: true, features: ['photos'] })
     expect(t.socket()).not.toBe(old)
     expect(t.socket().sent.filter((m) => m.type === 'photo.offer')).toEqual([{ v: 1, type: 'photo.offer', id: 2, batch: 2, bytes: 100_000 }])
+  })
+})
+
+describe('from the PC and notifications on the session (M2.4)', () => {
+  function sessionWith(features: string[]) {
+    const t = setup({ paired: true })
+    t.connection.start()
+    t.socket().open()
+    t.socket().receive({ type: 'session.ready', sessionId: 's1', hostName: 'PC', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000, secure: true, features })
+    t.socket().sent.length = 0
+    return t
+  }
+
+  it('binary parts after a file chunk go to what arrives from the PC, never to Screen Preview', () => {
+    const t = sessionWith(['screen', 'files'])
+    t.socket().receive({ type: 'file.offer', id: 4, name: 'a.pdf', kind: 'file', mime: 'application/pdf', bytes: 100 })
+    expect(t.socket().sent).toEqual([{ v: 1, type: 'file.accept', id: 4, from: 0 }])
+    t.socket().receive({ type: 'file.data', id: 4, offset: 0, bytes: 100, parts: 1 })
+    t.socket().receiveBinary(100)
+
+    expect(t.socket().sent[1]).toEqual({ v: 1, type: 'file.ack', id: 4, offset: 100 })
+    expect(t.connection.inbox.getSnapshot().items[0]).toMatchObject({ status: 'received' })
+    expect(t.connection.screen.getSnapshot().image).toBeNull()
+  })
+
+  it('nothing is taken from the PC, and no push key kept, without their features', () => {
+    const t = sessionWith(['screen'])
+    t.socket().receive({ type: 'file.offer', id: 4, name: 'a.pdf', kind: 'file', mime: 'application/pdf', bytes: 100 })
+    t.socket().receive({ type: 'push.state', key: PUSH_KEY, subscribed: true })
+    expect(t.socket().sent).toEqual([])
+    expect(t.connection.inbox.getSnapshot().items).toEqual([])
+    expect(t.connection.push.getSnapshot().on).toBe(false)
+  })
+
+  it('a lost connection keeps the whole chunks that arrived; the next session goes on from there', () => {
+    const t = sessionWith(['files'])
+    t.socket().receive({ type: 'file.offer', id: 4, name: 'clip.mov', kind: 'video', mime: 'video/quicktime', bytes: 300000 })
+    t.socket().receive({ type: 'file.data', id: 4, offset: 0, bytes: 262144, parts: 8 })
+    for (let i = 0; i < 8; i++) t.socket().receiveBinary(32768)
+    t.socket().serverClose(1006)
+    expect(t.connection.inbox.getSnapshot()).toMatchObject({ available: false, receiving: false })
+    expect(t.connection.inbox.getSnapshot().items[0]).toMatchObject({ status: 'receiving', received: 262144 })
+
+    vi.advanceTimersByTime(1000)
+    t.socket().open()
+    t.socket().receive({ type: 'session.ready', sessionId: 's2', hostName: 'PC', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000, secure: true, features: ['files'] })
+    t.socket().receive({ type: 'file.offer', id: 4, name: 'clip.mov', kind: 'video', mime: 'video/quicktime', bytes: 300000 })
+    expect(t.socket().sent.at(-1)).toEqual({ v: 1, type: 'file.accept', id: 4, from: 262144 })
   })
 })

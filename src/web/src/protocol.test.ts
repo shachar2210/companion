@@ -92,6 +92,16 @@ describe('protocol v1 contract (src/shared/protocol/fixtures/protocol-v1.json)',
         expect(rule.feature, type).toBe('photos')
         expect(rule.budget, type).toBe('photo')
         expect(rule.maxBytes, type).toBeLessThanOrEqual(fixtures.limits.preAuthFrameBytes)
+      } else if (type.startsWith('file.')) {
+        // M2.4: the phone's answers to what the PC sends need the files feature and have their own budget.
+        expect(rule.feature, type).toBe('files')
+        expect(rule.budget, type).toBe('file')
+        expect(rule.maxBytes, type).toBeLessThanOrEqual(fixtures.limits.preAuthFrameBytes)
+      } else if (type.startsWith('push.')) {
+        // M2.4: notifications need their feature; a subscription (an endpoint URL and two keys) may take up to 2 KB.
+        expect(rule.feature, type).toBe('notifications')
+        expect(rule.budget, type).toBe('control')
+        expect(rule.maxBytes, type).toBeLessThanOrEqual(2048)
       } else if (type.startsWith('live.')) {
         // M2.2: Live video needs the screen feature; its acknowledgements have a budget of their own.
         expect(rule.feature, type).toBe('screen')
@@ -110,7 +120,7 @@ describe('protocol v1 contract (src/shared/protocol/fixtures/protocol-v1.json)',
         expect(rule.feature, type).toBeNull()
       }
     }
-    expect(fixtures.features.implemented).toEqual(['keyboard', 'clipboard', 'context', 'screen', 'photos'])
+    expect(fixtures.features.implemented).toEqual(['keyboard', 'clipboard', 'context', 'screen', 'photos', 'files', 'notifications'])
   })
 
   it('agrees on the Screen Preview limits and codes (M2.1)', () => {

@@ -5,6 +5,7 @@ using Companion.Host;
 using Companion.Host.Https;
 using Companion.Host.LocalHttps;
 using Companion.Windows.Networking;
+using Companion.Windows.Shell;
 
 namespace Companion.Desktop;
 
@@ -109,6 +110,44 @@ internal interface IDesktopHost
 
     /// <summary>Opens the photos' folder in File Explorer (creating it when it doesn't exist yet).</summary>
     void OpenPhotoFolder();
+
+    /// <summary>M2.4: what the owner sends to the iPhone: waiting, on its way, then the latest finished.</summary>
+    IReadOnlyList<OutboxItem> Outbox { get; }
+
+    /// <summary>A phone is connected and takes what is sent now.</summary>
+    bool PhoneTakesFiles { get; }
+
+    /// <summary>Adds files the owner dropped or chose; the owner's words for what happened (counts, never names).</summary>
+    string SendToPhone(IReadOnlyList<string> paths);
+
+    /// <summary>Lets the owner choose files to send; null when cancelled, else the words for what happened.</summary>
+    string? ChooseFilesToSend(IWin32Window? owner);
+
+    void CancelSend(int id);
+
+    void CancelAllSends();
+
+    void ClearSent();
+
+    /// <summary>Whether File Explorer's Send to menu has "iPhone (Companion)" for this copy.</summary>
+    SendToState SendToMenu { get; }
+
+    /// <summary>False for a test copy: only the installed Companion changes the Send to menu.</summary>
+    bool SendToMenuChangeable { get; }
+
+    /// <summary>Adds or removes the Send to entry (the owner's click); null, or a problem in words.</summary>
+    string? SetSendToMenu(bool on);
+
+    /// <summary>The owner's choice: notify iPhones that turned notifications on when something waits for them.</summary>
+    bool NotifyPhone { get; }
+
+    void SetNotifyPhone(bool on);
+
+    /// <summary>Notifications can go from this PC now (HTTPS, a push identity).</summary>
+    bool CanNotify { get; }
+
+    /// <summary>The names of the paired phones with notifications on.</summary>
+    IReadOnlyList<string> NotifiedDevices { get; }
 
     /// <summary>Forgets allowed networks (after confirmation); the words for the outcome.</summary>
     string ForgetNetworks();

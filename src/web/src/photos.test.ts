@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { PHOTO_IDLE_TIMEOUT_MS, PHOTO_MAX_BATCH, PHOTO_MAX_BYTES, PHOTO_MAX_IN_FLIGHT, PHOTO_PART_BYTES, type ClientMessage } from './protocol'
-import { MAX_PREVIEWS, PHOTO_CONNECT_WAIT_MS, PhotoClient, isPhotoFile, type PhotoEnvironment, type PhotoFile } from './photos'
+import { PHOTO_IDLE_TIMEOUT_MS, PHOTO_MAX_BATCH, PHOTO_MAX_BYTES, PHOTO_MAX_IN_FLIGHT, PHOTO_PART_BYTES, VIDEO_MAX_BYTES, type ClientMessage } from './protocol'
+import { MAX_PREVIEWS, PHOTO_CONNECT_WAIT_MS, PhotoClient, isPhotoFile, isVideoFile, type PhotoEnvironment, type PhotoFile } from './photos'
 import { doneWords, errorWords, photosBlocked, problemWords } from './photoWords'
 
 /** A photo in memory: bytes 0, 1, 2… so every part can be checked against its place. */
@@ -32,6 +32,7 @@ function setup({ features = ['photos'], secure = true, connected = true } = {}) 
   let nextTimer = 1
   let buffered = 0
   const revoked: string[] = []
+  const awake: boolean[] = []
   const env: PhotoEnvironment = {
     setTimeout: (callback, ms) => {
       const id = nextTimer++
@@ -44,6 +45,7 @@ function setup({ features = ['photos'], secure = true, connected = true } = {}) 
     now: () => clock,
     preview: (file) => `blob:${file.name}`,
     revoke: (url) => revoked.push(url),
+    keepAwake: (on) => awake.push(on),
   }
   const client = new PhotoClient(
     {
@@ -68,6 +70,7 @@ function setup({ features = ['photos'], secure = true, connected = true } = {}) 
     sent,
     parts,
     revoked,
+    awake,
     advance,
     setBuffered: (bytes: number) => {
       buffered = bytes
@@ -112,20 +115,35 @@ describe('choosing photos', () => {
     expect(isPhotoFile({ name: 'mystery', type: '' })).toBe(false)
   })
 
-  it('lists videos, empty and oversized files as skipped and sends only the photos', () => {
+  it('lists other files, empty and oversized ones as skipped and sends the photos and videos', () => {
     const t = setup()
-    t.client.choose([photo('a.jpg', 1000), photo('clip.mov', 5000, 'video/quicktime'), photo('empty.jpg', 0), photo('huge.jpg', PHOTO_MAX_BYTES + 1)])
+    t.client.choose([photo('a.jpg', 1000), photo('clip.mov', 5000, 'video/quicktime'), photo('empty.jpg', 0), photo('huge.jpg', PHOTO_MAX_BYTES + 1), photo('notes.pdf', 10, 'application/pdf')])
 
     const items = t.snapshot().items
-    expect(items.map((i) => [i.name, i.status, i.error])).toEqual([
-      ['a.jpg', 'sending', undefined],
-      ['clip.mov', 'skipped', 'not_photo'],
-      ['empty.jpg', 'skipped', 'empty'],
-      ['huge.jpg', 'skipped', 'too_large'],
+    expect(items.map((i) => [i.name, i.status, i.error, i.video])).toEqual([
+      ['a.jpg', 'sending', undefined, undefined],
+      ['clip.mov', 'waiting', undefined, true],
+      ['empty.jpg', 'skipped', 'empty', undefined],
+      ['huge.jpg', 'skipped', 'too_large', undefined],
+      ['notes.pdf', 'skipped', 'not_photo', undefined],
     ])
     expect(t.sent).toEqual([{ type: 'photo.offer', id: 1, batch: 1, bytes: 1000 }])
     expect(items[0]!.preview).toBe('blob:a.jpg')
-    expect(items[1]!.preview).toBeUndefined() // Thumbnails only for what is sent.
+    expect(items[1]!.preview).toBe('blob:clip.mov')
+    expect(items[4]!.preview).toBeUndefined() // Thumbnails only for what is sent.
+  })
+
+  it('takes videos the PC keeps (QuickTime, MP4) by what the iPhone says, up to 8 GB', () => {
+    expect(isVideoFile({ name: 'IMG_0004.MOV', type: 'video/quicktime' })).toBe(true)
+    expect(isVideoFile({ name: 'clip.mp4', type: 'video/mp4' })).toBe(true)
+    expect(isVideoFile({ name: 'clip.m4v', type: '' })).toBe(true)
+    expect(isVideoFile({ name: 'clip.webm', type: 'video/webm' })).toBe(false)
+    expect(isVideoFile({ name: 'a.jpg', type: 'image/jpeg' })).toBe(false)
+
+    const t = setup()
+    t.client.choose([photo('long.mov', VIDEO_MAX_BYTES, 'video/quicktime'), photo('too-long.mov', VIDEO_MAX_BYTES + 1, 'video/quicktime')])
+    expect(t.snapshot().items.map((i) => [i.status, i.error])).toEqual([['waiting', undefined], ['skipped', 'too_large']])
+    expect(errorWords('too_large')).toContain('8 GB')
   })
 
   it('sends at most 50 photos from one choice and makes thumbnails for the first few only', () => {
@@ -361,6 +379,103 @@ describe('cancel, stalls and the connection', () => {
     t.client.clear()
     expect(t.snapshot().items).toEqual([])
     expect(t.revoked).toEqual(['blob:a.jpg', 'blob:b.jpg'])
+  })
+
+  it('a video waits for the PC to say it takes videos, and a PC that takes photos only gets none', async () => {
+    const t = setup()
+    t.client.choose([photo('clip.mov', 5000, 'video/quicktime'), photo('a.jpg', 1000)])
+    expect(t.sent).toEqual([]) // photo.state comes right after session.ready: it says whether the PC takes videos.
+
+    t.client.handle({ type: 'photo.state', enabled: true, videos: true })
+    expect(t.sent).toEqual([{ type: 'photo.offer', id: 1, batch: 1, bytes: 5000 }])
+
+    const older = setup()
+    older.client.handle({ type: 'photo.state', enabled: true }) // An older PC: no videos field.
+    older.client.choose([photo('clip.mov', 5000, 'video/quicktime'), photo('a.jpg', 1000)])
+    expect(older.snapshot().items.map((i) => [i.status, i.error])).toEqual([['skipped', 'videos_unsupported'], ['sending', undefined]])
+    expect(older.sent).toEqual([{ type: 'photo.offer', id: 1, batch: 1, bytes: 1000 }])
+    expect(errorWords('videos_unsupported')).toContain('Update Companion on the PC')
+  })
+
+  it('a lost connection goes on from what the PC kept, with the PC\'s key', async () => {
+    const t = setup()
+    t.client.handle({ type: 'photo.state', enabled: true, videos: true })
+    const file = photo('clip.mov', 5 * PHOTO_PART_BYTES + 10, 'video/quicktime')
+    t.client.choose([file])
+    t.client.handle({ type: 'photo.accept', id: 1, key: 'Zm9vYmFyYmF6cXV4MTIzNA' })
+    await t.settle()
+    t.client.handle({ type: 'photo.ack', id: 1, part: 0 })
+    t.client.handle({ type: 'photo.ack', id: 1, part: 1 })
+    await t.settle()
+
+    t.client.sessionEnded()
+    expect(t.snapshot().items[0]).toMatchObject({ status: 'waiting', sent: 2 * PHOTO_PART_BYTES, resume: 'Zm9vYmFyYmF6cXV4MTIzNA' })
+    t.parts.length = 0
+    t.client.sessionStarted(['photos'], true)
+    t.client.handle({ type: 'photo.state', enabled: true, videos: true })
+    expect(t.last()).toEqual({ type: 'photo.offer', id: 2, batch: 2, bytes: file.size, resume: 'Zm9vYmFyYmF6cXV4MTIzNA' })
+    expect(t.snapshot().items[0]).toMatchObject({ status: 'sending', sent: 2 * PHOTO_PART_BYTES }) // Not back to 0.
+
+    t.client.handle({ type: 'photo.accept', id: 2, key: 'Zm9vYmFyYmF6cXV4MTIzNA', from: 2 * PHOTO_PART_BYTES })
+    await t.settle()
+    expect(t.parts[0]![0]).toBe((2 * PHOTO_PART_BYTES) % 251) // The third part first.
+    for (let part = 2; part < 6; part++) {
+      await t.settle()
+      t.client.handle({ type: 'photo.ack', id: 2, part })
+    }
+    await t.settle()
+    expect(t.parts.reduce((sum, p) => sum + p.length, 0)).toBe(file.size - 2 * PHOTO_PART_BYTES)
+    t.client.handle({ type: 'photo.result', id: 2, ok: true, format: 'mov' })
+    expect(t.snapshot().items[0]).toMatchObject({ status: 'saved', format: 'mov' })
+    expect(t.snapshot().items[0]!.resume).toBeUndefined()
+  })
+
+  it('one the PC saved as the connection dropped is answered, never sent again', async () => {
+    const t = setup()
+    t.client.handle({ type: 'photo.state', enabled: true, videos: true })
+    t.client.choose([photo('a.jpg', 1000)])
+    t.client.handle({ type: 'photo.accept', id: 1, key: 'Zm9vYmFyYmF6cXV4MTIzNA' })
+    await t.settle()
+    t.client.handle({ type: 'photo.ack', id: 1, part: 0 })
+    t.client.sessionEnded() // All of it arrived; its answer didn't.
+    expect(t.snapshot().items[0]).toMatchObject({ status: 'waiting' })
+
+    t.client.sessionStarted(['photos'], true)
+    t.client.handle({ type: 'photo.state', enabled: true, videos: true })
+    expect(t.last()).toMatchObject({ type: 'photo.offer', resume: 'Zm9vYmFyYmF6cXV4MTIzNA' })
+    const parts = t.parts.length
+    t.client.handle({ type: 'photo.result', id: 2, ok: true, format: 'jpeg' })
+    expect(t.parts.length).toBe(parts)
+    expect(t.snapshot().items[0]).toMatchObject({ status: 'saved' })
+  })
+
+  it('a refusal or this phone giving up forgets the key: nothing is left on the PC to go on with', async () => {
+    const t = setup()
+    t.client.handle({ type: 'photo.state', enabled: true, videos: true })
+    t.client.choose([photo('a.jpg', 1000), photo('b.jpg', 1000)])
+    t.client.handle({ type: 'photo.accept', id: 1, key: 'Zm9vYmFyYmF6cXV4MTIzNA' })
+    t.client.handle({ type: 'photo.result', id: 1, ok: false, error: 'no_space' })
+    expect(t.snapshot().items[0]!.resume).toBeUndefined()
+
+    t.client.handle({ type: 'photo.accept', id: 2, key: 'QmFyYmF6cXV4MTIzNDU2Nzg' })
+    t.advance(PHOTO_IDLE_TIMEOUT_MS) // The PC stopped answering.
+    expect(t.snapshot().items[1]).toMatchObject({ status: 'failed', error: 'timeout' })
+    expect(t.snapshot().items[1]!.resume).toBeUndefined()
+  })
+
+  it('keeps the screen from locking while a send is under way, and lets it go after', async () => {
+    const t = setup()
+    t.client.choose([photo('a.jpg', 1000)])
+    expect(t.awake).toEqual([true])
+    await deliver(t)
+    t.client.handle({ type: 'photo.done', batch: 1, saved: 1, shown: 'opened' })
+    expect(t.awake).toEqual([true, false])
+  })
+
+  it('says the video, or how many photos and videos, when the send is over', () => {
+    expect(doneWords(1, 'opened', false, 1)[0]).toBe('The video is on your PC, and open there now.')
+    expect(doneWords(3, 'folder', false, 1)[0]).toBe('2 photos and a video are on your PC, shown in their folder.')
+    expect(doneWords(2, null, false, 2)[0]).toBe('2 videos are saved on your PC.')
   })
 
   it('a PC that never says what it showed still ends the send', async () => {

@@ -69,6 +69,11 @@ export interface ScreenDisplay {
 
 /** Photos from this phone to the PC (M2.3, fixtures `photos`). */
 export const PHOTO_MAX_BYTES = 67108864
+/** M2.4: the largest video the PC takes (8 GiB), and the largest size an offer may name. */
+export const VIDEO_MAX_BYTES = 8589934592
+/** M2.4: how long the PC keeps what arrived of an interrupted upload for this phone to go on with. */
+export const PHOTO_RESUME_GRACE_MS = 900000
+export const PHOTO_RESUME_KEY_CHARS = 22
 /** A photo travels in binary messages of at most this many bytes, after the PC accepted it. */
 export const PHOTO_PART_BYTES = 32768
 /** Never more parts than this sent and not yet acknowledged by the PC. */
@@ -77,11 +82,36 @@ export const PHOTO_MAX_IN_FLIGHT = 8
 export const PHOTO_MAX_BATCH = 50
 export const PHOTO_IDLE_TIMEOUT_MS = 30000
 /** What the PC keeps, judged by the bytes themselves. */
-export const PHOTO_FORMATS = ['jpeg', 'png', 'heic', 'gif', 'webp'] as const
+export const PHOTO_FORMATS = ['jpeg', 'png', 'heic', 'gif', 'webp', 'mov', 'mp4'] as const
+/** M2.4: which of PHOTO_FORMATS are videos. */
+export const VIDEO_FORMATS = ['mov', 'mp4'] as const
 export const PHOTO_ERRORS = ['busy', 'duplicate', 'disabled', 'too_large', 'not_image', 'no_space', 'write_failed', 'cancelled', 'timeout'] as const
 /** What the PC did when a send was over: opened the one photo, opened their folder (selected), or nothing. */
 export const PHOTO_SHOWN = ['opened', 'folder', 'none'] as const
 export type PhotoShown = (typeof PHOTO_SHOWN)[number]
+
+/** From the PC to this phone (M2.4, fixtures `files`). */
+export const FILE_MAX_BYTES = 268435456
+export const FILE_PART_BYTES = 32768
+/** A chunk is at most this many parts after one file.data header; this phone acknowledges each whole chunk. */
+export const FILE_CHUNK_PARTS = 8
+/** The PC never runs more than this many chunks ahead of this phone's acknowledgements. */
+export const FILE_MAX_IN_FLIGHT = 4
+export const FILE_MAX_NAME_LENGTH = 128
+export const FILE_IDLE_TIMEOUT_MS = 30000
+export const FILE_KINDS = ['photo', 'video', 'file'] as const
+export type FileKind = (typeof FILE_KINDS)[number]
+export const FILE_DECLINE_ERRORS = ['too_large', 'no_room', 'dismissed', 'failed'] as const
+export type FileDeclineError = (typeof FILE_DECLINE_ERRORS)[number]
+export const FILE_CANCEL_ERRORS = ['cancelled', 'unreadable', 'changed'] as const
+
+/** Notifications (M2.4, fixtures `notifications`): Web Push to the Home Screen app. */
+export const PUSH_KEY_LENGTH = 87
+export const PUSH_AUTH_LENGTH = 22
+export const PUSH_MAX_ENDPOINT_LENGTH = 1024
+/** The PC sends a test notification at most this often. */
+export const PUSH_TEST_INTERVAL_MS = 30000
+export const PUSH_ERRORS = ['unsupported_service', 'failed'] as const
 
 /** Pairing (fixtures, `pairing`): the code typed from the PC screen, and how many wrong ones withdraw it. */
 export const PAIRING_CODE_DIGITS = 8
@@ -162,12 +192,26 @@ export type ClientMessage =
   | { type: 'live.ack'; seq: number }
   /** M2.2: a key frame, please (the decoder started over). */
   | { type: 'live.key' }
-  /** M2.3: a photo of `bytes` bytes, part of the owner's send `batch`; its bytes follow as binary messages once accepted. */
-  | { type: 'photo.offer'; id: number; batch: number; bytes: number }
+  /**
+   * M2.3: a photo (M2.4: or video) of `bytes` bytes, part of the owner's send `batch`; its bytes follow as binary messages
+   * once accepted. `resume` (M2.4): the key of an upload a lost connection interrupted.
+   */
+  | { type: 'photo.offer'; id: number; batch: number; bytes: number; resume?: string }
   /** M2.3: stop sending photo `id` (nothing partial is kept on the PC). */
   | { type: 'photo.cancel'; id: number }
   /** M2.3: the owner's send is over: the PC shows what it saved, as the owner chose there. */
   | { type: 'photo.end'; batch: number }
+  /** M2.4: take item `id` the PC offered, from byte `from` (what this phone still holds of it; 0 for all). */
+  | { type: 'file.accept'; id: number; from: number }
+  /** M2.4: don't take item `id`. */
+  | { type: 'file.decline'; id: number; error: FileDeclineError }
+  /** M2.4: this phone now holds `offset` bytes of item `id` (one per chunk). */
+  | { type: 'file.ack'; id: number; offset: number }
+  /** M2.4: this device's Web Push subscription, for the PC to notify it. */
+  | { type: 'push.subscribe'; endpoint: string; p256dh: string; auth: string }
+  | { type: 'push.unsubscribe' }
+  /** M2.4: one notification now, please (after a few seconds; at most every 30 s). */
+  | { type: 'push.test' }
 
 /** What the PC does with text from the phone: put it on its clipboard, also press Ctrl+V, or type it. */
 export type TransferDelivery = 'clipboard' | 'paste' | 'type' | 'lab'
@@ -233,16 +277,24 @@ export type HostMessage =
   | { type: 'live.frame'; seq: number; key: boolean; bytes: number; parts: number }
   /** M2.2: Live's numbers on the PC over the last couple of seconds (diagnostics). */
   | { type: 'live.stats'; fps: number; kbps: number; captureMs: number; encodeMs: number; rttMs: number; skipped: number }
-  /** M2.3: whether the owner lets the PC take photos now (after session.ready, and whenever it changes). */
-  | { type: 'photo.state'; enabled: boolean }
-  /** M2.3: send photo `id` now, as binary messages. */
-  | { type: 'photo.accept'; id: number }
-  /** M2.3: part `part` (from 0) of photo `id` arrived. */
+  /** M2.3: whether the owner lets the PC take photos now (after session.ready, and whenever it changes). M2.4: `videos`: it takes videos too. */
+  | { type: 'photo.state'; enabled: boolean; videos?: boolean }
+  /** M2.3: send photo `id` now, as binary messages. M2.4: `key` resumes it later; `from`: the PC already has that many bytes. */
+  | { type: 'photo.accept'; id: number; key?: string; from?: number }
+  /** M2.3: part `part` of photo `id` arrived, counted from the start of the file (also when resumed). */
   | { type: 'photo.ack'; id: number; part: number }
   /** M2.3: photo `id` was saved (`format`: what its bytes are) or not (`error`: a code; a newer PC may send another). */
   | { type: 'photo.result'; id: number; ok: boolean; error?: string; format?: string }
   /** M2.3: the send `batch` is over on the PC: `saved` photos, and what it `shown` (a newer PC may send another word). */
   | { type: 'photo.done'; batch: number; saved: number; shown: string }
+  /** M2.4: the PC offers item `id` the owner sends to this phone: its name (never a path), kind, type and size. */
+  | { type: 'file.offer'; id: number; name: string; kind: string; mime: string; bytes: number }
+  /** M2.4: a chunk of item `id`: `bytes` bytes from `offset`, in the `parts` binary messages that follow. */
+  | { type: 'file.data'; id: number; offset: number; bytes: number; parts: number }
+  /** M2.4: the PC stopped item `id` (a newer PC may send another code). */
+  | { type: 'file.cancel'; id: number; error: string }
+  /** M2.4: the PC's push key, whether it holds this device's subscription, and why it refused one. */
+  | { type: 'push.state'; key: string; subscribed: boolean; error?: string }
 
 export type ParseError = 'malformed' | 'unsupported_version' | 'unknown_type' | 'invalid_field'
 
@@ -410,12 +462,16 @@ export function parseHostMessage(raw: string): ParseResult {
         : fail('invalid_field')
     }
     case 'photo.state': {
-      const { enabled } = value
-      return typeof enabled === 'boolean' ? ok({ type: 'photo.state', enabled }) : fail('invalid_field')
+      const { enabled, videos } = value
+      if (typeof enabled !== 'boolean' || (videos !== undefined && typeof videos !== 'boolean')) return fail('invalid_field')
+      return ok({ type: 'photo.state', enabled, ...(videos !== undefined && { videos }) })
     }
     case 'photo.accept': {
-      const { id } = value
-      return isPositiveInteger(id) ? ok({ type: 'photo.accept', id }) : fail('invalid_field')
+      const { id, key, from } = value
+      if (!isPositiveInteger(id)) return fail('invalid_field')
+      if (key !== undefined && !(typeof key === 'string' && key.length === PHOTO_RESUME_KEY_CHARS && /^[A-Za-z0-9_-]+$/.test(key))) return fail('invalid_field')
+      if (from !== undefined && !(isIndex(from) && from <= VIDEO_MAX_BYTES)) return fail('invalid_field')
+      return ok({ type: 'photo.accept', id, ...(key !== undefined && { key }), ...(from !== undefined && { from }) })
     }
     case 'photo.ack': {
       const { id, part } = value
@@ -432,9 +488,61 @@ export function parseHostMessage(raw: string): ParseResult {
       const { batch, saved, shown } = value
       return isPositiveInteger(batch) && isIndex(saved) && isShortText(shown) ? ok({ type: 'photo.done', batch, saved, shown }) : fail('invalid_field')
     }
+    case 'file.offer': {
+      const { id, name, kind, mime, bytes } = value
+      return isPositiveInteger(id) &&
+        isFileName(name) &&
+        isShortText(kind) &&
+        typeof mime === 'string' &&
+        /^[a-z]+\/[a-z0-9.+-]{1,100}$/.test(mime) &&
+        isPositiveInteger(bytes) &&
+        bytes <= FILE_MAX_BYTES
+        ? ok({ type: 'file.offer', id, name, kind, mime, bytes })
+        : fail('invalid_field')
+    }
+    case 'file.data': {
+      const { id, offset, bytes, parts } = value
+      return isPositiveInteger(id) &&
+        isIndex(offset) &&
+        isPositiveInteger(bytes) &&
+        bytes <= FILE_PART_BYTES * FILE_CHUNK_PARTS &&
+        offset + bytes <= FILE_MAX_BYTES &&
+        isPositiveInteger(parts) &&
+        // Exactly the parts the PC splits into: every one full but the last.
+        Math.ceil(bytes / FILE_PART_BYTES) === parts
+        ? ok({ type: 'file.data', id, offset, bytes, parts })
+        : fail('invalid_field')
+    }
+    case 'file.cancel': {
+      const { id, error } = value
+      return isPositiveInteger(id) && isShortText(error) ? ok({ type: 'file.cancel', id, error }) : fail('invalid_field')
+    }
+    case 'push.state': {
+      const { key, subscribed, error } = value
+      if (!(typeof key === 'string' && key.length === PUSH_KEY_LENGTH && /^[A-Za-z0-9_-]+$/.test(key)) || typeof subscribed !== 'boolean') return fail('invalid_field')
+      if (error !== undefined && !isShortText(error)) return fail('invalid_field')
+      return ok({ type: 'push.state', key, subscribed, ...(error !== undefined && { error }) })
+    }
     default:
       return typeof value.type === 'string' ? fail('unknown_type') : fail('invalid_field')
   }
+}
+
+/**
+ * M2.4: a name for a file from the PC: 1 to FILE_MAX_NAME_LENGTH characters, never a path, a control character or a
+ * character that reorders or hides text (bidi controls, zero-width marks).
+ */
+export function isFileName(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length >= 1 &&
+    value.length <= FILE_MAX_NAME_LENGTH &&
+    value.trim() === value &&
+    // eslint-disable-next-line no-control-regex -- control characters are exactly what a file name may not hold.
+    !/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff/\\]/.test(value) &&
+    value !== '.' &&
+    value !== '..'
+  )
 }
 
 /** A code or word from the PC: a string, and short (never shown as anything but our own words for it). */

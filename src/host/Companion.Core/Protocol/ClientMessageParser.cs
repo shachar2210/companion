@@ -3,8 +3,11 @@ using System.Text;
 using System.Text.Json;
 using Companion.Core.Actions;
 using Companion.Core.Context;
+using Companion.Core.Files;
 using Companion.Core.Input;
 using Companion.Core.Keyboard;
+using Companion.Core.Notifications;
+using Companion.Core.Photos;
 using Companion.Core.Screen;
 
 namespace Companion.Core.Protocol;
@@ -84,6 +87,8 @@ public static class ClientMessageParser
         var action = fields.Has("action") ? fields.Choice("action", PointActions) : PointAction.Move;
         return new ScreenPointMessage(id, frame, live, x, y, action);
     }
+
+    private static readonly Dictionary<string, string> DeclineErrors = FileProtocol.DeclineErrors.All.ToDictionary(e => e, StringComparer.Ordinal);
 
     private static readonly Dictionary<string, TransferDelivery> Deliveries = new(StringComparer.Ordinal)
     {
@@ -169,10 +174,21 @@ public static class ClientMessageParser
                 "live.stop" => new LiveStopMessage(),
                 "live.ack" => new LiveAckMessage(fields.Integer("seq", 1, int.MaxValue)),
                 "live.key" => new LiveKeyMessage(),
-                // M2.3: any positive size parses; one larger than the PC takes is answered (too_large), not a protocol error.
-                "photo.offer" => new PhotoOfferMessage(fields.Integer("id", 1, int.MaxValue), fields.Integer("batch", 1, int.MaxValue), fields.Integer("bytes", 1, int.MaxValue)),
+                // M2.3: any positive size up to the largest video parses (M2.4); a photo larger than the PC takes is answered
+                // (too_large) once its bytes show it is one, not a protocol error.
+                "photo.offer" => new PhotoOfferMessage(
+                    fields.Integer("id", 1, int.MaxValue),
+                    fields.Integer("batch", 1, int.MaxValue),
+                    fields.Long("bytes", 1, PhotoProtocol.MaxVideoBytes),
+                    fields.Has("resume") ? fields.Token("resume", PhotoProtocol.ResumeKeyChars, PhotoProtocol.ResumeKeyChars) : null),
                 "photo.cancel" => new PhotoCancelMessage(fields.Integer("id", 1, int.MaxValue)),
                 "photo.end" => new PhotoEndMessage(fields.Integer("batch", 1, int.MaxValue)),
+                "file.accept" => new FileAcceptMessage(fields.Integer("id", 1, int.MaxValue), fields.Long("from", 0, FileProtocol.MaxFileBytes)),
+                "file.decline" => new FileDeclineMessage(fields.Integer("id", 1, int.MaxValue), fields.Choice("error", DeclineErrors)),
+                "file.ack" => new FileAckMessage(fields.Integer("id", 1, int.MaxValue), fields.Long("offset", 0, FileProtocol.MaxFileBytes)),
+                "push.subscribe" => new PushSubscribeMessage(fields.PushEndpoint("endpoint"), fields.PushKey("p256dh"), fields.PushAuth("auth")),
+                "push.unsubscribe" => new PushUnsubscribeMessage(),
+                "push.test" => new PushTestMessage(),
                 _ => null,
             };
 
@@ -328,6 +344,50 @@ public static class ClientMessageParser
 
             return Fail<int>($"'{name}' must be a non-zero integer within the allowed range");
         }
+
+        /// <summary>An integer in [<paramref name="min"/>, <paramref name="max"/>] that may exceed 32 bits (M2.4: sizes of videos).</summary>
+        public long Long(string name, long min, long max)
+        {
+            if (root.TryGetProperty(name, out var element)
+                && element.ValueKind == JsonValueKind.Number
+                && element.TryGetInt64(out var value)
+                && value >= min
+                && value <= max)
+            {
+                return value;
+            }
+
+            return Fail<long>($"'{name}' must be an integer within the allowed range");
+        }
+
+        /// <summary>M2.4: a push subscription's endpoint: an absolute https URL of at most 1024 characters, without spaces or controls.</summary>
+        public string PushEndpoint(string name)
+        {
+            if (root.TryGetProperty(name, out var element)
+                && element.ValueKind == JsonValueKind.String
+                && TryGetString(element, out var value)
+                && value.Length <= PushProtocol.MaxEndpointLength
+                && value.All(c => c > ' ' && c < (char)0x7F)
+                && Uri.TryCreate(value, UriKind.Absolute, out var uri)
+                && uri.Scheme == Uri.UriSchemeHttps)
+            {
+                return value;
+            }
+
+            return Fail<string>($"'{name}' must be an https URL of at most {PushProtocol.MaxEndpointLength.ToString(CultureInfo.InvariantCulture)} characters");
+        }
+
+        /// <summary>M2.4: a P-256 public key, uncompressed, in base64url (87 characters, 65 bytes starting with 0x04).</summary>
+        public string PushKey(string name) =>
+            root.TryGetProperty(name, out var element) && element.ValueKind == JsonValueKind.String && TryGetString(element, out var value) && PushKeys.IsPublicKey(value)
+                ? value
+                : Fail<string>($"'{name}' must be a P-256 public key in base64url");
+
+        /// <summary>M2.4: a subscription's authentication secret in base64url (22 characters, 16 bytes).</summary>
+        public string PushAuth(string name) =>
+            root.TryGetProperty(name, out var element) && element.ValueKind == JsonValueKind.String && TryGetString(element, out var value) && PushKeys.IsAuthSecret(value)
+                ? value
+                : Fail<string>($"'{name}' must be a 16-byte secret in base64url");
 
         /// <summary>Like <see cref="Integer"/>, but <paramref name="fallback"/> when the field is absent.</summary>
         public int OptionalInteger(string name, int fallback, int min, int max) =>

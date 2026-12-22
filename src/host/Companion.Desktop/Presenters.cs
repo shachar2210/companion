@@ -5,6 +5,7 @@ using Companion.Core.Photos;
 using Companion.Host;
 using Companion.Host.Https;
 using Companion.Host.LocalHttps;
+using Companion.Windows.Shell;
 
 namespace Companion.Desktop;
 
@@ -367,13 +368,88 @@ internal static class ScreenPreviewWords
 }
 
 /// <summary>Settings › Photos in words (M2.3): what the choices mean, and what changed.</summary>
+/// <summary>
+/// M2.4: the window's words for what the owner sends to the iPhone: the card's headline and a line per item (the file's
+/// name is the owner's own, shown in the owner's window only, never logged).
+/// </summary>
+internal static class SendPresenter
+{
+    public const string Title = "Send to your iPhone";
+
+    /// <summary>How to send, as the Send to entry stands.</summary>
+    public static string Hint(SendToState menu) => menu == SendToState.On
+        ? "Drag photos, videos or files onto this window, or right-click them in File Explorer › Send to › iPhone (Companion)."
+        : "Drag photos, videos or files onto this window, or choose them here.";
+
+    /// <summary>What is happening now; null when nothing waits or is on its way.</summary>
+    public static (string Text, Tone Tone, bool Busy)? Headline(IReadOnlyList<OutboxItem> items, bool phoneTakes, int notifiedDevices)
+    {
+        var active = items.Where(i => i.State is OutboxState.Waiting or OutboxState.Sending).ToList();
+        if (active.Count == 0)
+        {
+            return null;
+        }
+
+        if (phoneTakes || active.Exists(i => i.State == OutboxState.Sending))
+        {
+            return (active.Count == 1 ? "Sending to your iPhone…" : $"Sending to your iPhone: {active.Count} to go…", Tone.Neutral, true);
+        }
+
+        var them = active.Count == 1 ? "it" : "them";
+        var notified = notifiedDevices > 0 ? " Your iPhone was told by a notification." : string.Empty;
+        return ($"Waiting for your iPhone: open Companion on it to receive {them}.{notified}", Tone.Warning, false);
+    }
+
+    /// <summary>One item: its name and size, then where it is.</summary>
+    public static (string Text, Tone Tone) Item(OutboxItem item)
+    {
+        var start = $"{item.Name} · {PhotoWords.Size(item.Bytes)}";
+        return item.State switch
+        {
+            OutboxState.Waiting => ($"{start} · waiting", Tone.Neutral),
+            OutboxState.Sending => ($"{start} · sending, {(int)(item.Sent * 100 / Math.Max(1, item.Bytes))}%", Tone.Neutral),
+            OutboxState.Delivered => ($"{start} · on {(item.Device is { Length: > 0 } device ? $"“{device}”" : "your iPhone")}", Tone.Good),
+            OutboxState.Cancelled => ($"{start} · {(item.Error == Companion.Core.Files.FileProtocol.DeclineErrors.Dismissed ? "dismissed on the iPhone" : "cancelled")}", Tone.Neutral),
+            OutboxState.Expired => ($"{start} · not sent: Companion wasn't opened on your iPhone within a day", Tone.Warning),
+            _ => ($"{start} · not sent: {Problem(item.Error)}", Tone.Bad),
+        };
+    }
+
+    private static string Problem(string? error) => error switch
+    {
+        Companion.Core.Files.FileProtocol.CancelErrors.Changed => "it changed since you chose it; send it again",
+        Companion.Core.Files.FileProtocol.CancelErrors.Unreadable => "Companion couldn't read it (moved, deleted or open in another app)",
+        Companion.Core.Files.FileProtocol.DeclineErrors.TooLarge => "too large for the iPhone",
+        Companion.Core.Files.FileProtocol.DeclineErrors.NoRoom => "the iPhone had no room for it: save or clear what is in Transfer › From PC there, then send it again",
+        _ => "the iPhone couldn't take it",
+    };
+
+    /// <summary>The Settings line about notifications.</summary>
+    public static (string Text, Tone Tone) Notifications(bool notify, bool canNotify, IReadOnlyList<string> devices)
+    {
+        if (!notify)
+        {
+            return ("Off: iPhones aren't notified. They receive what waits when you open Companion on them.", Tone.Neutral);
+        }
+
+        if (!canNotify)
+        {
+            return ("Notifications start once Companion runs with HTTPS.", Tone.Neutral);
+        }
+
+        return devices.Count == 0
+            ? ("No iPhone has notifications on yet: in Companion on the iPhone (the Home Screen app), open Settings › Notifications.", Tone.Neutral)
+            : ($"On for {string.Join(", ", devices.Select(d => $"“{d}”"))}. Notifications go through Apple's push service, encrypted; they say how many photos or files wait, never their names.", Tone.Good);
+    }
+}
+
 internal static class PhotoSettingsWords
 {
-    public const string Heading = "Photos";
+    public const string Heading = "Photos and videos";
 
-    public const string Switch = "Let paired iPhones send photos to this PC";
+    public const string Switch = "Let paired iPhones send photos and videos to this PC";
 
-    public const string AfterHeading = "When photos arrive";
+    public const string AfterHeading = "When they arrive";
 
     public const string Open = "Open them: one in its app, several in their folder, selected";
 
@@ -383,8 +459,8 @@ internal static class PhotoSettingsWords
 
     /// <summary>The line under the section: on or off, and where they go.</summary>
     public static (string Text, Tone Tone) Describe(PhotoSettings photos) => photos.Enabled
-        ? ($"On: on your iPhone, open Transfer › Photos and choose photos, or drag them from the Photos app onto Companion. They're saved in {photos.FolderDisplay}.", Tone.Good)
-        : ("Off: iPhones can't send photos to this PC. Tick the box to take photos from your paired iPhone.", Tone.Neutral);
+        ? ($"On: on your iPhone, open Transfer › Photos and choose photos or videos, or drag them from the Photos app onto Companion. They're saved in {photos.FolderDisplay}.", Tone.Good)
+        : ("Off: iPhones can't send photos or videos to this PC. Tick the box to take them from your paired iPhone.", Tone.Neutral);
 
     public static string Folder(PhotoSettings photos) => $"Saved in {photos.FolderDisplay}";
 
@@ -394,20 +470,20 @@ internal static class PhotoSettingsWords
         if (before.Enabled != after.Enabled)
         {
             return after.Enabled
-                ? $"Photos: on. Paired iPhones can send photos to this PC; they're saved in {after.FolderDisplay}."
-                : "Photos: off. iPhones can't send photos to this PC.";
+                ? $"Photos: on. Paired iPhones can send photos and videos to this PC; they're saved in {after.FolderDisplay}."
+                : "Photos: off. iPhones can't send photos or videos to this PC.";
         }
 
         if (!string.Equals(before.Folder, after.Folder, StringComparison.OrdinalIgnoreCase))
         {
-            return $"Photos: new photos are saved in {after.FolderDisplay}.";
+            return $"Photos: new photos and videos are saved in {after.FolderDisplay}.";
         }
 
         return after.After switch
         {
-            PhotoAfterReceive.ShowInFolder => "Photos: when photos arrive, Companion shows them in their folder.",
-            PhotoAfterReceive.Save => "Photos: when photos arrive, Companion only saves them and says where.",
-            _ => "Photos: when photos arrive, Companion opens them.",
+            PhotoAfterReceive.ShowInFolder => "Photos: when photos and videos arrive, Companion shows them in their folder.",
+            PhotoAfterReceive.Save => "Photos: when photos and videos arrive, Companion only saves them and says where.",
+            _ => "Photos: when photos and videos arrive, Companion opens them.",
         };
     }
 

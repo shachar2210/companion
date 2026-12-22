@@ -11,6 +11,9 @@
 //   and it is marked, so the app reloads once when the PC is back.
 // - Assets are content-hashed: a cached one is always right. Assets the newest page no longer uses
 //   are dropped.
+// - M2.4: notifications. A push the PC sent (through the browser's push service, encrypted for this device)
+//   always shows a notification (Safari revokes the permission otherwise); its text says what waits, never a
+//   file name. A tap on it opens Companion, which then connects and receives what waits.
 
 const CACHE = 'companion-shell-v1'
 const SHELL = ['/', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png']
@@ -110,6 +113,44 @@ async function cacheAssetsOf(cache, response, { prune = false } = {}) {
     if (path.startsWith('/assets/') && !used.has(path)) await cache.delete(request)
   }
 }
+
+/** The notification a push asks for: its own words when they are plain text, else Companion's. */
+function noticeOf(data) {
+  const fallback = { title: 'Companion', body: 'Something from your PC is waiting. Tap to receive it.', tag: 'companion-waiting' }
+  let parsed = null
+  try {
+    parsed = data ? data.json() : null
+  } catch {
+    parsed = null
+  }
+  const text = (value, max) => (typeof value === 'string' && value.length > 0 && value.length <= max ? value : null)
+  if (!parsed || typeof parsed !== 'object') return fallback
+  return {
+    title: text(parsed.title, 120) ?? fallback.title,
+    body: text(parsed.body, 300) ?? fallback.body,
+    tag: typeof parsed.tag === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(parsed.tag) ? parsed.tag : fallback.tag,
+  }
+}
+
+self.addEventListener('push', (event) => {
+  const notice = noticeOf(event.data)
+  // Always a notification: a push that shows nothing makes Safari take the permission back.
+  event.waitUntil(self.registration.showNotification(notice.title, { body: notice.body, tag: notice.tag, icon: '/icon-192.png', data: { url: '/' } }))
+})
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close()
+  event.waitUntil(
+    (async () => {
+      // An open Companion comes to the front; otherwise it opens. Only this app's own page, never another address.
+      const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+      for (const client of windows) {
+        if (new URL(client.url).origin === self.location.origin && 'focus' in client) return client.focus()
+      }
+      return self.clients.openWindow('/')
+    })(),
+  )
+})
 
 function withTimeout(promise, ms) {
   return new Promise((resolve, reject) => {

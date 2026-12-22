@@ -53,7 +53,9 @@ public sealed class CompanionServer : IAsyncDisposable
         var features = options.Features
             .Where(f => f != Feature.Context || options.Foreground is not null)
             .Where(f => f != Feature.Screen || options.ScreenCapture is not null)
-            .Where(f => f != Feature.Photos || options.Photos is not null);
+            .Where(f => f != Feature.Photos || options.Photos is not null)
+            .Where(f => f != Feature.Files || options.Outbox is not null)
+            .Where(f => f != Feature.Notifications || (options.PushStore is not null && options.PushTransport is not null));
         _options = options with { Features = [.. features] };
         _time = time;
 
@@ -90,6 +92,16 @@ public sealed class CompanionServer : IAsyncDisposable
         {
             Photos = new PhotoService(photos, options.PhotoShell ?? NoPhotoShell.Instance, time, options.PhotoFreeSpace);
         }
+
+        if (options.PushStore is { } pushStore && options.PushTransport is { } pushTransport)
+        {
+            Push = new PushService(pushStore, pushTransport, Devices, time);
+        }
+
+        if (options.Outbox is { } outbox)
+        {
+            Send = new SendService(outbox, Push, options.HostName);
+        }
     }
 
     public InputDispatcher Input { get; }
@@ -104,6 +116,12 @@ public sealed class CompanionServer : IAsyncDisposable
 
     /// <summary>Photos from paired phones (M2.3): the owner's settings and every finished send; null when this host keeps none.</summary>
     public PhotoService? Photos { get; }
+
+    /// <summary>Sending to the phone (M2.4): the owner's outbox and the session taking it; null when this host sends nothing.</summary>
+    public SendService? Send { get; }
+
+    /// <summary>Notifications (M2.4): the PC's push identity and the devices that turned them on; null when this host can't push.</summary>
+    public PushService? Push { get; }
 
     public DeviceRegistry Devices { get; }
 
@@ -249,6 +267,7 @@ public sealed class CompanionServer : IAsyncDisposable
     public RevocationResult RevokeDevice(string deviceId)
     {
         var result = Devices.Revoke(deviceId);
+        Push?.Unsubscribe(deviceId); // A forgotten phone hears nothing more from this PC.
         Sessions.CloseDevice(deviceId, CloseCodes.Revoked, "access was revoked on the PC");
         FailClosed(result);
         return result;
@@ -261,6 +280,11 @@ public sealed class CompanionServer : IAsyncDisposable
     public RevocationResult RevokeAllDevices()
     {
         var result = Devices.RevokeAll();
+        foreach (var removed in result.Removed)
+        {
+            Push?.Unsubscribe(removed.DeviceId);
+        }
+
         Pairing.Reset();
         Sessions.CloseAll(CloseCodes.Revoked, "access was revoked on the PC");
         FailClosed(result);
@@ -311,6 +335,8 @@ public sealed class CompanionServer : IAsyncDisposable
         Apps?.Dispose();
         ScreenPreview?.Dispose();
         Photos?.Dispose();
+        Send?.Dispose();
+        Push?.Dispose();
         Input.ReleaseAll();
     }
 
@@ -372,7 +398,7 @@ public sealed class CompanionServer : IAsyncDisposable
         headers["Cross-Origin-Opener-Policy"] = "same-origin";
         headers["Cross-Origin-Resource-Policy"] = "same-origin";
         headers.ContentSecurityPolicy =
-            $"default-src 'self'; connect-src 'self' {(IsSecure ? "wss" : "ws")}://{host}; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; " +
+            $"default-src 'self'; connect-src 'self' {(IsSecure ? "wss" : "ws")}://{host}; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self'; script-src 'self'; " +
             "base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
         return next(context);
     }
@@ -406,7 +432,7 @@ public sealed class CompanionServer : IAsyncDisposable
             var remote = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
             var connection = new ControlConnection(
                 socket, remote, ArrivedViaLan(context), _options, Sessions, Pairing, Devices, _time, Clock, StallMonitor,
-                _options.Clipboard ?? UnavailableClipboard.Instance, report => TransferFinished?.Invoke(report), () => TextInjecting?.Invoke(), _lab, Apps, ScreenPreview, Photos);
+                _options.Clipboard ?? UnavailableClipboard.Instance, report => TransferFinished?.Invoke(report), () => TextInjecting?.Invoke(), _lab, Apps, ScreenPreview, Photos, Send, Push);
             await connection.RunAsync();
         }
         finally

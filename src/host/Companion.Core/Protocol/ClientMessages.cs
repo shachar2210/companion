@@ -232,15 +232,46 @@ public sealed record LiveAckMessage(int Seq) : ClientMessage;
 public sealed record LiveKeyMessage : ClientMessage;
 
 /// <summary>
-/// M2.3: the phone offers a photo of <paramref name="Bytes"/> bytes (<c>photo.offer</c>), as part of the owner's send
-/// <paramref name="Batch"/>. <paramref name="Id"/> is the phone's own counter, strictly increasing in a session. Nothing of
-/// the photo comes along (no name, no type): the PC answers <c>photo.accept</c> or <c>photo.result</c>, and only after an
-/// accept does the phone send the bytes, as binary messages.
+/// M2.3: the phone offers a photo (M2.4: or a video) of <paramref name="Bytes"/> bytes (<c>photo.offer</c>), as part of the
+/// owner's send <paramref name="Batch"/>. <paramref name="Id"/> is the phone's own counter, strictly increasing in a
+/// session. Nothing of the file comes along (no name, no type): the PC answers <c>photo.accept</c> or <c>photo.result</c>,
+/// and only after an accept does the phone send the bytes, as binary messages. <paramref name="Resume"/> (M2.4) is the key
+/// of an upload a lost connection interrupted, from an earlier <c>photo.accept</c> to this device.
 /// </summary>
-public sealed record PhotoOfferMessage(int Id, int Batch, int Bytes) : ClientMessage;
+public sealed record PhotoOfferMessage(int Id, int Batch, long Bytes, string? Resume = null) : ClientMessage
+{
+    public override string ToString() => $"PhotoOffer {{ Id = {Id}, Batch = {Batch}, Bytes = {Bytes}, Resume = {(Resume is null ? "none" : "***")} }}";
+}
 
 /// <summary>M2.3: abandon photo <paramref name="Id"/> while it arrives (<c>photo.cancel</c>); nothing partial is written.</summary>
 public sealed record PhotoCancelMessage(int Id) : ClientMessage;
 
 /// <summary>M2.3: the owner's send <paramref name="Batch"/> is over (<c>photo.end</c>): the PC shows what it saved, as the owner chose.</summary>
 public sealed record PhotoEndMessage(int Batch) : ClientMessage;
+
+/// <summary>
+/// M2.4: the phone takes item <paramref name="Id"/> the PC offered (<c>file.accept</c>), from byte <paramref name="From"/>
+/// (what it still holds of an interrupted delivery; 0 for all of it).
+/// </summary>
+public sealed record FileAcceptMessage(int Id, long From) : ClientMessage;
+
+/// <summary>M2.4: the phone doesn't take item <paramref name="Id"/> (<c>file.decline</c>); <paramref name="Error"/> says why.</summary>
+public sealed record FileDeclineMessage(int Id, string Error) : ClientMessage;
+
+/// <summary>M2.4: the phone now holds <paramref name="Offset"/> bytes of item <paramref name="Id"/> (<c>file.ack</c>, one per chunk).</summary>
+public sealed record FileAckMessage(int Id, long Offset) : ClientMessage;
+
+/// <summary>
+/// M2.4: this device's Web Push subscription (<c>push.subscribe</c>): where its notifications go and the keys that encrypt
+/// them for it alone. Kept on the PC for this device only; never logged.
+/// </summary>
+public sealed record PushSubscribeMessage(string Endpoint, string P256dh, string Auth) : ClientMessage
+{
+    public override string ToString() => "PushSubscribe { Endpoint = ***, P256dh = ***, Auth = *** }";
+}
+
+/// <summary>M2.4: forget this device's subscription (<c>push.unsubscribe</c>).</summary>
+public sealed record PushUnsubscribeMessage : ClientMessage;
+
+/// <summary>M2.4: send this device one notification now (<c>push.test</c>), at most every 30 seconds.</summary>
+public sealed record PushTestMessage : ClientMessage;

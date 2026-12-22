@@ -20,7 +20,9 @@ internal sealed record HostCommandLine(
     bool LocalHttps = false,
     bool ScreenPreview = false,
     string? PhotosDirectory = null,
-    bool NoPhotos = false)
+    bool NoPhotos = false,
+    IReadOnlyList<string>? SendFiles = null,
+    bool NoNotifications = false)
 {
     public const string Usage = """
         Usage: Companion.Host (--tls-cert <file> --tls-key <file> | --local-https | --insecure-dev-http) [options]
@@ -53,6 +55,9 @@ internal sealed record HostCommandLine(
                                with --state-dir, else Pictures\Companion). Needs HTTPS. With --dry-run
                                they are saved, but nothing opens on this PC.
           --no-photos          Don't take photos from phones in this run.
+          --send <file>        Console host: a file to send to the paired phone (M2.4) when you press S;
+                               repeat it for several. Needs HTTPS.
+          --no-notifications   Don't send notifications (Web Push) to phones in this run (M2.4).
           -h, --help           Show this help.
         """;
 
@@ -78,7 +83,8 @@ internal sealed record HostCommandLine(
 
     public static bool TryParse(IReadOnlyList<string> args, out HostCommandLine result, out string? error)
     {
-        bool insecure = false, dryRun = false, help = false, diagnostics = false, noDnsUpdate = false, localHttps = false, screenPreview = false, noPhotos = false;
+        bool insecure = false, dryRun = false, help = false, diagnostics = false, noDnsUpdate = false, localHttps = false, screenPreview = false, noPhotos = false, noNotifications = false;
+        var sendFiles = new List<string>();
         IPAddress? address = null;
         var port = CompanionServerOptions.DefaultPort;
         string? webRoot = null, tlsCertificate = null, tlsKey = null, stateDirectory = null, keyboardLab = null, photosDirectory = null;
@@ -109,6 +115,18 @@ internal sealed record HostCommandLine(
                     break;
                 case "--no-photos":
                     noPhotos = true;
+                    break;
+                case "--no-notifications":
+                    noNotifications = true;
+                    break;
+                case "--send":
+                    if (!TryTakeValue(args, ref i, out var sendText))
+                    {
+                        error = "--send needs a file to send to the phone";
+                        return false;
+                    }
+
+                    sendFiles.Add(sendText);
                     break;
                 case "--photos-dir":
                     if (!TryTakeValue(args, ref i, out var photosText))
@@ -210,7 +228,7 @@ internal sealed record HostCommandLine(
             return false;
         }
 
-        result = new HostCommandLine(insecure, dryRun, help, address, port, webRoot, diagnostics, tlsCertificate, tlsKey, stateDirectory, keyboardLab, noDnsUpdate, localHttps, screenPreview, photosDirectory, noPhotos);
+        result = new HostCommandLine(insecure, dryRun, help, address, port, webRoot, diagnostics, tlsCertificate, tlsKey, stateDirectory, keyboardLab, noDnsUpdate, localHttps, screenPreview, photosDirectory, noPhotos, sendFiles.Count > 0 ? sendFiles : null, noNotifications);
         return true;
     }
 

@@ -28,6 +28,9 @@ then make both sides pass.
   | screen | Screen Preview's requests (M2.1, M2.2) | 20 | 8 | session closed (`4008`) |
   | live | `live.ack` (M2.2) | 90 | 60 | session closed (`4008`) |
   | photo | `photo.offer`, `photo.cancel`, `photo.end` (M2.3); a photo's binary parts draw nothing | 64 | 32 | session closed (`4008`) |
+  | file | `file.accept`, `file.decline`, `file.ack` (M2.4) | 256 | 256 | session closed (`4008`) |
+
+  M2.4's `push.subscribe`, `push.unsubscribe` and `push.test` draw from **control** (at most a few per session).
 
   Closing instead of dropping keeps the reliable-message guarantee: closing releases every button.
 - **Order of checks** for each message: parse and validate, then size for its type, then the
@@ -78,10 +81,16 @@ Input is accepted only after `session.ready`. Pings are allowed in any state aft
 | `live.stop` | M2.2: stop Live video | screen; needs `screen` |
 | `live.ack` | M2.2: `seq`: every live frame up to it is decoded (flow control) | live (90 burst, 60/s); needs `screen` |
 | `live.key` | M2.2: a key frame, please | screen; needs `screen` |
-| `photo.offer` | M2.3: `id` (1 to 2³¹−1, the phone's counter, strictly increasing in a session), `batch` (the owner's send, 1 to 2³¹−1), `bytes` (1 to 2³¹−1; more than 64 MiB is answered `too_large`). Nothing else: no name, no type | photo; needs `photos` |
+| `photo.offer` | M2.3: `id` (1 to 2³¹−1, the phone's counter, strictly increasing in a session), `batch` (the owner's send, 1 to 2³¹−1), `bytes` (1 to 8 GiB since M2.4; a photo over 64 MiB is answered `too_large` once its first bytes show it is one); `resume` (M2.4, optional): the key of an upload a lost connection interrupted. Nothing else: no name, no type | photo; needs `photos` |
 | `photo.cancel` | M2.3: `id`: stop the photo arriving (nothing partial is kept) | photo; needs `photos` |
 | `photo.end` | M2.3: `batch`: the owner's send is over; the PC shows what it saved | photo; needs `photos` |
 | *(binary)* | M2.3: a part of the accepted photo: 1 to 32 768 bytes, in order, never more than 8 unacknowledged | needs `photos` and an accepted photo |
+| `file.accept` | M2.4: `id` (the PC's item), `from`: bytes this phone already holds of it (0 for all) | file; needs `files` |
+| `file.decline` | M2.4: `id`, `error`: `too_large`, `no_room`, `dismissed` or `failed` | file; needs `files` |
+| `file.ack` | M2.4: `id`, `offset`: bytes this phone now holds (one per whole chunk) | file; needs `files` |
+| `push.subscribe` | M2.4: `endpoint` (an https URL, ≤ 1024 characters), `p256dh` (a P-256 point, base64url), `auth` (16 bytes, base64url): this device's Web Push subscription | control (≤ 2 KB); needs `notifications` |
+| `push.unsubscribe` | M2.4: forget this device's subscription | control; needs `notifications` |
+| `push.test` | M2.4: one notification in a few seconds (at most every 30 s) | control; needs `notifications` |
 
 `deviceName` rejects control, format (bidi override, zero-width), separator, private-use and
 unassigned characters, because it is shown in the PC's approval prompt.
@@ -92,7 +101,7 @@ unassigned characters, because it is shown in the PC's approval prompt.
 |---|---|
 | `pair.pending` | `code`: six digits, also shown on the PC; `expiresInMs` |
 | `pair.approved` | `deviceId`, `secret`: the device credential, sent exactly once |
-| `session.ready` | `sessionId`, `hostName`, `heartbeatIntervalMs`, `idleTimeoutMs`; `secure`: true over TLS (HTTPS/WSS); `features`: the optional features the host granted: `clipboard` (M1.1), `keyboard` (M1.2), `context` (M1.5, on hosts that can tell the app in front), `screen` (M2.1, on hosts that can capture the screen) and `photos` (M2.3, on hosts that keep received photos) over HTTPS, empty over the development transport |
+| `session.ready` | `sessionId`, `hostName`, `heartbeatIntervalMs`, `idleTimeoutMs`; `secure`: true over TLS (HTTPS/WSS); `features`: the optional features the host granted: `clipboard` (M1.1), `keyboard` (M1.2), `context` (M1.5, on hosts that can tell the app in front), `screen` (M2.1, on hosts that can capture the screen), `photos` (M2.3, on hosts that keep received photos; videos too since M2.4), `files` (M2.4, on hosts with a place to send from) and `notifications` (M2.4, on hosts that can send Web Push) over HTTPS, empty over the development transport |
 | `pong` | `t`: echoed from the ping; host timing for [diagnostics](diagnostics.md): `receivedAt`, `sentAt` (host monotonic ms; only differences matter), `maxGapMs` (longest silence from this client), `maxStallMs` (longest host stall), `maxInputMs` (slowest SendInput call), all since the previous pong |
 | `transfer.text` | `id` (of the `clipboard.get`), `source`: `clipboard`, `part`, `parts`, `text` |
 | `transfer.ack` | `id`, `part`: the host received this part from the phone |
@@ -108,11 +117,15 @@ unassigned characters, because it is shown in the PC's approval prompt.
 | `live.state` | M2.2: `state` (`running`, `paused`, `stopped`), `display`, `width`, `height`, `quality`, `reason` (when paused or stopped: `stopped`, `disabled`, `unavailable`, `locked`, `failed`, `busy`), `encoder` (diagnostics) |
 | `live.frame` | M2.2: `seq`, `key`, `bytes`, `parts`; exactly `parts` **binary** messages follow, one H.264 access unit (Annex B, Constrained Baseline); a still picture's parts never come between |
 | `live.stats` | M2.2, every 2 s while frames flow: `fps`, `kbps`, `captureMs`, `encodeMs`, `rttMs`, `skipped` |
-| `photo.state` | M2.3, with `photos` only: `enabled`: whether the owner lets the PC take photos now; once after `session.ready`, then whenever it changes |
-| `photo.accept` | M2.3: `id`: send that photo's parts now |
-| `photo.ack` | M2.3: `id`, `part` (from 0): that part arrived |
-| `photo.result` | M2.3: `id`, `ok`; `format` (on success: `jpeg`, `png`, `heic`, `gif` or `webp`, what its bytes are) or `error`: `busy`, `duplicate`, `disabled`, `too_large`, `not_image`, `no_space`, `write_failed`, `cancelled`, `timeout`. Never a name or path |
+| `photo.state` | M2.3, with `photos` only: `enabled`: whether the owner lets the PC take photos now; once after `session.ready`, then whenever it changes. M2.4: `videos: true` from a PC that takes videos (a phone offers none to a PC without it) |
+| `photo.accept` | M2.3: `id`: send that photo's parts now. M2.4: `key` (22 base64url characters) resumes this upload in a later session; `from` (absent = 0): the PC already has that many bytes, go on from there |
+| `photo.ack` | M2.3: `id`, `part`: that part arrived, counted from the start of the file (offset / 32 768), also when resumed |
+| `photo.result` | M2.3: `id`, `ok`; `format` (on success: `jpeg`, `png`, `heic`, `gif`, `webp`, and since M2.4 `mov` or `mp4`: what its bytes are) or `error`: `busy`, `duplicate`, `disabled`, `too_large`, `not_image`, `no_space`, `write_failed`, `cancelled`, `timeout`. Never a name or path |
 | `photo.done` | M2.3: `batch`, `saved` (photos of it the PC saved), `shown`: `opened` (the one photo opened in its app), `folder` (their folder opened, them selected) or `none` |
+| `file.offer` | M2.4, with `files` only: `id` (the PC's number for the item, the same when offered again), `name` (its name, ≤ 128 characters, never a path, a control or a bidi character), `kind` (`photo`, `video`, `file`; anything else reads as `file`), `mime` (from its extension), `bytes` (≤ 256 MiB) |
+| `file.data` | M2.4: `id`, `offset`, `bytes` (≤ 256 KB), `parts` (= ⌈bytes / 32768⌉); exactly `parts` **binary** messages follow, in order; no other binary sequence comes between |
+| `file.cancel` | M2.4: `id`, `error`: `cancelled` (on the PC), `unreadable` or `changed` (the file isn't what the owner chose any more) |
+| `push.state` | M2.4, with `notifications` only: `key` (the PC's VAPID public key, 87 base64url characters), `subscribed` (the PC holds this device's subscription), `error` (`unsupported_service` or `failed`, after a `push.subscribe` it refused); after `session.ready` and after every subscribe or unsubscribe |
 
 ## Semantics
 
@@ -389,12 +402,44 @@ Photos from the phone to the PC: [photos.md](photos.md) has the design and the o
   WebP (the fixtures' `photos.formatExamples`); if not, `not_image` at once, and up to 8 parts already on their way are
   discarded. Any other binary message closes the session (`1003`); an empty one, one larger than 32 768 bytes, or bytes
   beyond the size offered close it with `4000` (or `1009`).
-- **Written whole, named by the PC.** All of it in memory first; then a temporary file, renamed to
-  `Photo <date> <time>.<extension of its format>` (with ` (2)` … when taken), never overwriting a file. Cancel, a
-  30-second stall (`timeout`), the switch and every end of the session drop it: nothing partial is ever on disk.
+- **Named by the PC, whole.** M2.4: written as it arrives into a hidden temporary file in the owner's folder (a part is
+  acknowledged once written), then renamed to `Photo <date> <time>.<extension>` or `Video <date> <time>.<extension>`
+  (with ` (2)` … when taken), never overwriting a file; nothing partial ever carries a real name. Cancel, a 30-second
+  stall (`timeout`), a refusal and the switch delete it.
+- **Resumed (M2.4).** When the session ends with an upload on its way, the PC keeps what was written for 15 minutes for
+  that device; the next session's `photo.offer {…, resume: key}` with the same `bytes` gets `photo.accept {key, from}`
+  and goes on from there; one already saved is answered `photo.result {ok: true}` at once. A key the PC doesn't know (or
+  another device's) starts over. A session closed for a protocol error, a rate limit, a refused feature or a revocation
+  keeps nothing.
 - **Shown when the send ends.** `photo.end` → the PC shows the send's saved photos as the owner chose (one opens in its
   app, several in their folder, selected; or nothing) and answers `photo.done`. A session that ends first shows nothing.
 - **Never logged.** Counts and sizes only; results carry codes.
+
+## From the PC to the phone (M2.4)
+
+What the owner sends from the PC: [send-to-iphone.md](send-to-iphone.md) has the design and the owner's checklist.
+
+- **Who.** The `files` feature is granted like `keyboard`, only by hosts with a place to send from. Only the owner on
+  the PC chooses what goes; a phone can only take (`file.accept`), decline (`file.decline`) and acknowledge
+  (`file.ack`) what the PC offers. No message asks for a file.
+- **One item at a time, to the session in control.** `file.offer` → `file.accept {from}` → chunks: `file.data` and its
+  binary parts (≤ 8 of 32 KB), never more than 4 chunks unacknowledged; delivered when `file.ack`'s `offset` is the
+  whole size. Under the connection's binary lock: a Screen Preview picture's or a Live frame's parts never come between.
+- **Interrupted.** The item waits again on the PC and is offered again (same `id`) in the next session; the phone takes
+  it from what it holds. No answer for 30 seconds: it waits for the next session.
+- **The file is checked when it goes.** Its size must still be the one the owner chose (`file.cancel changed`); one the
+  PC can't read is `unreadable`.
+
+## Notifications (M2.4)
+
+- **Who.** The `notifications` feature is granted like `keyboard`, only by hosts that can send Web Push. `push.state`
+  gives the phone the PC's VAPID key after `session.ready`; `push.subscribe` hands over this device's subscription,
+  kept for this device only and only for a known push service (fixtures' `notifications.services`: https, port 443,
+  no user information; the fixtures' `endpointExamples` show which); else `unsupported_service`.
+- **What goes.** When items wait and no session of the phone takes them (3 s after the last was added), each trusted,
+  subscribed device gets one notification, encrypted for it (RFC 8291, aes128gcm), identified with VAPID (RFC 8292,
+  ES256, 12-hour tokens). Counts and kinds, never names. `404`/`410` from the push service forgets the subscription.
+- **Forgotten** when the device is revoked, or the phone sends `push.unsubscribe`.
 
 ## Keyboard lab (S2, development only)
 

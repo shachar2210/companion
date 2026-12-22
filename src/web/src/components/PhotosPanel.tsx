@@ -4,10 +4,11 @@ import type { PhotoItem, PhotoSnapshot } from '../photos'
 import { doneWords, photosBlocked, problemWords, tileWords } from '../photoWords'
 
 /**
- * Photos to the PC (M2.3), the Transfer panel's third tab. The iPhone's own picker (the photo library, or the camera)
- * chooses them; dragging photos from the Photos app onto Companion does the same (App). Each photo shows its progress,
- * then a tick; the PC saves them and, when the send is over, shows them as the owner chose there. Nothing is kept on
- * this iPhone: the list lives in memory only.
+ * Photos and videos to the PC (M2.3; videos M2.4), the Transfer panel's third tab. The iPhone's own picker (the photo
+ * library, or the camera) chooses them; dragging them from the Photos app onto Companion does the same (App). Each shows
+ * its progress, then a tick; the PC saves them and, when the send is over, shows them as the owner chose there. A lost
+ * connection doesn't start a video over: it goes on from what the PC kept. Nothing is kept on this iPhone: the list lives
+ * in memory only.
  */
 export function PhotosPanel({ connection }: { connection: HostConnection }) {
   const photos = useSyncExternalStore(connection.photos.subscribe, connection.photos.getSnapshot)
@@ -34,16 +35,16 @@ export function PhotosPanel({ connection }: { connection: HostConnection }) {
       {/* A label, not a button that clicks the input: Safari opens its picker only for the user's own tap on it. */}
       <label className="transfer-button primary photo-pick" data-disabled={canChoose ? undefined : 'true'}>
         {PHOTO_ICON}
-        <span>{items.length > 0 ? 'Choose more photos' : 'Choose photos'}</span>
-        <input ref={input} type="file" accept="image/*" multiple disabled={!canChoose} aria-label="Choose photos to send to the PC" onChange={(e) => chosen(e.target.files)} />
+        <span>{items.length > 0 ? 'Choose more' : 'Choose photos and videos'}</span>
+        <input ref={input} type="file" accept={photos.videos === false ? 'image/*' : 'image/*,video/*'} multiple disabled={!canChoose} aria-label="Choose photos and videos to send to the PC" onChange={(e) => chosen(e.target.files)} />
       </label>
       {items.length === 0 ? (
         <p className="transfer-placeholder">
-          Choose photos, or drag them here from the Photos app. Your PC saves them and opens them, as set in Companion on the PC (Settings › Photos).
+          Choose photos or videos, or drag them here from the Photos app. Your PC saves them and opens them, as set in Companion on the PC (Settings › Photos and videos).
         </p>
       ) : (
         <>
-          <ul className="photo-grid" aria-label="Photos for the PC">
+          <ul className="photo-grid" aria-label="Photos and videos for the PC">
             {items.map((item) => (
               <PhotoTile key={item.key} item={item} />
             ))}
@@ -68,11 +69,19 @@ function PhotoTile({ item }: { item: PhotoItem }) {
   const [broken, setBroken] = useState(false)
   return (
     <li className="photo-tile" data-status={item.status} aria-label={`${item.name}: ${tileWords(item)}`}>
-      {item.preview && !broken ? (
+      {item.preview && !broken && item.video ? (
+        // The first frame, from the file itself (never played): metadata only, muted, inline.
+        <video src={`${item.preview}#t=0.1`} muted playsInline preload="metadata" disablePictureInPicture onError={() => setBroken(true)} />
+      ) : item.preview && !broken ? (
         <img src={item.preview} alt="" draggable={false} loading="lazy" decoding="async" onError={() => setBroken(true)} />
       ) : (
         <span className="photo-glyph" aria-hidden="true">
-          {PHOTO_ICON}
+          {item.video ? VIDEO_ICON : PHOTO_ICON}
+        </span>
+      )}
+      {item.video && item.preview && !broken && (
+        <span className="photo-video" aria-hidden="true">
+          {VIDEO_ICON}
         </span>
       )}
       {item.status === 'sending' && (
@@ -117,7 +126,7 @@ function PhotosStatus({ snapshot, busy, canRetry, onCancel, onRetry, onClear }: 
       const done = items.filter((item) => item.status === 'saved').length
       const current = items.find((item) => item.status === 'sending' || item.status === 'saving')
       const percent = current && current.bytes > 0 ? ` · ${Math.round((current.sent / current.bytes) * 100)}%` : ''
-      line = total === 1 ? `Sending the photo${percent}` : `Sending ${Math.min(done + 1, total)} of ${total}${percent}`
+      line = total === 1 ? `Sending ${items.find((item) => item.status !== 'skipped')?.video ? 'the video' : 'the photo'}${percent}` : `Sending ${Math.min(done + 1, total)} of ${total}${percent}`
       tone = 'busy'
       break
     }
@@ -126,7 +135,7 @@ function PhotosStatus({ snapshot, busy, canRetry, onCancel, onRetry, onClear }: 
       tone = 'busy'
       break
     case 'done':
-      ;[line, tone] = doneWords(send.saved, send.shown, send.cancelled)
+      ;[line, tone] = doneWords(send.saved, send.shown, send.cancelled, Math.min(send.saved, items.filter((item) => item.status === 'saved' && item.video).length))
       break
     default:
       line = null
@@ -172,6 +181,12 @@ const PHOTO_ICON = (
       fill="currentColor"
       d="M5 4h14a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3zm0 2a1 1 0 0 0-1 1v8.6l3.8-3.8a1.5 1.5 0 0 1 2.1 0l2.6 2.6 1.6-1.6a1.5 1.5 0 0 1 2.1 0L20 16.6V7a1 1 0 0 0-1-1H5zm10.5 2a1.75 1.75 0 1 1 0 3.5 1.75 1.75 0 0 1 0-3.5z"
     />
+  </svg>
+)
+
+const VIDEO_ICON = (
+  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+    <path fill="currentColor" d="M4 5h11a2 2 0 0 1 2 2v2.4l3.4-2.3A1 1 0 0 1 22 8v8a1 1 0 0 1-1.6.9L17 14.6V17a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zm0 2v10h11V7H4zm13 4.8v.4l3 2V9.9l-3 1.9z" />
   </svg>
 )
 

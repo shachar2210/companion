@@ -11,6 +11,7 @@ using Companion.Host;
 using Companion.Host.Https;
 using Companion.Host.LocalHttps;
 using Companion.Windows.Networking;
+using Companion.Windows.Shell;
 using Microsoft.Win32;
 
 namespace Companion.Desktop;
@@ -33,6 +34,12 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
     // M2.3: the owner's photo settings, likewise one for the app's lifetime; the folder they default to.
     private readonly PhotoAccess _photoAccess;
     private readonly string _defaultPhotoFolder;
+
+    // M2.4: what the owner sends to the iPhone, one outbox for the app's lifetime (a host restart keeps what waits); the
+    // Send to entry in Explorer; and the hand-over from a Companion.exe that Send to started while this one runs.
+    private readonly Outbox _outbox = new();
+    private readonly SendToShortcut _sendTo = new(SendToShortcut.DefaultFolder);
+    private readonly SendToHandoff? _handoff;
     private readonly Control _ui = new();
     private readonly TrayIcons _icons = new();
     private readonly Icon _windowIcon;
@@ -55,7 +62,7 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
     // What a click on the balloon showing now does (M2.3: open the photos' folder); null opens the window.
     private Action? _balloonClick;
 
-    public TrayApplication(DesktopLaunch launch)
+    public TrayApplication(DesktopLaunch launch, string instanceName = SingleInstance.DefaultName)
     {
         _launch = launch;
         _exePath = Environment.ProcessPath ?? Application.ExecutablePath;
@@ -69,6 +76,8 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
             : launch.Overrides?.StateDirectory is not null ? Path.Combine(_stateDirectory, "Photos")
             : PhotoSettings.DefaultFolder;
         _photoAccess = new PhotoAccess(DesktopPhotos.ToSettings(_settings.Photos, _defaultPhotoFolder));
+        _outbox.NotifyPhone = _settings.Send?.Notify ?? true;
+        _outbox.Changed += () => Post(() => _window?.OnOutboxChanged());
         _windowIcon = TrayIcons.LoadMark(new Size(32, 32));
         _http = new Lazy<HttpClient>(() =>
         {
@@ -94,11 +103,12 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
         var menu = new ContextMenuStrip { Renderer = Theme.MenuRenderer(), BackColor = Theme.Surface, ForeColor = Theme.Text, Font = Theme.Body };
         var pair = new ToolStripMenuItem("Pair a new phone…", null, (_, _) => OpenWindow(PageKind.Pair));
         var open = new ToolStripMenuItem("Open Companion", null, (_, _) => OpenWindow(PageKind.Overview)) { Font = Theme.Strong };
+        var send = new ToolStripMenuItem("Send to iPhone…", null, (_, _) => SendFromMenu());
         var quit = new ToolStripMenuItem("Quit Companion", null, (_, _) => Quit());
         _setupItem.Click += (_, _) => OpenWindow(PageKind.Overview);
         _allowItem.Click += (_, _) => AllowNetwork();
         _retryItem.Click += (_, _) => Retry();
-        menu.Items.AddRange([_statusItem, _phoneItem, new ToolStripSeparator(), open, _setupItem, pair, _allowItem, _retryItem, new ToolStripSeparator(), quit]);
+        menu.Items.AddRange([_statusItem, _phoneItem, new ToolStripSeparator(), open, send, _setupItem, pair, _allowItem, _retryItem, new ToolStripSeparator(), quit]);
         foreach (ToolStripItem item in menu.Items)
         {
             item.ForeColor = Theme.Text;
@@ -132,6 +142,13 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
         }
 
         Post(() => _ = LaunchAsync());
+
+        // M2.4: files from Explorer's Send to: those this launch came with, and those later launches hand over.
+        _handoff = SendToHandoff.Listen(instanceName, paths => Post(() => SendFromElsewhere(paths)));
+        if (launch.SendPaths is { Count: > 0 } sendPaths)
+        {
+            Post(() => SendFromElsewhere(sendPaths));
+        }
     }
 
     /// <summary>A second launch of Companion asked this one to show itself (any thread).</summary>
@@ -264,6 +281,7 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
         runtime.SessionEnded += c => Post(() => Log(Tone.Neutral, $"Disconnected: “{c.Device?.Name}” ({c.EndReason}); its buttons and keys were released."));
         runtime.CertificateDownloaded += () => Post(() => _window?.OnCertificateDownloaded()); // Activity has the runtime's own line.
         runtime.PhotosReceived += report => Post(() => OnPhotosReceived(report));
+        runtime.SentToPhone += report => Post(() => OnSentToPhone(report));
         runtime.LanChanged += change => Post(() => Log(change.State == LanAccessState.Open ? Tone.Good : Tone.Warning, change.State switch
         {
             LanAccessState.Open => "Network verified again: phones on the LAN can connect.",
@@ -396,11 +414,41 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
         {
             var folder = _photoAccess.Settings.Folder;
             var from = report.DeviceName is { Length: > 0 } name ? $" from “{name}”" : string.Empty;
+            var what = PhotoWords.What(report.Saved - report.Videos, report.Videos);
             Balloon(
-                report.Saved == 1 ? $"A photo{from}" : $"{report.Saved} photos{from}",
+                $"{char.ToUpperInvariant(what[0])}{what[1..]}{from}",
                 $"Saved in {report.Folder}. Click to open the folder.",
                 ToolTipIcon.Info,
                 () => OpenPhotoFolderAt(folder));
+        }
+    }
+
+    /// <summary>M2.4: things the owner sent reached the iPhone; with the window hidden (Send to from Explorer), a notification says so.</summary>
+    private void OnSentToPhone(SendReport report)
+    {
+        if (_window is not { Visible: true } && report.Delivered > 0)
+        {
+            var device = report.DeviceName is { Length: > 0 } name ? $"“{name}”" : "your iPhone";
+            var what = SendService.ItemsWords(report.Photos, report.Videos, report.Files);
+            Balloon("Sent to your iPhone", $"{char.ToUpperInvariant(what[0])}{what[1..]} reached {device}.", ToolTipIcon.Info);
+        }
+    }
+
+    /// <summary>M2.4: files from Explorer's Send to (this launch or a later one): queued, and with the window hidden a notification says what happens.</summary>
+    private void SendFromElsewhere(IReadOnlyList<string> paths)
+    {
+        var words = SendToPhone(paths);
+        if (_window is not { Visible: true } && words.Length > 0)
+        {
+            Balloon("Send to iPhone", words, ToolTipIcon.Info);
+        }
+    }
+
+    private void SendFromMenu()
+    {
+        if (ChooseFilesToSend(_window is { Visible: true } ? _window : null) is { Length: > 0 } words && _window is not { Visible: true })
+        {
+            Balloon("Send to iPhone", words, ToolTipIcon.Info);
         }
     }
 
@@ -555,6 +603,96 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
 
     public void OpenPhotoFolder() => OpenPhotoFolderAt(_photoAccess.Settings.Folder);
 
+    // ---- IDesktopHost: sending to the iPhone (M2.4)
+
+    public IReadOnlyList<OutboxItem> Outbox => _outbox.Items;
+
+    public bool PhoneTakesFiles => _controller.Runtime?.PhoneTakesFiles == true;
+
+    public string SendToPhone(IReadOnlyList<string> paths)
+    {
+        var result = _outbox.Add(paths);
+        var words = SendWords.Added(result, PhoneTakesFiles);
+        if (words.Length > 0)
+        {
+            Log(result.Skipped > 0 ? Tone.Warning : Tone.Neutral, $"Send to iPhone: {words}");
+        }
+
+        return words;
+    }
+
+    public string? ChooseFilesToSend(IWin32Window? owner)
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Title = "Choose what to send to your iPhone",
+            Multiselect = true,
+            CheckFileExists = true,
+            DereferenceLinks = true,
+            Filter = "All files|*.*|Photos and videos|*.jpg;*.jpeg;*.png;*.heic;*.heif;*.gif;*.webp;*.mov;*.mp4;*.m4v",
+        };
+        return dialog.ShowDialog(owner) == DialogResult.OK && dialog.FileNames.Length > 0 ? SendToPhone(dialog.FileNames) : null;
+    }
+
+    public void CancelSend(int id) => _outbox.Cancel(id);
+
+    public void CancelAllSends() => _outbox.CancelAll();
+
+    public void ClearSent() => _outbox.ClearFinished();
+
+    public SendToState SendToMenu => _sendTo.State(_exePath);
+
+    public bool SendToMenuChangeable => _launch.MayChangeStartup;
+
+    public string? SetSendToMenu(bool on)
+    {
+        if (!SendToMenuChangeable)
+        {
+            return "Only your installed Companion changes the Send to menu.";
+        }
+
+        try
+        {
+            _sendTo.Set(on, _exePath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log(Tone.Warning, $"Send to iPhone: Explorer's Send to menu couldn't be changed ({ex.GetType().Name}).");
+            return "Windows didn't let Companion change the Send to menu.";
+        }
+
+        Log(Tone.Neutral, on
+            ? "Send to iPhone: right-click files in File Explorer › Send to › iPhone (Companion). On Windows 11 it's under Show more options."
+            : "Send to iPhone: removed from File Explorer's Send to menu.");
+        _window?.ShowStatus();
+        return null;
+    }
+
+    public bool NotifyPhone => _outbox.NotifyPhone;
+
+    public void SetNotifyPhone(bool on)
+    {
+        if (_outbox.NotifyPhone == on)
+        {
+            return;
+        }
+
+        _outbox.NotifyPhone = on;
+        _settings = _settings with { Send = new DesktopSend(on) };
+        if (_settings.Save(_stateDirectory) is { } problem)
+        {
+            Log(Tone.Warning, $"Notifications: {problem}; the choice holds until Companion quits.");
+        }
+
+        Log(Tone.Neutral, on
+            ? "Notifications: iPhones that turned them on hear when something waits for them."
+            : "Notifications: off. Nothing is sent to iPhones' notifications.");
+    }
+
+    public bool CanNotify => _controller.Runtime?.CanNotify == true;
+
+    public IReadOnlyList<string> NotifiedDevices => _controller.Runtime?.NotifiedDevices ?? [];
+
     private void OpenPhotoFolderAt(string folder)
     {
         try
@@ -694,6 +832,7 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
     {
         ScreenAccess = _screenAccess,
         Photos = _launch.Overrides?.NoPhotos == true ? null : _photoAccess,
+        Outbox = _outbox,
     };
 
     private ManagedHttpsOptions ManagedOptions(string hostName) =>
@@ -998,6 +1137,7 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
             }
 
             details.Add(new("Photos folder", _photoAccess.Settings.Folder));
+            details.Add(new("Send to entry", _sendTo.Path));
             details.Add(new("Data folder", _stateDirectory));
             details.Add(new("Error log", Path.Combine(_stateDirectory, "desktop-errors.log")));
             return details;
@@ -1051,6 +1191,7 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
         }
 
         _quitting = true;
+        _handoff?.Dispose();
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged;
         _tray.Visible = false;

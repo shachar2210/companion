@@ -4,6 +4,7 @@ using System.Text.Json.Serialization.Metadata;
 using Companion.Core.Actions;
 using Companion.Core.Clipboard;
 using Companion.Core.Context;
+using Companion.Core.Files;
 using Companion.Core.Input;
 using Companion.Core.Keyboard;
 using Companion.Core.Pairing;
@@ -19,10 +20,10 @@ namespace Companion.Host;
 /// (awaiting approval) -> active -> closing.
 /// Whatever ends the connection (close, error, idle timeout, replacement, revocation, shutdown),
 /// the input lease is disposed, which releases every button this session pressed, and any transfer
-/// is abandoned before it can reach the clipboard or the keyboard, Screen Preview (M2.1) stops, and a photo still
-/// arriving (M2.3) is dropped.
+/// is abandoned before it can reach the clipboard or the keyboard, Screen Preview (M2.1) stops, a photo or video still
+/// arriving (M2.3) is kept for its device to resume (M2.4), and an item on its way to the phone (M2.4) waits again.
 /// </summary>
-public sealed class ControlConnection : ITransferChannel, IScreenChannel, IPhotoChannel
+public sealed class ControlConnection : ITransferChannel, IScreenChannel, IPhotoChannel, ISendChannel
 {
     private static readonly HostMessageJsonContext Json = HostMessageJsonContext.Default;
 
@@ -48,6 +49,8 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel, IPhoto
     private readonly SemaphoreSlim _contextLock = new(1, 1);
     private readonly ScreenPreviewSession? _screen;
     private readonly PhotoSession? _photos;
+    private readonly SendSession? _send;
+    private readonly PushService? _push;
     private readonly byte[] _discard = new byte[1024];
 
     // The receive buffer: 1 KB until the session is active, then 32 KB (see ReceiveMessageAsync).
@@ -88,7 +91,9 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel, IPhoto
         KeyboardLabArchive? lab = null,
         AppContextMonitor? apps = null,
         ScreenPreviewService? screen = null,
-        PhotoService? photos = null)
+        PhotoService? photos = null,
+        SendService? send = null,
+        PushService? push = null)
     {
         _socket = socket;
         RemoteAddress = remoteAddress;
@@ -106,7 +111,9 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel, IPhoto
         _apps = apps;
         _transfers = new TransferSession(clipboard, time, this, () => Device?.Name, transferReport, textInjecting, lab);
         _screen = screen is null ? null : new ScreenPreviewSession(screen, this, () => Device?.Name);
-        _photos = photos is null ? null : new PhotoSession(photos, this, () => Device?.Name);
+        _photos = photos is null ? null : new PhotoSession(photos, this, () => Device?.Name, () => Device?.DeviceId);
+        _send = send is null ? null : new SendSession(send, this, () => Device?.Name);
+        _push = push;
     }
 
     private enum Phase
@@ -220,11 +227,20 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel, IPhoto
         EndReason = reason;
         _transfers.Abort();
         _screen?.Abort();
-        _photos?.Abort();
+        _photos?.Abort(keepForResume: KeepsUploads(closeCode));
+        _send?.Abort();
         lease?.Dispose();
         attempt?.Cancel();
         _ = SendCloseAsync((WebSocketCloseStatus)closeCode, reason);
     }
+
+    /// <summary>
+    /// M2.4: whether a photo or video on its way is kept for its device to resume when the PC closes the session for this
+    /// reason. A phone that broke the protocol, flooded the PC or lost its trust gets nothing kept; one replaced by its own
+    /// new connection, or cut off by the network or a stopping host, can go on.
+    /// </summary>
+    private static bool KeepsUploads(int closeCode) => closeCode is not (CloseCodes.ProtocolError or CloseCodes.RateLimited or CloseCodes.FeatureUnavailable
+        or CloseCodes.Revoked or (int)WebSocketCloseStatus.MessageTooBig or (int)WebSocketCloseStatus.InvalidMessageType);
 
     private bool IsActive
     {
@@ -357,6 +373,34 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel, IPhoto
             case (Phase.Active, PhotoEndMessage end):
                 await _photos!.OnEndAsync(end); // Returns at once: the photos are shown on a worker, then done is sent.
                 break;
+            case (Phase.Active, FileAcceptMessage or FileDeclineMessage or FileAckMessage) when _send is null:
+                // Never granted without an outbox; a backstop only.
+                RequestClose(CloseCodes.FeatureUnavailable, "this feature is not available on this connection");
+                return;
+            case (Phase.Active, FileAcceptMessage accept):
+                await _send!.OnAcceptAsync(accept); // Returns at once: the file is read and sent on a task of its own.
+                break;
+            case (Phase.Active, FileDeclineMessage decline):
+                await _send!.OnDeclineAsync(decline);
+                break;
+            case (Phase.Active, FileAckMessage ack):
+                await _send!.OnAckAsync(ack);
+                break;
+            case (Phase.Active, PushSubscribeMessage or PushUnsubscribeMessage or PushTestMessage) when _push is null:
+                // Never granted without a way to push; a backstop only.
+                RequestClose(CloseCodes.FeatureUnavailable, "this feature is not available on this connection");
+                return;
+            case (Phase.Active, PushSubscribeMessage subscribe):
+                await SendPushStateAsync(_push!.Subscribe(Device!.DeviceId, subscribe.Endpoint, subscribe.P256dh, subscribe.Auth));
+                break;
+            case (Phase.Active, PushUnsubscribeMessage):
+                _push!.Unsubscribe(Device!.DeviceId);
+                await SendPushStateAsync(null);
+                break;
+            case (Phase.Active, PushTestMessage):
+                // After a few seconds, so the owner can lock the phone to see it arrive; at most every 30 seconds.
+                _push!.TryTest(Device!.DeviceId, Device.Name, _options.PushTestDelay);
+                break;
             default:
                 RequestClose(CloseCodes.ProtocolError, "unexpected message in this state");
                 return;
@@ -367,6 +411,11 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel, IPhoto
         if (_photos is not null)
         {
             await _photos.CheckTimeoutsAsync();
+        }
+
+        if (_send is not null)
+        {
+            await _send.CheckTimeoutsAsync();
         }
     }
 
@@ -440,6 +489,35 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel, IPhoto
     Task IPhotoChannel.SendResultAsync(PhotoResultMessage result) => SendAsync(result, Json.PhotoResultMessage);
 
     Task IPhotoChannel.SendDoneAsync(PhotoDoneMessage done) => SendAsync(done, Json.PhotoDoneMessage);
+
+    bool ISendChannel.CanTake
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _phase == Phase.Active && _features.Contains(Feature.Files);
+            }
+        }
+    }
+
+    Task ISendChannel.SendOfferAsync(FileOfferMessage offer) => SendAsync(offer, Json.FileOfferMessage);
+
+    Task ISendChannel.SendDataAsync(FileDataMessage data) => SendAsync(data, Json.FileDataMessage);
+
+    Task ISendChannel.SendPartAsync(ReadOnlyMemory<byte> part) => SendPayloadAsync(part, WebSocketMessageType.Binary);
+
+    Task ISendChannel.SendCancelAsync(FileCancelMessage cancel) => SendAsync(cancel, Json.FileCancelMessage);
+
+    Task ISendChannel.EnterBinaryAsync() => _binarySequence.WaitAsync();
+
+    void ISendChannel.ExitBinary() => _binarySequence.Release();
+
+    /// <summary>M2.4: this device's notifications: the PC's push key, whether it holds a subscription, and why it refused one.</summary>
+    private Task SendPushStateAsync(string? error) =>
+        Device is { } device && _push is { } push
+            ? SendAsync(new PushStateMessage(push.PublicKey, push.IsSubscribed(device.DeviceId), error), Json.PushStateMessage)
+            : Task.CompletedTask;
 
     /// <summary>
     /// Applies input in arrival order on the receive loop, keyboard included, so keys, text and clicks
@@ -788,6 +866,18 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel, IPhoto
             // M2.3: whether the owner lets the PC take photos, now and whenever that changes.
             await _photos.StartAsync();
         }
+
+        if (_features.Contains(Feature.Notifications) && _push is not null)
+        {
+            // M2.4: the PC's push key, and whether this device's notifications are on.
+            await SendPushStateAsync(null);
+        }
+
+        if (_features.Contains(Feature.Files) && _send is not null)
+        {
+            // M2.4: what the owner sends to the phone goes now (last: the phone knows everything else first).
+            _send.Start();
+        }
     }
 
     /// <summary>
@@ -860,6 +950,7 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel, IPhoto
         _transfers.Abort();
         _screen?.Abort();
         _photos?.Abort();
+        _send?.Abort();
         lease?.Dispose();
         attempt?.Cancel();
         _sessions.Untrack(this);

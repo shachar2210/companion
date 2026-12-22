@@ -1,5 +1,5 @@
 /**
- * M2.3: what dragging photos onto Companion shows (hold a photo in the Photos app, switch to Companion with another
+ * M2.3 (videos M2.4): what dragging photos or videos onto Companion shows (hold a photo in the Photos app, switch to Companion with another
  * finger, let go anywhere). The whole app is the drop area; it never takes the touchpad's touches, since it shows only
  * while something is being dragged over the app.
  */
@@ -14,7 +14,7 @@ export function DropOverlay() {
           />
         </svg>
         <strong>Drop to send to your PC</strong>
-        <span>Photos are saved on the PC and open there.</span>
+        <span>Photos and videos are saved on the PC and open there.</span>
       </div>
     </div>
   )

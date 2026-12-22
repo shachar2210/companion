@@ -1,7 +1,7 @@
 # Companion: notes for Claude Code
 
 Phone-to-PC companion: a Windows host (C#/.NET 10) plus a phone web client (React/TS/Vite) talking over
-one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: `docs/reports/m0-report.md`, `docs/reports/m0.5-report.md`, then `docs/reports/m1.0a-report.md`, `docs/reports/m1.1-report.md`, `docs/m1.2-keyboard.md`, `docs/reports/m1.3-report.md`, `docs/reports/m1.4-report.md`, `docs/reports/m1.5-report.md`, `docs/reports/m1.6-report.md`, `docs/reports/m1.7-report.md`, `docs/reports/m1.8-report.md` (the reliability review: findings, what is still a risk, and a manual checklist) and `docs/reports/m1.9-report.md` (two connection methods, Local HTTPS experimental: `docs/local-https.md`; simpler Settings), then `docs/reports/m2.0-audit.md` (the release-readiness audit: findings, residual risks, what the owner still decides), then `docs/reports/m2.2-report.md` (Screen Preview's tap to click and Live video: completion report, measurements, device checklist), then `docs/reports/m2.3-report.md` (photos from the iPhone to the PC; design and the owner's checklist: `docs/photos.md`) (milestone reports and plans live in `docs/reports`; plan: `docs/reports/m1-plan.md`; later phases: `docs/reports/m1.5-profiles-proposal.md`; the desktop app: `docs/desktop.md`; HTTPS for new users: `docs/https-setup.md`; publishing: `docs/release-checklist.md`; what each release contains and what is still unverified:
+one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: `docs/reports/m0-report.md`, `docs/reports/m0.5-report.md`, then `docs/reports/m1.0a-report.md`, `docs/reports/m1.1-report.md`, `docs/m1.2-keyboard.md`, `docs/reports/m1.3-report.md`, `docs/reports/m1.4-report.md`, `docs/reports/m1.5-report.md`, `docs/reports/m1.6-report.md`, `docs/reports/m1.7-report.md`, `docs/reports/m1.8-report.md` (the reliability review: findings, what is still a risk, and a manual checklist) and `docs/reports/m1.9-report.md` (two connection methods, Local HTTPS experimental: `docs/local-https.md`; simpler Settings), then `docs/reports/m2.0-audit.md` (the release-readiness audit: findings, residual risks, what the owner still decides), then `docs/reports/m2.2-report.md` (Screen Preview's tap to click and Live video: completion report, measurements, device checklist), then `docs/reports/m2.3-report.md` (photos from the iPhone to the PC; design and the owner's checklist: `docs/photos.md`), then `docs/reports/m2.4-report.md` (videos to the PC, Send to iPhone and notifications; designs: `docs/photos.md`, `docs/send-to-iphone.md`) (milestone reports and plans live in `docs/reports`; plan: `docs/reports/m1-plan.md`; later phases: `docs/reports/m1.5-profiles-proposal.md`; the desktop app: `docs/desktop.md`; HTTPS for new users: `docs/https-setup.md`; publishing: `docs/release-checklist.md`; what each release contains and what is still unverified:
 `docs/release-notes.md`; the tester's checklist shipped in the ZIP: `docs/release/ALPHA-TEST-CHECKLIST.txt`).
 
 ## Commands (run from the repo root)
@@ -271,7 +271,7 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
     the certificate, switching methods and expiry are unverified until the owner has run the rest of
     `docs/local-https.md` §9. Trusted HTTPS stays the preselected, recommended choice unless the owner decides
     otherwise. Don't call Local HTTPS safer or easier in general.
-- Settings (M1.9; Screen Preview added in M2.1, Photos in M2.3): General, Screen Preview, Photos, Connection, Network, Advanced. Each shows one line when all is well; details, paths and
+- Settings (M1.9; Screen Preview added in M2.1, Photos in M2.3, Send to your iPhone in M2.4): General, Screen Preview, Photos and videos, Send to your iPhone, Connection, Network, Advanced. Each shows one line when all is well; details, paths and
   certificate data only on request (or when something needs the owner). Manage connection and Install on your iPhone
   are pages of Settings (not in the rail). Allowed networks are listed and forgotten one at a time (confirmed).
 - Onboarding order (M1.9 polish, `docs/reports/m1.9-report.md` §12): Safari and the Home Screen app keep separate storage on
@@ -342,21 +342,29 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
     only from a tap with the file already on the phone; it never claims a save the page can't know about, and never
     exports an older full picture once newer light ones show (unless made for sharing). Turning the switch off lets go
     of the phone's pictures.
-- Photos (M2.3, `docs/photos.md`): photos from the iPhone, saved on the PC and shown when a send ends.
+- Photos (M2.3, `docs/photos.md`; videos and resuming M2.4): photos and videos from the iPhone, saved on the PC and shown when a send ends.
   - **Who:** the `photos` feature is granted like `keyboard`, only by hosts that keep photos (`CompanionServerOptions.Photos`),
-    and every photo also needs the owner's switch (`PhotoAccess`, Settings › Photos, `desktop.json` `photos`), **on** by
+    and every photo also needs the owner's switch (`PhotoAccess`, Settings › Photos and videos, `desktop.json` `photos`), **on** by
     default (a paired phone can already type anything; the switch turns photos off). No message changes it; off stops a
     photo on its way, and `photo.state` tells the phone.
   - **Binary from the phone:** only the parts of a photo the PC accepted (`photo.accept`), 1 to 32 KB each, at most
     `PhotoProtocol.MaxInFlight` (8) unacknowledged, never beyond the size offered (else `4000`). Any other binary message
     still closes the session (`1003`); after the PC stops a photo, up to 8 strays are discarded until the next offer.
-  - **Judged by the bytes:** a photo is kept only if `ImageFormats.Detect` recognizes its first bytes (JPEG, PNG, HEIC,
-    GIF, WebP; SVG, video, RAW never), checked as soon as 64 bytes arrived (`not_image` at once). The PC chooses the
-    name (`PhotoFileNames`: time of arrival, ` (2)` …) and the extension (from the format): never a name, type or path
-    from the phone, and never overwrite a file.
-  - **Nothing partial on disk:** the whole photo in memory, then a temporary file renamed (`PhotoStore`). Cancel, the
-    30 s stall, the switch and every session end path (`PhotoSession.Abort`) drop it. Folder checks, writing and the
-    shell run on the session's worker chain, never on the receive loop.
+  - **Judged by the bytes:** a file is kept only if `MediaFormats.Detect` recognizes its first bytes (JPEG, PNG, HEIC,
+    GIF, WebP; M2.4: QuickTime and MP4 by their `ftyp` brand; SVG, RAW, M4A, 3GP, AVIF never), checked as soon as 64
+    bytes arrived (`not_image` at once); 64 MiB a photo, 8 GiB a video (`MediaFormats.MaxBytes`). The PC chooses the
+    name (`PhotoFileNames`: `Photo …`/`Video …`, time of arrival, ` (2)` …) and the extension (from the format): never a
+    name, type or path from the phone, and never overwrite a file.
+  - **Nothing partial under a real name (M2.4):** parts are written as they arrive, on the session's worker chain, into a
+    hidden temporary file in the destination folder (`PhotoStore`, `.companion-<guid32>.tmp`, `CreateNew`), each acked
+    only after it is written; renamed only when whole and judged. Cancel, the 30 s stall, a refusal and the switch delete
+    it. Final answers go through the worker queue too, so an ack never follows a result. Folder checks, writing and the
+    shell never run on the receive loop.
+  - **Resuming (M2.4):** an upload interrupted by a session end is parked (temp file kept, `PhotoService`) for
+    `ResumeGrace` (15 min), for the same device id only, under a random 128-bit key (`photo.accept {key}`, never logged);
+    a completed one is remembered as long, so a re-offer is answered `ok` without a second save. Sessions closed for a
+    protocol error, rate limit, refused feature, revocation, 1009 or 1003 keep nothing (`KeepsUploads`). Parked files go
+    on expiry and on stop; stale temps (> 1 day, exactly Companion's name) are deleted when that folder is next used.
   - **Shown only on `photo.end`:** one photo opens in its app, several open in their folder selected (`IPhotoShell`:
     `ShellPhotoViewer`, STA, no error UI), or nothing (the owner's choice); a session that ends first shows nothing.
     The window isn't forced to the front: it comes there by itself except after Win+D, when it flashes on the taskbar,
@@ -368,11 +376,41 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   - **Privacy:** counts and sizes only in logs, Activity and reports (`PhotoBatchReport`, `PhotoWords`); folders in words
     ("Pictures › Companion"), the full path only in Settings' technical details. The phone keeps the chosen files in
     memory only and never sends their names.
+- Send to iPhone (M2.4, `docs/send-to-iphone.md`): the PC offers files to the phone; the phone never asks for one.
+  - **Who:** the `files` feature is granted like `keyboard`, only by hosts with an `Outbox`; items go only to the session
+    in control. There is no client message that names a file or path: `file.accept`, `file.decline` and `file.ack` only.
+  - **The outbox** (`Outbox`) holds paths in memory for the app's lifetime only (50 waiting, 256 MiB each, 24 h); a file is
+    read when it goes (`RandomAccess`, shared read), and `changed`/`unreadable` stop it. Chunks (`file.data` + ≤ 8 binary
+    parts) go under the connection's binary sequence lock, at most `FileProtocol.MaxInFlight` (4) unacknowledged; an
+    interrupted item waits again and resumes from what the phone holds; 30 s without an answer requeues it.
+  - **Ways in:** a drop on `MainWindow` (STA, not render-only), the file dialog, and Explorer's Send to: `SendToShortcut`
+    writes `iPhone (Companion).lnk` in the user's SendTo folder only on the owner's tick (never from a test copy; tests use
+    a temporary folder), and a second launch hands its paths over `SendToHandoff` (named pipe, `CurrentUserOnly`, per
+    session, full paths only).
+  - **The phone** (`files.ts` `FileInbox`) keeps what arrives in memory only (512 MiB, 50 items; unsaved items are never
+    dropped to make room: `no_room`), draws only pictures and videos, keeps a type only from an allowlist (`safeType`:
+    HTML, SVG and unknown types become `application/octet-stream`), and saves only from a tap (share sheet or download).
+    The service worker never sees a file.
+- Notifications (M2.4, `docs/send-to-iphone.md#notifications`): Web Push from the PC (`PushService`, `WebPush.cs`).
+  - **Who:** the `notifications` feature, granted like `keyboard`, only with TLS and a push store. A subscription is kept
+    per trusted device (`push.dpapi`, DPAPI, with the VAPID key), only for allowlisted push services
+    (`PushEndpoints.IsAllowed`: https, 443, no userinfo, `*.push.apple.com` …) and on-curve keys; revoking a device
+    forgets it. The HTTP client never follows redirects (`HttpPushTransport.CreateClient`).
+  - **What goes:** counts and kinds with the PC's name (`PushWords`), never a file name; encrypted per subscription
+    (RFC 8291, tested against the RFC's vectors), VAPID ES256 with a 12 h token and the placeholder subject
+    `mailto:companion@example.com`: never the owner's e-mail address. Only when items wait, no session of that phone takes
+    files, and the owner's switch (`desktop.json` `send.notify`) is on; 3 s after the last item was added.
+  - **Tests:** `FakePushTransport` (decrypts what it gets) and loopback stand-ins; the dry run uses
+    `DryRunPushTransport`. No test or check reaches a real push service, and the browser check never subscribes.
+  - **The service worker** shows a notification for every push (Safari revokes the permission otherwise), uses only plain
+    text from the payload, and a tap only focuses or opens Companion's own page. `pushManager.subscribe` is called
+    straight from the owner's tap.
 - Test copies (`--state-dir`, `--port`: `DesktopLaunch.MayChangeStartup` false) use only their own folder's
-  certificate files and token, and show Start with Windows as unavailable; they never write or delete the Run entry.
+  certificate files and token, and show Start with Windows as unavailable; they never write or delete the Run entry
+  or Explorer's Send to entry.
   Each `--state-dir` is its own single instance (`SingleInstance.NameFor`, M2.0), so a second test copy or a
   verification run never wakes or blocks one that is running; options without `--state-dir` share one name.
-- Release (M1.7, M2.0): the version is `<Version>` in `Directory.Build.props` (0.1.0-alpha.6, published 2026-12-22 from
+- Release (M1.7, M2.0): the version is `<Version>` in `Directory.Build.props` (0.1.0-alpha.7, the M2.4 release candidate on its branch, not published; 0.1.0-alpha.6, published 2026-12-22 from
   `a75d0e8`, the M2.3 one, photos to the PC; 0.1.0-alpha.5, published 2026-11-23 from `e44d1a0`, the M2.2 one, Screen Preview and Live; 0.1.0-alpha.4, published 2026-11-15 from `f9c8881`, the M2.0 one; 0.1.0-alpha.3 is packaged from `6831dcb`, whose ZIP names its id from before the history rewrite, 0.1.0-alpha.2 is the earlier private Alpha's ZIP;
   never reuse a version for different contents). Packages go to `dist/release`, never `dist/companion`.
   `package-release.mjs` packages only a committed working tree (the ZIP names its commit) and removes the developer

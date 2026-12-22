@@ -25,14 +25,19 @@ interface DockProps {
  * Keyboard needs a tap of its own (onClick), because it opens the iPhone keyboard within the tap.
  */
 export function Dock({ panel, onToggle, connection, ready, mouseButtons, dragLocked, onDragLockChange }: DockProps) {
-  // M2.3: photos still on their way show on the Transfer button while its panel is closed (open, it shows them itself).
+  // M2.3: photos still on their way show on the Transfer button while its panel is closed (open, it shows them itself);
+  // M2.4: so does what arrives from the PC, until it's saved.
   const photos = useSyncExternalStore(connection.photos.subscribe, connection.photos.getSnapshot)
-  const sending = panel !== 'transfer' && (photos.send.kind === 'waiting' || photos.send.kind === 'sending' || photos.send.kind === 'finishing')
+  const inbox = useSyncExternalStore(connection.inbox.subscribe, connection.inbox.getSnapshot)
+  const sendingPhotos = photos.send.kind === 'waiting' || photos.send.kind === 'sending' || photos.send.kind === 'finishing'
+  const fromPc = inbox.receiving || inbox.items.some((item) => item.status === 'received' && !item.saved)
+  const sending = panel !== 'transfer' && (sendingPhotos || fromPc)
+  const busyName = sendingPhotos ? 'Transfer, sending photos' : inbox.receiving ? 'Transfer, receiving from your PC' : 'Transfer, something from your PC'
   return (
     <nav className="dock" aria-label="Modes">
       <div className="dock-modes">
         <DockButton className="keyboard-toggle" label="Keyboard" active={panel === 'keyboard'} onClick={() => onToggle('keyboard')} icon={KEYBOARD} />
-        <DockButton className="transfer-toggle" label="Transfer" accessibleName={sending ? 'Transfer, sending photos' : undefined} busy={sending} active={panel === 'transfer'} onClick={() => onToggle('transfer')} icon={TRANSFER} />
+        <DockButton className="transfer-toggle" label="Transfer" accessibleName={sending ? busyName : undefined} busy={sending} active={panel === 'transfer'} onClick={() => onToggle('transfer')} icon={TRANSFER} />
         <DockButton className="actions-toggle" label="Actions" active={panel === 'actions'} onClick={() => onToggle('actions')} icon={ACTIONS} />
       </div>
       {mouseButtons === 'compact' && <ButtonBar variant="compact" connection={connection} enabled={ready} dragLocked={dragLocked} onDragLockChange={onDragLockChange} />}

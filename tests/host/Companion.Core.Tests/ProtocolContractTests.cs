@@ -7,6 +7,8 @@ using Companion.Core.Context;
 using Companion.Core.Input;
 using Companion.Core.Keyboard;
 using Companion.Core.Pairing;
+using Companion.Core.Files;
+using Companion.Core.Notifications;
 using Companion.Core.Photos;
 using Companion.Core.Protocol;
 using Companion.Core.Screen;
@@ -99,6 +101,10 @@ public sealed class ProtocolContractTests
                 "photo.ack" => HostMessageJsonContext.Default.PhotoAckMessage,
                 "photo.result" => HostMessageJsonContext.Default.PhotoResultMessage,
                 "photo.done" => HostMessageJsonContext.Default.PhotoDoneMessage,
+                "file.offer" => HostMessageJsonContext.Default.FileOfferMessage,
+                "file.data" => HostMessageJsonContext.Default.FileDataMessage,
+                "file.cancel" => HostMessageJsonContext.Default.FileCancelMessage,
+                "push.state" => HostMessageJsonContext.Default.PushStateMessage,
                 var other => throw new InvalidOperationException($"No C# type for '{other}'"),
             };
 
@@ -146,6 +152,7 @@ public sealed class ProtocolContractTests
             ["screen"] = (RateBudgets.Default.Screen, "close"),
             ["live"] = (RateBudgets.Default.Live, "close"),
             ["photo"] = (RateBudgets.Default.Photo, "close"),
+            ["file"] = (RateBudgets.Default.File, "close"),
         };
 
         Assert.Equal(expected.Keys.Order(), budgets.EnumerateObject().Select(p => p.Name).Where(n => n != "$comment").Order());
@@ -194,6 +201,18 @@ public sealed class ProtocolContractTests
             Assert.Equal(Feature.Photos, MessagePolicy.For(parsed).Feature);
             Assert.Equal(MessageBudget.Photo, MessagePolicy.For(parsed).Budget);
         }
+        else if (parsed is FileAcceptMessage or FileDeclineMessage or FileAckMessage)
+        {
+            // M2.4: the phone's answers to what the PC sends need the files feature and draw from their own budget.
+            Assert.Equal(Feature.Files, MessagePolicy.For(parsed).Feature);
+            Assert.Equal(MessageBudget.File, MessagePolicy.For(parsed).Budget);
+        }
+        else if (parsed is PushSubscribeMessage or PushUnsubscribeMessage or PushTestMessage)
+        {
+            // M2.4: notifications need their feature; they are rare, and draw from the control budget.
+            Assert.Equal(Feature.Notifications, MessagePolicy.For(parsed).Feature);
+            Assert.Equal(MessageBudget.Control, MessagePolicy.For(parsed).Budget);
+        }
         else if (parsed is LiveAckMessage)
         {
             // M2.2: Live's acknowledgements need the screen feature and have a budget of their own (30 a second).
@@ -221,13 +240,13 @@ public sealed class ProtocolContractTests
     }
 
     [Fact]
-    public void Features_match_the_contract_and_the_keyboard_clipboard_context_screen_and_photos_are_implemented()
+    public void Features_match_the_contract_and_every_known_feature_is_implemented()
     {
         var features = Fixtures.GetProperty("features");
 
         Assert.Equal(Enum.GetValues<Feature>().Select(FeaturePolicy.WireName), features.GetProperty("known").EnumerateArray().Select(e => e.GetString()));
         Assert.Equal(FeaturePolicy.Implemented.Select(FeaturePolicy.WireName), features.GetProperty("implemented").EnumerateArray().Select(e => e.GetString()));
-        Assert.Equal([Feature.Keyboard, Feature.Clipboard, Feature.Context, Feature.Screen, Feature.Photos], FeaturePolicy.Implemented);
+        Assert.Equal([Feature.Keyboard, Feature.Clipboard, Feature.Context, Feature.Screen, Feature.Photos, Feature.Files, Feature.Notifications], FeaturePolicy.Implemented);
     }
 
     [Fact]
@@ -236,18 +255,68 @@ public sealed class ProtocolContractTests
         var photos = Fixtures.GetProperty("photos");
 
         Assert.Equal(PhotoProtocol.MaxPhotoBytes, photos.GetProperty("maxPhotoBytes").GetInt32());
+        Assert.Equal(PhotoProtocol.MaxVideoBytes, photos.GetProperty("maxVideoBytes").GetInt64());
+        Assert.Equal(PhotoProtocol.ResumeGrace.TotalMilliseconds, photos.GetProperty("resumeGraceMs").GetDouble());
+        Assert.Equal(PhotoProtocol.ResumeKeyChars, photos.GetProperty("resumeKeyChars").GetInt32());
+        Assert.Equal(MediaFormats.Videos.Select(MediaFormats.WireName), photos.GetProperty("videoFormats").EnumerateArray().Select(e => e.GetString()));
         Assert.Equal(PhotoProtocol.PartBytes, photos.GetProperty("partBytes").GetInt32());
         Assert.Equal(PhotoProtocol.MaxInFlight, photos.GetProperty("maxInFlight").GetInt32());
         Assert.Equal(PhotoProtocol.MaxBatch, photos.GetProperty("maxBatch").GetInt32());
         Assert.Equal(PhotoProtocol.IdleTimeout.TotalMilliseconds, photos.GetProperty("idleTimeoutMs").GetDouble());
-        Assert.Equal(ImageFormats.All.Select(ImageFormats.WireName), photos.GetProperty("formats").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(MediaFormats.All.Select(MediaFormats.WireName), photos.GetProperty("formats").EnumerateArray().Select(e => e.GetString()));
         Assert.Equal(PhotoProtocol.Errors.All, photos.GetProperty("errors").EnumerateArray().Select(e => e.GetString()));
         Assert.Equal(PhotoProtocol.Shown.All, photos.GetProperty("shown").EnumerateArray().Select(e => e.GetString()));
 
         // A part is a WebSocket message the session reads whole; a whole send's offers and its end fit the burst.
         Assert.Equal(ProtocolConstants.MaxFrameBytes, PhotoProtocol.PartBytes);
         Assert.True(PhotoProtocol.MaxBatch + 2 <= RateBudgets.Default.Photo.Burst);
-        Assert.True(ImageFormats.HeadBytes <= PhotoProtocol.PartBytes);
+        Assert.True(MediaFormats.HeadBytes <= PhotoProtocol.PartBytes);
+    }
+
+    [Fact]
+    public void File_limits_kinds_and_codes_match_the_contract()
+    {
+        var files = Fixtures.GetProperty("files");
+
+        Assert.Equal(FileProtocol.MaxFileBytes, files.GetProperty("maxFileBytes").GetInt64());
+        Assert.Equal(FileProtocol.PartBytes, files.GetProperty("partBytes").GetInt32());
+        Assert.Equal(FileProtocol.ChunkParts, files.GetProperty("chunkParts").GetInt32());
+        Assert.Equal(FileProtocol.MaxInFlight, files.GetProperty("maxInFlight").GetInt32());
+        Assert.Equal(FileProtocol.MaxNameLength, files.GetProperty("maxNameLength").GetInt32());
+        Assert.Equal(FileProtocol.IdleTimeout.TotalMilliseconds, files.GetProperty("idleTimeoutMs").GetDouble());
+        Assert.Equal(FileProtocol.Kinds.All, files.GetProperty("kinds").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(FileProtocol.DeclineErrors.All, files.GetProperty("declineErrors").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(FileProtocol.CancelErrors.All, files.GetProperty("cancelErrors").EnumerateArray().Select(e => e.GetString()));
+
+        // A part is one WebSocket message the phone reads whole; the acknowledgements of a whole window, and of a fast
+        // transfer for a second (25 MB/s), fit the budget.
+        Assert.True(FileProtocol.PartBytes <= ProtocolConstants.MaxFrameBytes);
+        Assert.Equal(FileProtocol.PartBytes * FileProtocol.ChunkParts, FileProtocol.ChunkBytes);
+        Assert.True(FileProtocol.MaxInFlight * 2 <= RateBudgets.Default.File.Burst);
+        Assert.True(25 * 1024 * 1024 / FileProtocol.ChunkBytes <= RateBudgets.Default.File.PerSecond);
+    }
+
+    [Fact]
+    public void Notification_limits_services_and_codes_match_the_contract()
+    {
+        var notifications = Fixtures.GetProperty("notifications");
+
+        Assert.Equal(PushProtocol.KeyLength, notifications.GetProperty("keyLength").GetInt32());
+        Assert.Equal(PushProtocol.AuthLength, notifications.GetProperty("authLength").GetInt32());
+        Assert.Equal(PushProtocol.MaxEndpointLength, notifications.GetProperty("maxEndpointLength").GetInt32());
+        Assert.Equal(PushProtocol.TestInterval.TotalMilliseconds, notifications.GetProperty("testIntervalMs").GetDouble());
+        Assert.Equal(PushProtocol.Services, notifications.GetProperty("services").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(PushProtocol.Errors.All, notifications.GetProperty("errors").EnumerateArray().Select(e => e.GetString()));
+    }
+
+    public static TheoryData<string, bool> EndpointExamples =>
+        [.. Fixtures.GetProperty("notifications").GetProperty("endpointExamples").EnumerateArray().Select(e => (e.GetProperty("endpoint").GetString()!, e.GetProperty("allowed").GetBoolean()))];
+
+    [Theory]
+    [MemberData(nameof(EndpointExamples))]
+    public void The_PC_posts_only_to_known_push_services_as_the_contract_shows(string endpoint, bool allowed)
+    {
+        Assert.Equal(allowed, PushEndpoints.IsAllowed(endpoint));
     }
 
     public static TheoryData<string> FormatExamples =>
@@ -261,9 +330,9 @@ public sealed class ProtocolContractTests
         var bytes = Convert.FromHexString(example.GetProperty("hex").GetString()!);
         var expected = example.GetProperty("format");
 
-        var format = ImageFormats.Detect(bytes);
+        var format = MediaFormats.Detect(bytes);
 
-        Assert.Equal(expected.ValueKind == JsonValueKind.Null ? null : expected.GetString(), format is { } f ? ImageFormats.WireName(f) : null);
+        Assert.Equal(expected.ValueKind == JsonValueKind.Null ? null : expected.GetString(), format is { } f ? MediaFormats.WireName(f) : null);
     }
 
     [Fact]
@@ -565,7 +634,29 @@ public sealed class ProtocolContractTests
             case PhotoOfferMessage offer:
                 Assert.Equal(expected.GetProperty("id").GetInt32(), offer.Id);
                 Assert.Equal(expected.GetProperty("batch").GetInt32(), offer.Batch);
-                Assert.Equal(expected.GetProperty("bytes").GetInt32(), offer.Bytes);
+                Assert.Equal(expected.GetProperty("bytes").GetInt64(), offer.Bytes);
+                Assert.Equal(expected.TryGetProperty("resume", out var resume) ? resume.GetString() : null, offer.Resume);
+                break;
+            case FileAcceptMessage accept:
+                Assert.Equal(expected.GetProperty("id").GetInt32(), accept.Id);
+                Assert.Equal(expected.GetProperty("from").GetInt64(), accept.From);
+                break;
+            case FileDeclineMessage decline:
+                Assert.Equal(expected.GetProperty("id").GetInt32(), decline.Id);
+                Assert.Equal(expected.GetProperty("error").GetString(), decline.Error);
+                break;
+            case FileAckMessage fileAck:
+                Assert.Equal(expected.GetProperty("id").GetInt32(), fileAck.Id);
+                Assert.Equal(expected.GetProperty("offset").GetInt64(), fileAck.Offset);
+                break;
+            case PushSubscribeMessage subscribe:
+                Assert.Equal(expected.GetProperty("endpoint").GetString(), subscribe.Endpoint);
+                Assert.Equal(expected.GetProperty("p256dh").GetString(), subscribe.P256dh);
+                Assert.Equal(expected.GetProperty("auth").GetString(), subscribe.Auth);
+                Assert.DoesNotContain(subscribe.Auth, subscribe.ToString(), StringComparison.Ordinal);
+                Assert.DoesNotContain("web.push", subscribe.ToString(), StringComparison.Ordinal);
+                break;
+            case PushUnsubscribeMessage or PushTestMessage:
                 break;
             case PhotoCancelMessage cancel:
                 Assert.Equal(expected.GetProperty("id").GetInt32(), cancel.Id);

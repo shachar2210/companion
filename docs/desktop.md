@@ -1,4 +1,4 @@
-# Companion for Windows: the desktop app (M1.6, M1.7)
+# Companion for Windows: the desktop app (M1.6, M1.7; Send to iPhone M2.4)
 
 `Companion.exe` runs the Companion host in the background, with an icon in the notification area and a small
 window. It needs no console or command line.
@@ -73,10 +73,10 @@ They start as before. The design is in [https-setup.md](https-setup.md).
 
 | Page | What it shows |
 |---|---|
-| **Overview** | Running or not, the network, the phone, the secure connection, Screen Preview (once turned on: who is viewing), Start with Windows; below, only what needs you, each with one button (Try again, Allow this network, Renew now, Pair a phone) |
+| **Overview** | Running or not, the network, the phone, the secure connection, Screen Preview (once turned on: who is viewing), Start with Windows; below, only what needs you, each with one button (Try again, Allow this network, Renew now, Pair a phone). M2.4: **Send to your iPhone**: how to send, what waits or is on its way, the latest items with what happened to each; *Choose files…*, *Add to Explorer's Send to*, *Cancel sending*, *Clear list*. Files dropped anywhere on the window go to the iPhone ("Drop to send to your iPhone" while they are over it) ([send-to-iphone.md](send-to-iphone.md)) |
 | **Pair a phone** | QR code, the 8-digit code with a countdown, New code; a request card with the phone's name, address, how it paired and the 6-digit code to compare, then **Approve** / **Deny** |
 | **Devices** | One card per trusted phone: full name, connected or not, paired, last used, until when it stays trusted; **Revoke…** and **Revoke all…** (always confirmed). No ids or file paths |
-| **Settings** (simplified in M1.9) | **General:** Start with Windows. **Screen Preview** (M2.1): *Let paired iPhones see this PC's screen* (off by default), and who is viewing now ([screen-preview.md](screen-preview.md)). **Photos** (M2.3): *Let paired iPhones send photos to this PC* (on by default); *When photos arrive*: open them (several: their folder, selected), show them in their folder, or only save them (a notification says where); the folder in words (*Pictures › Companion*), *Change folder…*, *Open folder* ([photos.md](photos.md)). **Connection:** one line (working or what needs you), the method and name, *Manage connection…*, *Show details* (address, certificate, dates, fingerprint). **Network:** where phones may connect, *Allow this network…* when needed, *Manage allowed networks* (each one with *Forget…*, and *Forget all…*). **Advanced:** the version, Restart Companion, Open data folder, *Show technical details* (address, listening interface, certificate source, data folder, error log; *Use certificate files…*, *Open certificate folder*) |
+| **Settings** (simplified in M1.9) | **General:** Start with Windows. **Screen Preview** (M2.1): *Let paired iPhones see this PC's screen* (off by default), and who is viewing now ([screen-preview.md](screen-preview.md)). **Photos and videos** (M2.3, videos M2.4): *Let paired iPhones send photos and videos to this PC* (on by default); *When they arrive*: open them (several: their folder, selected), show them in their folder, or only save them (a notification says where); the folder in words (*Pictures › Companion*), *Change folder…*, *Open folder* ([photos.md](photos.md)). **Send to your iPhone** (M2.4): *Show “iPhone (Companion)” in File Explorer's Send to menu* (off until ticked; unavailable in a test copy), *Notify iPhones when something waits for them* (on by default) and which iPhones have notifications on ([send-to-iphone.md](send-to-iphone.md)). **Connection:** one line (working or what needs you), the method and name, *Manage connection…*, *Show details* (address, certificate, dates, fingerprint). **Network:** where phones may connect, *Allow this network…* when needed, *Manage allowed networks* (each one with *Forget…*, and *Forget all…*). **Advanced:** the version, Restart Companion, Open data folder, *Show technical details* (address, listening interface, certificate source, data folder, error log; *Use certificate files…*, *Open certificate folder*) |
 | **Manage connection** (M1.9, from Settings) | Trusted HTTPS and Local HTTPS side by side: what each is, what it asks of you, its state, and *Use…* / *Set up…* / *Make this PC's certificate* / *Install on an iPhone…* / *Make a new certificate…*. Every switch and replacement is confirmed |
 | **Install on your iPhone** (M1.9, Local HTTPS) | The certificate's QR code (a 10-minute HTTP link that serves only the public certificate), its fingerprint to compare, the three iPhone steps, what full trust means and how to undo it |
 | **Activity** | Recent events with time and a colored dot, newest first. Never typed or transferred text, codes, keys or tokens |
@@ -98,11 +98,14 @@ They start as before. The design is in [https-setup.md](https-setup.md).
 | Amber dot | Waiting: the setup isn't finished, this network isn't allowed, the network changed, or pairing is paused |
 | Red dot | Not running: the certificate, the port or the network needs attention (the Overview says what to do) |
 
-**Menu:** the status, the connected phone, **Open Companion**, **Finish setting up…** (while needed), **Pair a new
-phone…**, **Allow phones on this network…** and **Try again** (when needed), **Quit Companion**. Quitting:
+**Menu:** the status, the connected phone, **Open Companion**, **Send to iPhone…** (M2.4: a file dialog), **Finish
+setting up…** (while needed), **Pair a new phone…**, **Allow phones on this network…** and **Try again** (when needed),
+**Quit Companion**. Quitting:
 - disconnects phones;
 - releases every held mouse button and key;
-- deletes the certificate's temporary key.
+- deletes the certificate's temporary key;
+- M2.4: forgets what still waited to go to the iPhone (the files themselves stay where they are), and deletes what had
+  arrived of an interrupted photo or video upload.
 
 ## The secure connection
 
@@ -163,6 +166,7 @@ switching back is one click. iPhones pair again at the new address (Safari keeps
 | `setup` | `{ "completed": …, "started": … }` from the first-run setup (absent on installations set up before M1.7) |
 | `screenPreview` | M2.1: `true` once you allow Screen Preview in Settings; absent or `false` means off. Older versions ignore it |
 | `photos` | M2.3: `{"enabled": …, "folder": …, "after": "open" \| "folder" \| "save"}` once you change Settings › Photos; absent means on, `Pictures\Companion` (a test copy with `--state-dir`: its own `Photos` folder), open them. No `folder` means the default one. Older versions ignore it |
+| `send` | M2.4: `{"notify": false}` once you untick *Notify iPhones when something waits for them*; absent means on. Older versions ignore it. (Explorer's Send to entry is a shortcut in your SendTo folder, `iPhone (Companion).lnk`, not a setting) |
 | `port`, `address` | Normally absent: 47615 and the automatic LAN address |
 
 ## Background behavior
@@ -184,8 +188,14 @@ switching back is one click. iPhones pair again at the new address (Safari keeps
   - **A failed start** stays failed until Try again, or a network change for a network failure (no network
     yet, or an address that went away while starting).
   - **Timers:** the certificate check (every 12 hours) and the LAN check (every 5 seconds, unchanged). The
-    stall measurement (a 50 ms timer) runs only while a phone is connected (M1.8).
+    stall measurement (a 50 ms timer) runs only while a phone is connected (M1.8). M2.4 adds only one-shot timers:
+    3 seconds after files are added to send (the notification), and the end of the 15 minutes an interrupted upload
+    waits for its iPhone.
   - **Error notices:** at most one a minute.
+- **Send to from Explorer (M2.4):** the entry starts `Companion.exe --send-to-iphone <files>`. When Companion is already
+  running, the new copy hands the files to it (a named pipe only this Windows user, in this session, can open) and
+  exits at once; otherwise it starts Companion in the notification area with them. A notification says they wait for
+  the iPhone.
 - **Stopping never gets stuck (M1.8):** Quit always ends the app, and a restart always starts the new host,
   whatever happened while the old one stopped; what went wrong is in `desktop-errors.log`.
 - **Unexpected errors:** they go to Activity and to `%LOCALAPPDATA%\Companion\desktop-errors.log` (type,

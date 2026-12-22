@@ -49,16 +49,28 @@ internal static class Program
 
         // A developer copy with its own options (another port or state folder) doesn't block the normal one, and
         // copies with different state folders don't block each other.
-        using var instance = SingleInstance.Claim(
-            SingleInstance.NameFor(launch.Overrides),
-            () => app?.ShowFromOtherLaunch());
+        var instanceName = SingleInstance.NameFor(launch.Overrides);
+        using var instance = SingleInstance.Claim(instanceName, () => app?.ShowFromOtherLaunch());
         if (!instance.IsFirst)
         {
+            // M2.4: Explorer's Send to: the copy running takes the files (it may still be starting: a few tries). If it
+            // can't, its window shows instead.
+            if (launch.SendPaths is { Count: > 0 } paths)
+            {
+                for (var attempt = 0; attempt < 10; attempt++)
+                {
+                    if (SendToHandoff.TrySend(instanceName, paths, TimeSpan.FromMilliseconds(500)))
+                    {
+                        return 0;
+                    }
+                }
+            }
+
             instance.SignalFirst();
             return 0;
         }
 
-        using (app = new TrayApplication(launch))
+        using (app = new TrayApplication(launch, instanceName))
         {
             Application.Run(app);
         }

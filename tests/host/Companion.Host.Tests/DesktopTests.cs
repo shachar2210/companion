@@ -105,6 +105,69 @@ public sealed class SingleInstanceTests
     }
 }
 
+/// <summary>
+/// M2.4: the Send to entry, written and read in a temporary folder only (never the real SendTo folder), and the hand-over of
+/// files from a second launch over a pipe of a name no other instance uses.
+/// </summary>
+public sealed class SendToTests : IDisposable
+{
+    private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory("companion-sendto-test-");
+
+    public void Dispose() => _folder.Delete(recursive: true);
+
+    [Fact]
+    public void The_entry_starts_this_copy_with_its_flag_and_another_copy_is_told_apart()
+    {
+        var shortcut = new Companion.Windows.Shell.SendToShortcut(_folder.FullName);
+        var exe = Path.Combine(_folder.FullName, "app", "Companion.exe");
+        var other = Path.Combine(_folder.FullName, "old", "Companion.exe");
+        Assert.Equal(Companion.Windows.Shell.SendToState.Off, shortcut.State(exe));
+
+        shortcut.Set(true, exe);
+
+        Assert.Equal("iPhone (Companion).lnk", Path.GetFileName(shortcut.Path));
+        Assert.True(File.Exists(shortcut.Path));
+        Assert.Equal(Companion.Windows.Shell.SendToState.On, shortcut.State(exe));
+        Assert.Equal(Companion.Windows.Shell.SendToState.OtherLocation, shortcut.State(other));
+        Assert.Equal(exe, shortcut.Target(), StringComparer.OrdinalIgnoreCase);
+        Assert.Empty(Directory.GetFiles(_folder.FullName, "*.tmp"));
+
+        shortcut.Set(true, other); // Ticked again in another copy: that copy's now.
+        Assert.Equal(Companion.Windows.Shell.SendToState.On, shortcut.State(other));
+        shortcut.Set(false, other);
+        Assert.Equal(Companion.Windows.Shell.SendToState.Off, shortcut.State(other));
+        Assert.False(File.Exists(shortcut.Path));
+    }
+
+    [Fact]
+    public void A_second_launch_hands_its_files_to_the_running_copy()
+    {
+        var name = $"Companion.Tests.{Guid.NewGuid():N}";
+        var received = new System.Collections.Concurrent.BlockingCollection<IReadOnlyList<string>>();
+        using (SendToHandoff.Listen(name, received.Add))
+        {
+            Assert.True(SendToHandoff.TrySend(name, [@"C:\a\photo.jpg", @"D:\b c\clip.mov"], TimeSpan.FromSeconds(5)));
+            Assert.True(received.TryTake(out var paths, TimeSpan.FromSeconds(5)));
+            Assert.Equal([@"C:\a\photo.jpg", @"D:\b c\clip.mov"], paths);
+
+            // Another instance's name reaches nobody.
+            Assert.False(SendToHandoff.TrySend(name + ".other", [@"C:\a\x.jpg"], TimeSpan.FromMilliseconds(200)));
+        }
+
+        Assert.False(SendToHandoff.TrySend(name, [@"C:\a\photo.jpg"], TimeSpan.FromMilliseconds(200))); // Stopped listening.
+    }
+
+    [Fact]
+    public void A_hand_over_carries_full_paths_only()
+    {
+        Assert.Equal([@"C:\a.jpg"], SendToHandoff.Parse("[\"C:\\\\a.jpg\", \"relative.jpg\", \"\", \"\\\\\\\\?\\\\C:\\\\b.jpg\"]"u8).Take(1));
+        Assert.DoesNotContain("relative.jpg", SendToHandoff.Parse("[\"C:\\\\a.jpg\", \"relative.jpg\"]"u8));
+        Assert.Empty(SendToHandoff.Parse("not json"u8));
+        Assert.Empty(SendToHandoff.Parse("{\"paths\":[]}"u8));
+    }
+}
+
+
 public sealed class StartupRegistrationTests : IDisposable
 {
     // A key of this test's own: the real Run key is never read or written by a test.
@@ -290,6 +353,22 @@ public sealed class DesktopLaunchTests
         var options = normal.RuntimeOptions(missing, @"C:\state");
         Assert.False(options.InsecureDevHttp);
         Assert.True(options.UsesTls);
+    }
+
+    [Fact]
+    public void Explorers_Send_to_starts_in_the_background_and_every_argument_after_its_flag_is_a_file()
+    {
+        Assert.True(DesktopLaunch.TryParse(["--state-dir", @"C:	empdev", "--send-to-iphone", @"C:aphoto.jpg", "--dry-run", @"D: cclip.mov"], out var launch, out var error), error);
+
+        Assert.True(launch.Background);
+        Assert.Equal([@"C:aphoto.jpg", "--dry-run", @"D: cclip.mov"], launch.SendPaths); // A file may look like an option.
+        Assert.Equal(@"C:	empdev", launch.Overrides!.StateDirectory);
+        Assert.False(launch.Overrides.DryRun);
+
+        Assert.True(DesktopLaunch.TryParse(["--send-to-iphone"], out var empty, out _));
+        Assert.Empty(empty.SendPaths!);
+        Assert.True(DesktopLaunch.TryParse([], out var normal, out _));
+        Assert.Null(normal.SendPaths);
     }
 
     [Fact]

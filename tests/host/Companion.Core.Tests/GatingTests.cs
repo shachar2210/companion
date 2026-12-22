@@ -31,10 +31,10 @@ public sealed class FeaturePolicyTests
     }
 
     [Fact]
-    public void The_keyboard_clipboard_context_screen_and_photos_are_implemented_and_only_a_fully_secure_session_gets_them()
+    public void Every_feature_is_implemented_and_only_a_fully_secure_session_gets_them()
     {
-        Assert.Equal([Feature.Keyboard, Feature.Clipboard, Feature.Context, Feature.Screen, Feature.Photos], FeaturePolicy.Implemented);
-        Assert.Equal(new HashSet<Feature> { Feature.Keyboard, Feature.Clipboard, Feature.Context, Feature.Screen, Feature.Photos }, FeaturePolicy.Grant(new SessionSecurity(true, true, true)));
+        Assert.Equal([Feature.Keyboard, Feature.Clipboard, Feature.Context, Feature.Screen, Feature.Photos, Feature.Files, Feature.Notifications], FeaturePolicy.Implemented);
+        Assert.Equal(new HashSet<Feature>(Enum.GetValues<Feature>()), FeaturePolicy.Grant(new SessionSecurity(true, true, true)));
         Assert.Empty(FeaturePolicy.Grant(new SessionSecurity(EncryptedTransport: false, DevicePairedSecurely: true, NetworkApproved: true)));
         Assert.Empty(FeaturePolicy.Grant(new SessionSecurity(EncryptedTransport: true, DevicePairedSecurely: false, NetworkApproved: true)));
         Assert.Empty(FeaturePolicy.Grant(new SessionSecurity(EncryptedTransport: true, DevicePairedSecurely: true, NetworkApproved: false)));

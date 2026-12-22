@@ -2,11 +2,12 @@ using System.Globalization;
 using System.Windows.Forms;
 using Companion.Core.Photos;
 using Companion.Host;
+using Companion.Windows.Shell;
 
 namespace Companion.Desktop;
 
 /// <summary>
-/// Settings (M1.7; simplified in M1.9; Screen Preview M2.1, Photos M2.3): General, Screen Preview, Photos, Connection, Network
+/// Settings (M1.7; simplified in M1.9; Screen Preview M2.1, Photos M2.3, Send to iPhone M2.4): General, Screen Preview, Photos, Send to iPhone, Connection, Network
 /// and Advanced. Each section says in one line
 /// whether all is well. Details, paths and certificate data appear only when the owner asks for them, or by
 /// themselves when something needs the owner.
@@ -36,6 +37,12 @@ internal sealed class SettingsPage : Page
     private readonly RadioButton _photoSave = Choice(PhotoSettingsWords.Save);
     private readonly Label _photoFolder = Ui.Text();
     private readonly DotLabel _photoNote = new() { Font = Theme.Small, ForeColor = Theme.Muted, Margin = new Padding(0, 6, 0, 0) };
+
+    // Send to iPhone (M2.4)
+    private readonly CheckBox _sendToMenu = new() { Text = "Show “iPhone (Companion)” in File Explorer's Send to menu", AutoSize = true, Font = Theme.Body, ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 4) };
+    private readonly Label _sendToNote = Ui.Muted();
+    private readonly CheckBox _notify = new() { Text = "Notify iPhones when something waits for them", AutoSize = true, Font = Theme.Body, ForeColor = Theme.Text, Margin = new Padding(0, 6, 0, 4) };
+    private readonly DotLabel _notifyNote = new() { Font = Theme.Small, ForeColor = Theme.Muted };
 
     // Connection
     private readonly DotLabel _connection = new() { Font = Theme.Strong, Margin = new Padding(0, 0, 0, 4) };
@@ -122,6 +129,25 @@ internal sealed class SettingsPage : Page
         afterHeading.Margin = new Padding(0, 6, 0, 2);
         Add(Section(PhotoSettingsWords.Heading, _photos, afterHeading, Ui.Stack(_photoOpen, _photoShow, _photoSave), _photoFolder, Ui.Row(changeFolder, openFolder), _photoNote));
 
+        _sendToMenu.CheckedChanged += (_, _) =>
+        {
+            if (!_updating && _host.SetSendToMenu(_sendToMenu.Checked) is { } problem)
+            {
+                _dialogs.Inform("Send to iPhone", problem);
+                Refresh(_host);
+            }
+        };
+        _notify.CheckedChanged += (_, _) =>
+        {
+            if (!_updating)
+            {
+                _host.SetNotifyPhone(_notify.Checked);
+                Refresh(_host);
+            }
+        };
+        var sendHint = Ui.Text("Drag photos, videos or files onto Companion's window, or use the Send to menu. They wait on this PC until Companion is open on your iPhone.", color: Theme.Muted);
+        Add(Section(SendPresenter.Title, sendHint, _sendToMenu, _sendToNote, _notify, _notifyNote));
+
         var manage = new FlatButton("Manage connection…");
         manage.Click += (_, _) => _navigator.Navigate(PageKind.Connection);
         _renew.Click += async (_, _) =>
@@ -199,7 +225,16 @@ internal sealed class SettingsPage : Page
         _photoOpen.Checked = photos.After == PhotoAfterReceive.Open;
         _photoShow.Checked = photos.After == PhotoAfterReceive.ShowInFolder;
         _photoSave.Checked = photos.After == PhotoAfterReceive.Save;
+        var menu = host.SendToMenu;
+        _sendToMenu.Checked = menu == SendToState.On;
+        _sendToMenu.Enabled = host.SendToMenuChangeable;
+        _notify.Checked = host.NotifyPhone;
         _updating = false;
+        _sendToNote.Text = !host.SendToMenuChangeable ? "Not available in this test copy of Companion: your installed Companion keeps its own menu entry."
+            : menu == SendToState.OtherLocation ? "The Send to entry starts another copy of Companion. Tick the box to use this one."
+            : menu == SendToState.On ? "On Windows 11, Send to is under Show more options (or Shift + right-click)."
+            : "Adds one shortcut to your own Send to folder; untick to remove it.";
+        (_notifyNote.Text, _notifyNote.Tone) = SendPresenter.Notifications(host.NotifyPhone, host.CanNotify, host.NotifiedDevices);
         _startNote.Text = !host.StartupChangeable ? StartupLockedNote : host.Startup switch
         {
             StartupState.On => "Companion starts in the notification area after you sign in, without a window.",

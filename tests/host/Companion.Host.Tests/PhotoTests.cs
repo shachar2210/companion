@@ -174,7 +174,7 @@ public sealed class PhotoTests : IDisposable
     {
         Directory.CreateDirectory(Folder);
         var clock = new FixedClock(new DateTimeOffset(2026, 12, 21, 12, 32, 5, TimeSpan.Zero));
-        var taken = Path.Combine(Folder, PhotoFileNames.Candidate(clock.GetLocalNow(), ImageFormat.Jpeg, 0));
+        var taken = Path.Combine(Folder, PhotoFileNames.Candidate(clock.GetLocalNow(), MediaFormat.Jpeg, 0));
         await File.WriteAllTextAsync(taken, "the owner's own file", TestContext.Current.CancellationToken);
         await using var host = await StartAsync(time: clock);
         var phone = await PairAsync(host);
@@ -270,7 +270,11 @@ public sealed class PhotoTests : IDisposable
         var phone = await PairAsync(host);
         await using var _ = phone;
 
+        // M2.4: an offer larger than a photo may be a video, so it is accepted; its first bytes show it is a photo, and a
+        // photo can't be that large.
         await phone.SendAsync(new { v = 1, type = "photo.offer", id = 1, batch = 1, bytes = PhotoProtocol.MaxPhotoBytes + 1 });
+        AssertAccepted(await phone.ReceiveAsync(), 1);
+        await phone.SendBinaryAsync(Jpeg(PhotoProtocol.PartBytes));
         AssertRefused(await phone.ReceiveAsync(), 1, "too_large");
 
         // One at a time: an offer while a photo is arriving is busy, and the first one carries on.
@@ -336,8 +340,16 @@ public sealed class PhotoTests : IDisposable
         AssertAccepted(await phone.ReceiveAsync(), 1);
         await phone.SendBinaryAsync(photo[..PhotoProtocol.PartBytes]);
         await phone.SendAsync(new { v = 1, type = "photo.cancel", id = 1 });
-        AssertAck(await phone.ReceiveAsync(), 1, 0);
-        AssertRefused(await phone.ReceiveAsync(), 1, "cancelled");
+
+        // M2.4: the part is acknowledged once written, unless the cancel came first; either way never after the answer.
+        var answer = await phone.ReceiveAsync();
+        if (answer.GetProperty("type").GetString() == "photo.ack")
+        {
+            AssertAck(answer, 1, 0);
+            answer = await phone.ReceiveAsync();
+        }
+
+        AssertRefused(answer, 1, "cancelled");
 
         AssertSaved(await SendPhotoAsync(phone, 2, batch: 1, Jpeg(1_000)), 2, "jpeg");
         await phone.SendAsync(new { v = 1, type = "photo.end", batch = 1 });
@@ -370,7 +382,10 @@ public sealed class PhotoTests : IDisposable
         await phone.SendBinaryAsync(Jpeg(101));
 
         Assert.Equal(CloseCodes.ProtocolError, await phone.ReceiveCloseAsync());
-        Assert.False(Directory.Exists(Folder) && Directory.EnumerateFiles(Folder).Any());
+
+        // A session closed for breaking the protocol keeps nothing for resuming: its temporary file goes.
+        await Eventually.TrueAsync(() => !(Directory.Exists(Folder) && Directory.EnumerateFiles(Folder).Any()), "the temporary file is deleted");
+        Assert.Equal(0, host.Server.Photos!.ParkedCount);
     }
 
     [Fact]
@@ -395,7 +410,7 @@ public sealed class PhotoTests : IDisposable
     }
 
     [Fact]
-    public async Task A_session_that_ends_while_a_photo_arrives_leaves_nothing_on_disk_and_shows_nothing()
+    public async Task A_session_that_ends_while_a_photo_arrives_keeps_it_hidden_for_resuming_and_shows_nothing()
     {
         await using var host = await StartAsync();
         var phone = await PairAsync(host);
@@ -411,11 +426,18 @@ public sealed class PhotoTests : IDisposable
 
         await Eventually.TrueAsync(() => !_reports.IsEmpty, "the send is reported");
         var report = Assert.Single(_reports);
-        Assert.Equal((1, 1, "none", true), (report.Saved, report.Failed, report.Shown, report.Interrupted));
+        Assert.Equal((1, 0, "none", true), (report.Saved, report.Failed, report.Shown, report.Interrupted)); // The second may still come.
         Assert.Empty(_shell.Opened);
         Assert.Empty(_shell.Revealed);
-        Assert.Single(Directory.GetFiles(Folder)); // The first photo; nothing of the second, no temporary file.
         Assert.Contains("before the connection ended", PhotoWords.Describe(report), StringComparison.Ordinal);
+
+        // M2.4: the first photo under its name; of the second, only a hidden temporary file, kept for its device to go on.
+        await Eventually.TrueAsync(() => host.Server.Photos!.ParkedCount == 1, "the upload is kept");
+        var files = Directory.GetFiles(Folder);
+        Assert.Single(files, f => (File.GetAttributes(f) & FileAttributes.Hidden) == 0 && Path.GetFileName(f).StartsWith("Photo ", StringComparison.Ordinal));
+        var kept = Assert.Single(files, f => Path.GetFileName(f).StartsWith(".companion-", StringComparison.Ordinal));
+        Assert.True((File.GetAttributes(kept) & FileAttributes.Hidden) != 0);
+        Assert.Equal(PhotoProtocol.PartBytes, new FileInfo(kept).Length);
     }
 
     [Fact]
@@ -611,6 +633,205 @@ public sealed class PhotoTests : IDisposable
         return result;
     }
 
+    [Fact]
+    public async Task Videos_arrive_like_photos_are_named_Video_open_when_the_send_ends_and_the_phone_hears_the_PC_takes_them()
+    {
+        await using var host = await StartAsync();
+        var (phone, _, _) = await host.PairAsync("Owner's iPhone");
+        await using var _ = phone;
+        var state = await phone.ReceiveAsync();
+        AssertState(state, enabled: true);
+        Assert.True(state.GetProperty("videos").GetBoolean()); // M2.4: a phone offers videos only to a PC that says so.
+
+        var video = Mov(300_000);
+        AssertSaved(await SendPhotoAsync(phone, id: 1, batch: 1, video, expectParts: 10), 1, "mov");
+        AssertSaved(await SendPhotoAsync(phone, id: 2, batch: 1, Mp4(70_000)), 2, "mp4");
+        AssertSaved(await SendPhotoAsync(phone, id: 3, batch: 1, Jpeg(20_000)), 3, "jpeg");
+        await phone.SendAsync(new { v = 1, type = "photo.end", batch = 1 });
+        AssertDone(await phone.ReceiveAsync(), batch: 1, saved: 3, shown: "folder");
+
+        var files = Directory.GetFiles(Folder).Select(p => Path.GetFileName(p)).Order(StringComparer.Ordinal).ToList();
+        Assert.Equal(3, files.Count);
+        Assert.Matches(@"^Photo \d{4}-\d{2}-\d{2} \d{6}\.jpg$", files[0]);
+        Assert.Matches(@"^Video \d{4}-\d{2}-\d{2} \d{6}\.mov$", files[1]);
+        Assert.Matches(@"^Video \d{4}-\d{2}-\d{2} \d{6}\.mp4$", files[2]);
+        Assert.Equal(video, await File.ReadAllBytesAsync(Path.Combine(Folder, files[1]), TestContext.Current.CancellationToken));
+        Assert.DoesNotContain(Directory.GetFiles(Folder), f => (File.GetAttributes(f) & FileAttributes.Hidden) != 0); // None left hidden.
+
+        var report = Assert.Single(_reports);
+        Assert.Equal((3, 2), (report.Saved, report.Videos));
+        Assert.Contains("a photo and 2 videos", PhotoWords.Describe(report), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_lost_connection_keeps_what_arrived_and_the_same_phone_goes_on_from_there()
+    {
+        await using var host = await StartAsync();
+        var (phone, deviceId, secret) = await host.PairAsync();
+        AssertState(await phone.ReceiveAsync(), enabled: true);
+        var photo = Jpeg(200_000); // Seven parts.
+        await phone.SendAsync(new { v = 1, type = "photo.offer", id = 1, batch = 1, bytes = photo.Length });
+        var accept = await phone.ReceiveAsync();
+        AssertAccepted(accept, 1);
+        var key = accept.GetProperty("key").GetString()!;
+        Assert.Matches("^[A-Za-z0-9_-]{22}$", key);
+        Assert.False(accept.TryGetProperty("from", out _)); // A new upload starts at the beginning.
+        for (var part = 0; part < 3; part++)
+        {
+            await phone.SendBinaryAsync(photo.AsSpan(part * PhotoProtocol.PartBytes, PhotoProtocol.PartBytes).ToArray());
+            AssertAck(await phone.ReceiveAsync(), 1, part);
+        }
+
+        phone.Abort(); // The app went to the background.
+        await phone.DisposeAsync();
+        await Eventually.TrueAsync(() => host.Server.Photos!.ParkedCount == 1, "the upload is kept");
+
+        await using var again = await host.AuthenticateAsync(deviceId, secret);
+        AssertState(await again.ReceiveAsync(), enabled: true);
+        await again.SendAsync(new { v = 1, type = "photo.offer", id = 1, batch = 1, bytes = photo.Length, resume = key });
+        var resumed = await again.ReceiveAsync();
+        AssertAccepted(resumed, 1);
+        Assert.Equal(key, resumed.GetProperty("key").GetString());
+        var from = resumed.GetProperty("from").GetInt64();
+        Assert.Equal(3L * PhotoProtocol.PartBytes, from);
+        for (var part = 3; part * PhotoProtocol.PartBytes < photo.Length; part++)
+        {
+            var start = part * PhotoProtocol.PartBytes;
+            await again.SendBinaryAsync(photo.AsSpan(start, Math.Min(PhotoProtocol.PartBytes, photo.Length - start)).ToArray());
+            AssertAck(await again.ReceiveAsync(), 1, part); // Counted from the start of the file.
+        }
+
+        AssertSaved(await again.ReceiveAsync(), 1, "jpeg");
+        var file = Assert.Single(Directory.GetFiles(Folder));
+        Assert.Equal(photo, await File.ReadAllBytesAsync(file, TestContext.Current.CancellationToken));
+        Assert.Equal(0, host.Server.Photos!.ParkedCount);
+    }
+
+    [Fact]
+    public async Task Only_the_same_phone_can_resume_and_an_upload_already_saved_is_never_saved_twice()
+    {
+        await using var host = await StartAsync();
+        var (owner, ownerId, ownerSecret) = await host.PairAsync("Owner's iPhone");
+        AssertState(await owner.ReceiveAsync(), enabled: true);
+        var photo = Jpeg(100_000);
+        await owner.SendAsync(new { v = 1, type = "photo.offer", id = 1, batch = 1, bytes = photo.Length });
+        var key = (await owner.ReceiveAsync()).GetProperty("key").GetString()!;
+        await owner.SendBinaryAsync(photo[..PhotoProtocol.PartBytes]);
+        AssertAck(await owner.ReceiveAsync(), 1, 0);
+        owner.Abort();
+        await owner.DisposeAsync();
+        await Eventually.TrueAsync(() => host.Server.Photos!.ParkedCount == 1, "the upload is kept");
+
+        // Another paired phone with the same key and size starts over: it never sees the owner's bytes.
+        var (other, _, _) = await host.PairAsync("Other iPhone");
+        await using (other)
+        {
+            AssertState(await other.ReceiveAsync(), enabled: true);
+            await other.SendAsync(new { v = 1, type = "photo.offer", id = 1, batch = 1, bytes = photo.Length, resume = key });
+            var fresh = await other.ReceiveAsync();
+            AssertAccepted(fresh, 1);
+            Assert.False(fresh.TryGetProperty("from", out _));
+            Assert.NotEqual(key, fresh.GetProperty("key").GetString());
+            await other.SendAsync(new { v = 1, type = "photo.cancel", id = 1 });
+            AssertRefused(await other.ReceiveAsync(), 1, "cancelled");
+        }
+
+        Assert.Equal(1, host.Server.Photos!.ParkedCount); // Still the owner's.
+
+        // The owner finishes it; the answer is lost with the connection, so the phone offers it again: answered, not repeated.
+        await using var again = await host.AuthenticateAsync(ownerId, ownerSecret);
+        AssertState(await again.ReceiveAsync(), enabled: true);
+        await again.SendAsync(new { v = 1, type = "photo.offer", id = 1, batch = 1, bytes = photo.Length, resume = key });
+        Assert.Equal(PhotoProtocol.PartBytes, (await again.ReceiveAsync()).GetProperty("from").GetInt64());
+        for (var part = 1; part * PhotoProtocol.PartBytes < photo.Length; part++)
+        {
+            var start = part * PhotoProtocol.PartBytes;
+            await again.SendBinaryAsync(photo.AsSpan(start, Math.Min(PhotoProtocol.PartBytes, photo.Length - start)).ToArray());
+            AssertAck(await again.ReceiveAsync(), 1, part);
+        }
+
+        AssertSaved(await again.ReceiveAsync(), 1, "jpeg");
+        await again.SendAsync(new { v = 1, type = "photo.offer", id = 2, batch = 1, bytes = photo.Length, resume = key });
+        AssertSaved(await again.ReceiveAsync(), 2, "jpeg");
+        await again.SendAsync(new { v = 1, type = "photo.end", batch = 1 });
+        AssertDone(await again.ReceiveAsync(), batch: 1, saved: 2, shown: "folder"); // The same file, counted for this send.
+        Assert.Single(Directory.GetFiles(Folder));
+    }
+
+    [Fact]
+    public async Task An_upload_kept_for_resuming_is_deleted_when_its_time_is_up_and_when_the_host_stops()
+    {
+        var clock = new MovableClock(DateTimeOffset.UtcNow);
+        var host = await StartAsync(time: clock);
+        try
+        {
+            var (phone, deviceId, secret) = await host.PairAsync();
+            AssertState(await phone.ReceiveAsync(), enabled: true);
+            var photo = Jpeg(100_000);
+            await phone.SendAsync(new { v = 1, type = "photo.offer", id = 1, batch = 1, bytes = photo.Length });
+            var key = (await phone.ReceiveAsync()).GetProperty("key").GetString()!;
+            await phone.SendBinaryAsync(photo[..PhotoProtocol.PartBytes]);
+            AssertAck(await phone.ReceiveAsync(), 1, 0);
+            phone.Abort();
+            await phone.DisposeAsync();
+            await Eventually.TrueAsync(() => host.Server.Photos!.ParkedCount == 1, "the upload is kept");
+
+            clock.Now += PhotoProtocol.ResumeGrace;
+            host.Server.Photos!.CollectExpired();
+
+            Assert.Equal(0, host.Server.Photos.ParkedCount);
+            Assert.Empty(Directory.GetFiles(Folder));
+            await using var again = await host.AuthenticateAsync(deviceId, secret);
+            AssertState(await again.ReceiveAsync(), enabled: true);
+            await again.SendAsync(new { v = 1, type = "photo.offer", id = 1, batch = 1, bytes = photo.Length, resume = key });
+            Assert.False((await again.ReceiveAsync()).TryGetProperty("from", out _)); // Too late: it starts over.
+            await again.SendBinaryAsync(photo[..PhotoProtocol.PartBytes]);
+            AssertAck(await again.ReceiveAsync(), 1, 0);
+            again.Abort();
+        }
+        finally
+        {
+            await Eventually.TrueAsync(() => host.Server.Photos!.ParkedCount == 1, "the second upload is kept");
+            await host.DisposeAsync();
+        }
+
+        Assert.Empty(Directory.GetFiles(Folder)); // The host stopped: nothing can resume it any more.
+    }
+
+    [Fact]
+    public async Task A_temporary_file_left_over_from_a_crash_is_cleaned_up_after_a_day_and_never_anything_else()
+    {
+        Directory.CreateDirectory(Folder);
+        var stale = Path.Combine(Folder, $".companion-{Guid.NewGuid():N}.tmp");
+        var recent = Path.Combine(Folder, $".companion-{Guid.NewGuid():N}.tmp");
+        var lookalike = Path.Combine(Folder, ".companion-notes.tmp");
+        foreach (var path in new[] { stale, recent, lookalike })
+        {
+            await File.WriteAllBytesAsync(path, [1, 2, 3], TestContext.Current.CancellationToken);
+        }
+
+        File.SetLastWriteTimeUtc(stale, DateTime.UtcNow.AddDays(-2));
+        File.SetLastWriteTimeUtc(lookalike, DateTime.UtcNow.AddDays(-2));
+        await using var host = await StartAsync();
+        var phone = await PairAsync(host);
+        await using var _ = phone;
+
+        AssertSaved(await SendPhotoAsync(phone, 1, batch: 1, Jpeg(5_000)), 1, "jpeg");
+
+        Assert.False(File.Exists(stale));
+        Assert.True(File.Exists(recent)); // Maybe another upload's.
+        Assert.True(File.Exists(lookalike)); // Not Companion's name: never touched.
+    }
+
+    /// <summary>A PC clock the test moves (time of day only; timestamps keep running).</summary>
+    private sealed class MovableClock(DateTimeOffset now) : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = now;
+
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+
     private static IEnumerable<string?> Features(PhoneClient phone) =>
         phone.Ready.GetProperty("features").EnumerateArray().Select(f => f.GetString());
 
@@ -659,6 +880,10 @@ public sealed class PhotoTests : IDisposable
     private static byte[] Png(int size) => WithHead(size, Convert.FromHexString("89504e470d0a1a0a0000000d49484452"));
 
     private static byte[] Heic(int size) => WithHead(size, Convert.FromHexString("000000186674797068656963000000006d69663168656963"));
+
+    private static byte[] Mov(int size) => WithHead(size, Convert.FromHexString("00000014667479707174202000000000717420200000000877696465"));
+
+    private static byte[] Mp4(int size) => WithHead(size, Convert.FromHexString("00000018667479706d7034320000000069736f6d6d703432"));
 
     private static byte[] WithHead(int size, byte[] head)
     {

@@ -1,15 +1,17 @@
-# Photos from the iPhone to the PC (M2.3)
+# Photos and videos from the iPhone to the PC (M2.3; videos M2.4)
 
-Take a photo from the iPhone's library and have it open on the PC, with as few taps as possible. Two ways in, one path
-through:
+Take a photo or a video from the iPhone's library and have it open on the PC, with as few taps as possible. Two ways in,
+one path through:
 
-- **Transfer › Photos › Choose photos**: the iPhone's own picker (photo library, camera, Files). One or several photos.
+- **Transfer › Photos › Choose photos and videos**: the iPhone's own picker (photo library, camera, Files). One or
+  several.
 - **Drag and drop**: hold a photo (or several) in the Photos app, switch to Companion with another finger, and let go
   anywhere on Companion. The drop area ("Drop to send to your PC") shows while photos are dragged over it, and the
   Transfer panel opens on Photos.
 
 The PC saves each photo in the owner's folder (**Pictures › Companion** by default) under a name it chooses
-(`Photo 2026-12-21 143205.jpg`), and when the send is over it shows them, as the owner chose in **Settings › Photos**:
+(`Photo 2026-12-21 143205.jpg`, `Video 2026-12-22 091510.mov`), and when the send is over it shows them, as the owner
+chose in **Settings › Photos and videos**:
 
 | Setting | One photo | Several photos |
 |---|---|---|
@@ -57,18 +59,27 @@ photo.end {batch}                       ──▶   shows the send's photos, as 
 - **Flow control.** The phone never has more than 8 parts (256 KB) unacknowledged, and sends the next part only while
   its socket holds less than 32 KB: a click or a pointer move never waits behind more than about one part. The
   browser check moves the touchpad during a 2 MB photo and checks the pointer moved.
-- **Nothing partial on disk.** A photo stays in memory until all of it arrived and its bytes proved to be a photo; then
-  it is written under a temporary name and renamed. Cancel, a stall (30 s), the switch and every end of the session drop
-  it. An existing file is never overwritten: a name taken gets " (2)", " (3)" ….
+- **Nothing partial under a real name.** Since M2.4 (a video can be gigabytes) what arrives is written as it comes, on
+  the session's worker, into a hidden temporary file in the owner's folder (`.companion-<32 hex>.tmp`); a part is
+  acknowledged once written, so the phone never runs more than 8 parts ahead of the disk. Only a whole file whose first
+  bytes proved to be a photo or a video is renamed to its real name. Cancel, a stall (30 s), a refusal (not a photo, too
+  large) and the switch delete the temporary file at once. (M2.3 held a photo in memory and wrote it once whole.) An
+  existing file is never overwritten: a name taken gets " (2)", " (3)" ….
 - **The PC chooses names and extensions.** Nothing of the phone's goes into a path: no name, no type. The extension
-  comes from the format the bytes are (`.jpg`, `.png`, `.heic`, `.gif`, `.webp`), so nothing a phone sends can become a
-  program, a shortcut or a web page on the PC, whatever it is called on the iPhone.
+  comes from the format the bytes are (`.jpg`, `.png`, `.heic`, `.gif`, `.webp`, `.mov`, `.mp4`), so nothing a phone
+  sends can become a program, a shortcut or a web page on the PC, whatever it is called on the iPhone.
 - **The end of a send.** The phone ends every send (`photo.end`), after its last photo, after a cancel, or when the PC
   turned photos off. Only then does the PC show them, so several photos open once, in their folder, not one window each.
   A session that ends before (Wi-Fi, the app in the background) shows nothing; Activity says they were saved.
-- **A lost connection.** The photo on its way goes back in line; the rest wait for the connection (30 s while the app
-  is in front) and go on as a new send. A photo that had all arrived when the connection dropped isn't sent again by
-  itself (it may be saved already): the phone says so, and *Try again* is the owner's choice.
+- **A lost connection (M2.4: resumed).** The PC gives each upload a resume key (`photo.accept {id, key}`). When the
+  session ends with one on its way (the app went to the background, the Wi-Fi dropped, the phone reconnected), the PC
+  keeps what was written, still hidden under its temporary name, for **15 minutes, for that device only**. The phone
+  offers it again in the next session with the key, and the PC answers `from`: where to go on. A video that was 90 %
+  there goes on from 90 %. One the PC had already saved when the connection dropped is answered at once
+  (`photo.result ok`), never saved twice. A session the PC closed because the phone broke the protocol, flooded it or
+  was revoked keeps nothing. After the 15 minutes, or when Companion stops, the temporary file is deleted; one left
+  over by a crash is deleted the next time a photo arrives in that folder, once it is a day old (only files with exactly
+  Companion's temporary name). An older PC (alpha.6) keeps nothing partial: the phone starts over there.
 - **Never kept, never logged.** The phone keeps the chosen files in memory only (thumbnails as blob URLs for the first
   24, let go on Clear); the service worker never sees them. The PC logs counts and sizes only: no names, paths or
   contents. Results carry codes.
@@ -78,18 +89,22 @@ photo.end {batch}                       ──▶   shows the send's photos, as 
 | | |
 |---|---|
 | One photo | up to 64 MB (a 48-megapixel JPEG is about a third of that) |
-| One send | up to 50 photos (more: the rest are listed as not sent; send them in another go) |
-| Formats | JPEG, PNG, HEIC, GIF, WebP, judged by the bytes. Not videos, not RAW (DNG), not SVG |
-| Folder | must leave 64 MB free on its drive after the photo |
+| One video (M2.4) | up to 8 GB (about 20 minutes of the iPhone's 4K HEVC at 30 fps) |
+| One send | up to 50 photos and videos (more: the rest are listed as not sent; send them in another go) |
+| Formats | JPEG, PNG, HEIC, GIF, WebP photos; QuickTime (MOV) and MP4 videos (M2.4); judged by the bytes. Not RAW (DNG), SVG, AVIF, 3GP or audio |
+| Folder | must leave 64 MB free on its drive after the photo or video |
+| Resuming | what arrived of an interrupted upload waits 15 minutes for the same iPhone |
 
 ## What the owner sees
 
-- **On the iPhone** (Transfer › Photos): *Choose photos*, a grid of the photos with a progress bar each, then a tick or
-  a red mark; a line says what happened (*The photo is on your PC, and open there now.*), why one wasn't sent, and
-  offers *Try again* for what a second try can change. A banner says when photos can't go (HTTP, the switch off).
+- **On the iPhone** (Transfer › Photos): *Choose photos and videos*, a grid with a progress bar each (a video shows its
+  first frame and a film mark), then a tick or a red mark; a line says what happened (*The photo is on your PC, and open
+  there now.*, *2 photos and a video are on your PC, shown in their folder.*), why one wasn't sent, and offers *Try
+  again* for what a second try can change. A banner says when photos can't go (HTTP, the switch off). While a send is
+  under way the screen doesn't lock (the Screen Wake Lock, where iOS has it), so a long video isn't cut off.
 - **On the PC:** the photo or its folder opens; Activity: *Photos: “iPhone” sent 3 photos (7.1 MB); they're selected in
-  Pictures › Companion.* Settings › Photos: the switch, what happens when they arrive, the folder (*Change folder…*,
-  *Open folder*).
+  Pictures › Companion.* Settings › Photos and videos: the switch, what happens when they arrive, the folder (*Change
+  folder…*, *Open folder*). A video opens in the app Windows uses for it (Media Player, for MOV and MP4).
 
 ## Tried on the owner's iPhone (2026-12-21)
 
@@ -132,9 +147,19 @@ disk, the touchpad during a transfer). They can't show what iOS and Windows do. 
 
 Report what happened in each; the HEIC and location answers decide whether the phone should convert or strip anything.
 
+### Videos and resuming (M2.4): to try on the iPhone
+
+9. **A video from the picker:** Choose photos and videos › a 10-second video. Does iOS say *Compressing* or *Preparing*
+   first (the picker may convert it)? Does it arrive as `Video ….mov` (or `.mp4`) and open on the PC? Does the tile
+   show its first frame?
+10. **A long video:** a 2-minute 4K video (about 800 MB). How long does it take, does the screen stay on, and does the
+    touchpad still work while it goes?
+11. **Resuming:** during a long video, switch to another app for 10 seconds, then come back. Does the bar go on from
+    where it was (not from 0)? The same with Wi-Fi off and on again.
+12. **Dragging a video** from the Photos app onto Companion.
+
 ## Not in this milestone
 
-- **PC → iPhone** (send a file or photo from the PC to the phone): the phone would receive it like Screen Preview's
-  pictures and save it with the share sheet that Save/Share already uses. Possible next.
-- **Videos and other files.**
-- **The iPhone's share sheet:** a web app can't appear there; an iOS Shortcut could, but would need its own credential.
+- **The iPhone's share sheet:** a web app can't appear there; an iOS Shortcut could, but would need its own way into
+  the PC (the owner chose not to, 2026-12-22).
+- **From the PC to the iPhone** came in M2.4: [send-to-iphone.md](send-to-iphone.md).

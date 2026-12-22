@@ -18,7 +18,8 @@ internal sealed record ConsoleCommands(
     Action ForgetNetworks,
     Action Quit,
     Action? NextFakeApp = null,
-    Action? ShowCertificate = null);
+    Action? ShowCertificate = null,
+    Action? SendFiles = null);
 
 /// <summary>
 /// The M0 developer console: security banner, pairing QR code, approval prompts and single-key
@@ -31,7 +32,12 @@ internal sealed class ConsoleUi
 {
     private const string BaseKeys = "Keys: [P] new pairing code   [D] devices   [X] revoke one   [R] revoke all   [F] forget networks   [Q] quit";
 
-    private string Keys => _offersCertificate ? BaseKeys + "   [C] certificate for iPhones" : BaseKeys;
+    private string Keys => BaseKeys + (_offersCertificate ? "   [C] certificate for iPhones" : string.Empty) + (_offersSend ? "   [S] send the --send files" : string.Empty);
+
+    private volatile bool _offersSend;
+
+    /// <summary>M2.4: the key list mentions [S], which sends the <c>--send</c> files to the phone.</summary>
+    public void OfferSendKey() => _offersSend = true;
 
     private volatile bool _offersCertificate;
 
@@ -439,6 +445,9 @@ internal sealed class ConsoleUi
                 break;
             case 'a' when commands.NextFakeApp is not null:
                 commands.NextFakeApp(); // Dry run only: the next pretend app in front (M1.5).
+                break;
+            case 's' when commands.SendFiles is not null:
+                commands.SendFiles(); // M2.4: the --send files, to the phone (they wait until Companion is open on it).
                 break;
             case 'c' when commands.ShowCertificate is not null:
                 commands.ShowCertificate(); // Local HTTPS only (M1.9): the root certificate for iPhones, 10 minutes.

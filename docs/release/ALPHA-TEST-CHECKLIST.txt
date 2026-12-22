@@ -1,7 +1,7 @@
 Companion {{VERSION}} (build {{COMMIT}}) - Alpha tester checklist
 =====================================================================
 
-Thank you for testing! This takes 20 to 30 minutes. You need:
+Thank you for testing! This takes 30 to 40 minutes. You need:
 - this PC (Windows 10 or 11, 64-bit) and your iPhone, on the same home Wi-Fi;
 - a few minutes of Windows administrator access, if Windows Firewall asks;
 - for Trusted HTTPS only: an e-mail address (for a free dynv6 account).
@@ -118,17 +118,33 @@ If either fails, that's exactly what we need to hear.
 [ ] The share button: save a screenshot to Photos.
 [ ] (YOU) Untick Screen Preview on the PC: the iPhone stops at once and says why.
 
-9C. PHOTOS TO THE PC
-[ ] On the iPhone: Transfer > Photos > Choose photos > Photo Library, pick one photo.
+9C. PHOTOS AND VIDEOS TO THE PC
+[ ] On the iPhone: Transfer > Photos > Choose photos and videos > Photo Library, pick
+    one photo.
     It opens on the PC by itself. Note the file's extension (.jpg or .heic) in
     Pictures > Companion, and whether the photo's window came to the front.
 [ ] Pick 3 to 5 photos at once: their folder opens on the PC, with them selected.
 [ ] Drag and drop: in the Photos app, hold a photo until it lifts; with another finger
     go to the Home Screen and open Companion; let go over Companion. "Drop to send to
     your PC" shows, and the photo arrives. Note it if nothing shows.
-[ ] (YOU) On the PC: Settings > Photos > "Only save them", send a photo: nothing opens,
-    a notification says where it is. Untick "Let paired iPhones send photos": the
-    iPhone says photos are off.
+[ ] A video: pick a short video. It arrives as "Video ....mov" (or .mp4) in
+    Pictures > Companion and opens on the PC. Note if the iPhone said "Compressing".
+[ ] A long video: switch to another app for 10 seconds while it goes, then come back.
+    It goes on where it was, not from the start.
+[ ] (YOU) On the PC: Settings > Photos and videos > "Only save them", send a photo:
+    nothing opens, a notification says where it is. Untick "Let paired iPhones send
+    photos and videos": the iPhone says photos are off.
+
+9D. FROM THE PC TO THE IPHONE, AND NOTIFICATIONS
+[ ] (YOU) With Companion open on the iPhone, drag a photo onto Companion's window on
+    the PC. Transfer > From PC opens on the iPhone with it; Save > Save Image puts it
+    in Photos.
+[ ] (YOU) Settings > Send to your iPhone > tick "Show ... in File Explorer's Send to".
+    Right-click a file > Show more options > Send to > iPhone (Companion): it arrives.
+[ ] On the iPhone, in the Home Screen app: Settings > Notifications > Turn on
+    notifications, allow them, Send a test, and lock the iPhone: one arrives.
+[ ] Close Companion on the iPhone (swipe it away), then send a photo from the PC: a
+    notification says it's waiting; a tap opens Companion and the photo arrives.
 
 10. RECONNECTING AND RESTARTING
 [ ] Close the Home Screen app completely and open it again: it reconnects without

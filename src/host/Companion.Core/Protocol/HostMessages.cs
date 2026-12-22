@@ -143,14 +143,30 @@ public sealed record LiveStatsMessage(double Fps, int Kbps, double CaptureMs, do
 
 /// <summary>
 /// M2.3: whether the owner lets the PC take photos right now (<c>photo.state</c>): once after <c>session.ready</c> to a
-/// session with the <c>photos</c> feature, then whenever the owner changes it.
+/// session with the <c>photos</c> feature, then whenever the owner changes it. <paramref name="Videos"/> (M2.4): true from
+/// a PC that takes videos too (absent from older ones).
 /// </summary>
-public sealed record PhotoStateMessage(bool Enabled) : HostMessage("photo.state");
+public sealed record PhotoStateMessage(
+    bool Enabled,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Videos = null) : HostMessage("photo.state");
 
-/// <summary>M2.3: send photo <paramref name="Id"/> now (<c>photo.accept</c>): its parts follow as binary messages.</summary>
-public sealed record PhotoAcceptMessage(int Id) : HostMessage("photo.accept");
+/// <summary>
+/// M2.3: send photo <paramref name="Id"/> now (<c>photo.accept</c>): its parts follow as binary messages. M2.4:
+/// <paramref name="Key"/> resumes this upload in a later session if this one ends; <paramref name="From"/> is where to go
+/// on when the PC already has part of it (absent: from the start).
+/// </summary>
+public sealed record PhotoAcceptMessage(
+    int Id,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Key = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? From = null) : HostMessage("photo.accept")
+{
+    public override string ToString() => $"PhotoAccept {{ Id = {Id}, Key = {(Key is null ? "none" : "***")}, From = {From} }}";
+}
 
-/// <summary>M2.3: part <paramref name="Part"/> (counted from 0) of photo <paramref name="Id"/> arrived (<c>photo.ack</c>).</summary>
+/// <summary>
+/// M2.3: part <paramref name="Part"/> of photo <paramref name="Id"/> arrived (<c>photo.ack</c>), counted from the start of
+/// the file (offset / part size), also when an upload resumed (M2.4).
+/// </summary>
 public sealed record PhotoAckMessage(int Id, int Part) : HostMessage("photo.ack");
 
 /// <summary>
@@ -170,6 +186,34 @@ public sealed record PhotoResultMessage(
 /// <see cref="Companion.Core.Photos.PhotoProtocol.Shown"/>).
 /// </summary>
 public sealed record PhotoDoneMessage(int Batch, int Saved, string Shown) : HostMessage("photo.done");
+
+/// <summary>
+/// M2.4: the PC offers item <paramref name="Id"/> the owner sends to the phone (<c>file.offer</c>): its name (no path),
+/// <paramref name="Kind"/> (<c>photo</c>, <c>video</c>, <c>file</c>), the type the PC derives from its extension and its
+/// size. The name never reaches a log: <see cref="ToString"/> leaves it out.
+/// </summary>
+public sealed record FileOfferMessage(int Id, string Name, string Kind, string Mime, long Bytes) : HostMessage("file.offer")
+{
+    public override string ToString() => $"FileOffer {{ Id = {Id}, Name = ***, Kind = {Kind}, Mime = {Mime}, Bytes = {Bytes} }}";
+}
+
+/// <summary>
+/// M2.4: a chunk of item <paramref name="Id"/> (<c>file.data</c>): <paramref name="Bytes"/> bytes from
+/// <paramref name="Offset"/>, in the <paramref name="Parts"/> binary messages that follow.
+/// </summary>
+public sealed record FileDataMessage(int Id, long Offset, int Bytes, int Parts) : HostMessage("file.data");
+
+/// <summary>M2.4: the PC stopped item <paramref name="Id"/> on its way (<c>file.cancel</c>); <paramref name="Error"/> says why.</summary>
+public sealed record FileCancelMessage(int Id, string Error) : HostMessage("file.cancel");
+
+/// <summary>
+/// M2.4: notifications for this device (<c>push.state</c>): the PC's VAPID public key to subscribe with, whether the PC
+/// holds a subscription for this device, and why it refused one (<paramref name="Error"/>).
+/// </summary>
+public sealed record PushStateMessage(
+    string Key,
+    bool Subscribed,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Error = null) : HostMessage("push.state");
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(PairPendingMessage))]
@@ -194,4 +238,8 @@ public sealed record PhotoDoneMessage(int Batch, int Saved, string Shown) : Host
 [JsonSerializable(typeof(PhotoAckMessage))]
 [JsonSerializable(typeof(PhotoResultMessage))]
 [JsonSerializable(typeof(PhotoDoneMessage))]
+[JsonSerializable(typeof(FileOfferMessage))]
+[JsonSerializable(typeof(FileDataMessage))]
+[JsonSerializable(typeof(FileCancelMessage))]
+[JsonSerializable(typeof(PushStateMessage))]
 public sealed partial class HostMessageJsonContext : JsonSerializerContext;

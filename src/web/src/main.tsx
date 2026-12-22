@@ -5,6 +5,7 @@ import { HostConnection } from './connection'
 import { createCredentialStore } from './credentials'
 import { Diagnostics } from './diagnostics'
 import { deviceName, homeScreenFirst, isStandalone, takePairingToken } from './environment'
+import { browserPushEnvironment } from './push'
 import './styles.css'
 
 // Take the single-use pairing token out of the URL before anything else runs.
@@ -25,6 +26,8 @@ const connection = new HostConnection({
   diagnostics,
   // M1.9: an unpaired iPhone in Safari is guided to the Home Screen app first (it keeps its own pairing and settings).
   homeScreenFirst: homeScreenFirst(window.location.protocol, navigator.userAgent, navigator.maxTouchPoints, isStandalone(window)),
+  // M2.4: notifications, where this browser has them (the Home Screen app on an iPhone or iPad, over HTTPS).
+  pushEnvironment: browserPushEnvironment(isStandalone(window), navigator.userAgent, navigator.maxTouchPoints),
 })
 
 // iOS suspends background pages and may kill their sockets at any time. Disconnect deliberately

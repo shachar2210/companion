@@ -10,6 +10,55 @@ The source of every commit is otherwise the same. ZIPs built before that date na
 | 0.1.0-alpha.3 | `c684646` | `6831dcb` |
 | 0.1.0-alpha.4, first candidate (replaced, never shared) | `50e3aa2` | `a0fdf29` |
 
+## 0.1.0-alpha.7: Videos, Send to iPhone and notifications (release candidate, 2026-12-22)
+
+Videos to the PC, photos and files from the PC to the iPhone, and notifications on the iPhone when something waits.
+Designs and the owner's checklists: [photos.md](photos.md) (videos) and [send-to-iphone.md](send-to-iphone.md); the
+milestone: [M2.4 report](reports/m2.4-report.md).
+
+### New
+
+- **Videos to the PC:** Transfer › Photos › *Choose photos and videos* (or a drag from the Photos app) now takes
+  videos too: MOV and MP4, up to 8 GB each. The PC saves them as `Video 2026-12-22 091510.mov` beside the photos and
+  opens them like photos. The iPhone's screen stays on while a send is under way.
+- **Interrupted sends go on where they were:** when the connection drops (the app in the background, Wi-Fi), what
+  arrived waits on the PC for 15 minutes, and the iPhone goes on from there instead of starting over.
+- **Send to iPhone:** drag photos, videos or any file onto Companion's window, or right-click files in File Explorer ›
+  *Send to* › *iPhone (Companion)* (on Windows 11: *Show more options*; the entry is added from the Overview or
+  Settings › Send to your iPhone), or the tray's *Send to iPhone…*. They wait on the PC (up to 50, 256 MB each, 24 hours)
+  until Companion is open on the iPhone, then arrive in **Transfer › From PC**, which opens by itself: a thumbnail, the
+  name and *Save* (the share sheet: Save Image, Save Video, Save to Files, AirDrop…).
+- **Notifications:** on the iPhone, Settings › Notifications › *Turn on notifications* (the Home Screen app, iOS 16.4 or
+  later). When something waits on the PC and Companion isn't open, the iPhone shows *From <PC>: 2 photos are waiting.*;
+  a tap opens Companion and they arrive. *Send a test* tries it. On the PC, Settings › Send to your iPhone has the switch
+  (on by default) and says which iPhones have them on. Free, no Apple account; the PC needs to be online.
+- Console host: `--send <file>` (repeatable; the S key sends) and `--no-notifications`.
+
+### Security
+
+- All three need the same as the keyboard: HTTPS, a device paired over HTTPS, an allowed network. Over the
+  development transport none exists.
+- Videos are judged by their own bytes like photos; nothing partial ever has a real name (it is written to a hidden
+  temporary file, renamed when whole); an interrupted upload can be resumed only by the same iPhone.
+- Only the owner on the PC chooses what goes to the iPhone: no message lets a phone ask for a file. On the iPhone
+  nothing that arrives is opened as a page.
+- Notifications are encrypted for the one iPhone (Apple sees that one went, not what it says), name no file, go only to
+  known push services, and identify the PC with a placeholder contact, never the owner's e-mail address. Details:
+  [security.md](security.md#m24-videos-to-the-pc-files-to-the-iphone-notifications).
+
+### Not verified yet
+
+- Nothing of M2.4 has run on an iPhone yet: videos from the picker (and whether iOS compresses them first), resuming
+  after the app was in the background, Save to Photos from the share sheet, Explorer's Send to, and whether
+  notifications arrive (Apple's push service accepting the PC). The checklists are in
+  [photos.md](photos.md#videos-and-resuming-m24-to-try-on-the-iphone) and
+  [send-to-iphone.md](send-to-iphone.md#what-is-not-verified-yet-the-owners-iphone).
+
+### Changed
+
+- Settings › Photos is now *Photos and videos* in the Windows app, and the Overview has a *Send to your iPhone* card.
+- Tests: the single-instance test waits for a lock a crashed copy left (Windows frees it a moment later).
+
 ## 0.1.0-alpha.6: Photos to the PC (published 2026-12-22 from `a75d0e8`)
 
 Photos from the iPhone, saved on the PC and opened there. Design and the owner's checklist: [photos.md](photos.md); the

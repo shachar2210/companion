@@ -4,13 +4,20 @@ using System.Globalization;
 namespace Companion.Core.Photos;
 
 /// <summary>
-/// Photos from the phone (M2.3): the wire limits and codes. Keep in sync with the fixtures' <c>photos</c> section (the
-/// contract tests check it).
+/// Photos and videos from the phone (M2.3; videos and resuming M2.4): the wire limits and codes. Keep in sync with the
+/// fixtures' <c>photos</c> section (the contract tests check it).
 /// </summary>
 public static class PhotoProtocol
 {
     /// <summary>The largest photo the PC takes, in bytes (64 MiB: a 48-megapixel JPEG is about a third of that).</summary>
     public const int MaxPhotoBytes = 64 * 1024 * 1024;
+
+    /// <summary>
+    /// M2.4: the largest video the PC takes, in bytes (8 GiB: about 20 minutes of the iPhone's 4K HEVC at 30 fps). Also the
+    /// largest size an offer may name at all; a file whose bytes turn out to be a photo may still be only
+    /// <see cref="MaxPhotoBytes"/>.
+    /// </summary>
+    public const long MaxVideoBytes = 8L * 1024 * 1024 * 1024;
 
     /// <summary>A photo travels in binary WebSocket messages of 1 to this many bytes (the largest frame a session reads).</summary>
     public const int PartBytes = 32 * 1024;
@@ -28,6 +35,15 @@ public static class PhotoProtocol
     /// <summary>A photo whose next part (or the phone's next step) doesn't come for this long is abandoned.</summary>
     public static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(30);
 
+    /// <summary>
+    /// M2.4: how long the PC keeps what arrived of a photo or video whose session ended, so the same device can go on
+    /// from there in a new session (the app came back from the background, the Wi-Fi returned).
+    /// </summary>
+    public static readonly TimeSpan ResumeGrace = TimeSpan.FromMinutes(15);
+
+    /// <summary>M2.4: a resume key's length: 16 random bytes in base64url.</summary>
+    public const int ResumeKeyChars = 22;
+
     /// <summary>Why a photo wasn't saved (<c>photo.result</c>). Codes only: never a file name, a path or anything of the photo.</summary>
     public static class Errors
     {
@@ -40,10 +56,10 @@ public static class PhotoProtocol
         /// <summary>The owner turned Photos off on the PC (before, or while the photo arrived).</summary>
         public const string Disabled = "disabled";
 
-        /// <summary>Larger than <see cref="MaxPhotoBytes"/>.</summary>
+        /// <summary>Larger than <see cref="MaxVideoBytes"/>, or a photo larger than <see cref="MaxPhotoBytes"/>.</summary>
         public const string TooLarge = "too_large";
 
-        /// <summary>The bytes aren't a photo in one of the formats the PC keeps (judged by the content, never by a name).</summary>
+        /// <summary>The bytes aren't a photo or video in one of the formats the PC keeps (judged by the content, never by a name or type).</summary>
         public const string NotImage = "not_image";
 
         /// <summary>The drive of the owner's folder hasn't room for it.</summary>
@@ -76,102 +92,119 @@ public static class PhotoProtocol
     }
 }
 
-/// <summary>The photo formats the PC keeps, judged by the bytes themselves (wire names <c>jpeg</c>, <c>png</c>, <c>heic</c>, <c>gif</c>, <c>webp</c>).</summary>
-public enum ImageFormat
+/// <summary>
+/// The formats the PC keeps, judged by the bytes themselves: photos (wire names <c>jpeg</c>, <c>png</c>, <c>heic</c>,
+/// <c>gif</c>, <c>webp</c>) and, since M2.4, videos (<c>mov</c>, <c>mp4</c>).
+/// </summary>
+public enum MediaFormat
 {
     Jpeg,
     Png,
     Heic,
     Gif,
     WebP,
+    Mov,
+    Mp4,
 }
 
 /// <summary>
-/// Recognizes a photo by its first bytes (M2.3). The PC never trusts a name or a type the phone gives: a file is kept only
-/// when its own bytes are a JPEG, PNG, HEIC, GIF or WebP, and it gets that format's extension, so nothing a phone sends can
-/// become a program, a shortcut or a web page on the PC.
+/// Recognizes a photo or a video by its first bytes (M2.3, videos M2.4). The PC never trusts a name or a type the phone
+/// gives: a file is kept only when its own bytes are a JPEG, PNG, HEIC, GIF or WebP photo, or a QuickTime or MP4 video,
+/// and it gets that format's extension, so nothing a phone sends can become a program, a shortcut or a web page on the PC.
 /// </summary>
-public static class ImageFormats
+public static class MediaFormats
 {
     /// <summary>How many of the first bytes <see cref="Detect"/> needs to decide (fewer only when the whole file is shorter).</summary>
     public const int HeadBytes = 64;
 
     /// <summary>All formats, in the order of the fixtures' <c>photos.formats</c>.</summary>
-    public static IReadOnlyList<ImageFormat> All { get; } = [ImageFormat.Jpeg, ImageFormat.Png, ImageFormat.Heic, ImageFormat.Gif, ImageFormat.WebP];
+    public static IReadOnlyList<MediaFormat> All { get; } = [MediaFormat.Jpeg, MediaFormat.Png, MediaFormat.Heic, MediaFormat.Gif, MediaFormat.WebP, MediaFormat.Mov, MediaFormat.Mp4];
+
+    /// <summary>The video formats, in the order of the fixtures' <c>photos.videoFormats</c>.</summary>
+    public static IReadOnlyList<MediaFormat> Videos { get; } = [MediaFormat.Mov, MediaFormat.Mp4];
 
     // ISO base media (HEIF) brands that mean HEVC-coded images: Apple writes 'heic' (and 'mif1', 'heic' as compatible brands).
     private static readonly HashSet<string> HeicBrands = new(StringComparer.Ordinal) { "heic", "heix", "heim", "heis", "hevc", "hevx", "hevm", "hevs" };
 
-    /// <summary>The format of a file starting with <paramref name="head"/>, or null when it isn't a photo the PC keeps.</summary>
-    public static ImageFormat? Detect(ReadOnlySpan<byte> head)
+    // ISO base media major brands of MP4 video (ISO/IEC 14496-12 and -14, Apple's M4V). Not audio-only 'M4A ', not 3GPP,
+    // not AVIF or other image brands.
+    private static readonly HashSet<string> Mp4Brands = new(StringComparer.Ordinal) { "isom", "iso2", "iso3", "iso4", "iso5", "iso6", "mp41", "mp42", "avc1", "M4V ", "M4VH", "M4VP", "mmp4" };
+
+    public static bool IsVideo(MediaFormat format) => format is MediaFormat.Mov or MediaFormat.Mp4;
+
+    /// <summary>The largest file of this format the PC keeps.</summary>
+    public static long MaxBytes(MediaFormat format) => IsVideo(format) ? PhotoProtocol.MaxVideoBytes : PhotoProtocol.MaxPhotoBytes;
+
+    /// <summary>The format of a file starting with <paramref name="head"/>, or null when it isn't one the PC keeps.</summary>
+    public static MediaFormat? Detect(ReadOnlySpan<byte> head)
     {
         // JPEG: SOI (FF D8), then the first marker (FF and a marker code: APP0 for JFIF, APP1 for Exif, DQT, …).
         if (head.Length >= 4 && head[0] == 0xFF && head[1] == 0xD8 && head[2] == 0xFF && head[3] >= 0xC0 && head[3] != 0xFF)
         {
-            return ImageFormat.Jpeg;
+            return MediaFormat.Jpeg;
         }
 
         if (head.StartsWith((ReadOnlySpan<byte>)[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]))
         {
-            return ImageFormat.Png;
+            return MediaFormat.Png;
         }
 
         if (head.StartsWith("GIF87a"u8) || head.StartsWith("GIF89a"u8))
         {
-            return ImageFormat.Gif;
+            return MediaFormat.Gif;
         }
 
         // WebP: a RIFF container of form WEBP whose first chunk is an image (lossy, lossless or extended).
         if (head.Length >= 16 && head.StartsWith("RIFF"u8) && head[8..12].SequenceEqual("WEBP"u8)
             && (head[12..16].SequenceEqual("VP8 "u8) || head[12..16].SequenceEqual("VP8L"u8) || head[12..16].SequenceEqual("VP8X"u8)))
         {
-            return ImageFormat.WebP;
+            return MediaFormat.WebP;
         }
 
-        return IsHeic(head) ? ImageFormat.Heic : null;
+        return IsoMedia(head);
     }
 
     /// <summary>
-    /// HEIC: an ISO base media file whose first box is 'ftyp' with an HEVC image brand, as major brand or, for the generic
-    /// HEIF brands 'mif1' and 'msf1', among the compatible ones. Videos (QuickTime, MP4) and AVIF share the container but
-    /// not these brands.
+    /// The ISO base media formats: a file whose first box is 'ftyp'. HEIC when an HEVC image brand is the major brand or,
+    /// for the generic HEIF brands 'mif1' and 'msf1', among the compatible ones; a QuickTime movie for 'qt  ' (what an
+    /// iPhone records); MP4 for the MP4 video brands. AVIF, audio and 3GPP share the container but not these brands.
     /// </summary>
-    private static bool IsHeic(ReadOnlySpan<byte> head)
+    private static MediaFormat? IsoMedia(ReadOnlySpan<byte> head)
     {
         if (head.Length < 16 || !head[4..8].SequenceEqual("ftyp"u8))
         {
-            return false;
+            return null;
         }
 
         // A box holds its size, 'ftyp', the major brand and a minor version, then compatible brands of four bytes each.
         var size = BinaryPrimitives.ReadUInt32BigEndian(head);
         if (size < 16 || size % 4 != 0)
         {
-            return false;
+            return null;
         }
 
         var major = Brand(head[8..12]);
         if (HeicBrands.Contains(major))
         {
-            return true;
+            return MediaFormat.Heic;
         }
 
-        if (major is not ("mif1" or "msf1"))
+        if (major is "mif1" or "msf1")
         {
-            return false;
-        }
-
-        // The compatible brands within the box, as far as the first bytes go.
-        var end = (int)Math.Min(size, (uint)head.Length);
-        for (var offset = 16; offset + 4 <= end; offset += 4)
-        {
-            if (HeicBrands.Contains(Brand(head[offset..(offset + 4)])))
+            // The compatible brands within the box, as far as the first bytes go.
+            var end = (int)Math.Min(size, (uint)head.Length);
+            for (var offset = 16; offset + 4 <= end; offset += 4)
             {
-                return true;
+                if (HeicBrands.Contains(Brand(head[offset..(offset + 4)])))
+                {
+                    return MediaFormat.Heic;
+                }
             }
+
+            return null;
         }
 
-        return false;
+        return major == "qt  " ? MediaFormat.Mov : Mp4Brands.Contains(major) ? MediaFormat.Mp4 : null;
     }
 
     private static string Brand(ReadOnlySpan<byte> four) =>
@@ -183,24 +216,28 @@ public static class ImageFormats
             }
         });
 
-    public static string WireName(ImageFormat format) => format switch
+    public static string WireName(MediaFormat format) => format switch
     {
-        ImageFormat.Jpeg => "jpeg",
-        ImageFormat.Png => "png",
-        ImageFormat.Heic => "heic",
-        ImageFormat.Gif => "gif",
-        ImageFormat.WebP => "webp",
+        MediaFormat.Jpeg => "jpeg",
+        MediaFormat.Png => "png",
+        MediaFormat.Heic => "heic",
+        MediaFormat.Gif => "gif",
+        MediaFormat.WebP => "webp",
+        MediaFormat.Mov => "mov",
+        MediaFormat.Mp4 => "mp4",
         _ => throw new ArgumentOutOfRangeException(nameof(format)),
     };
 
-    /// <summary>The file extension the PC gives a photo of this format (Windows opens each with its photo app).</summary>
-    public static string Extension(ImageFormat format) => format switch
+    /// <summary>The file extension the PC gives a file of this format (Windows opens each with its photo or video app).</summary>
+    public static string Extension(MediaFormat format) => format switch
     {
-        ImageFormat.Jpeg => ".jpg",
-        ImageFormat.Png => ".png",
-        ImageFormat.Heic => ".heic",
-        ImageFormat.Gif => ".gif",
-        ImageFormat.WebP => ".webp",
+        MediaFormat.Jpeg => ".jpg",
+        MediaFormat.Png => ".png",
+        MediaFormat.Heic => ".heic",
+        MediaFormat.Gif => ".gif",
+        MediaFormat.WebP => ".webp",
+        MediaFormat.Mov => ".mov",
+        MediaFormat.Mp4 => ".mp4",
         _ => throw new ArgumentOutOfRangeException(nameof(format)),
     };
 }
@@ -290,20 +327,21 @@ public sealed class PhotoAccess(PhotoSettings settings)
 }
 
 /// <summary>
-/// The names the PC gives received photos: "Photo 2026-12-21 143205.jpg", the PC's local time when it arrived, then
-/// " (2)", " (3)" … when that name is taken. Chosen by the PC alone: nothing of the phone's goes into a path.
+/// The names the PC gives received photos and videos: "Photo 2026-12-21 143205.jpg" or "Video 2026-12-21 143205.mov",
+/// the PC's local time when it arrived, then " (2)", " (3)" … when that name is taken. Chosen by the PC alone: nothing of
+/// the phone's goes into a path.
 /// </summary>
 public static class PhotoFileNames
 {
     /// <summary>More names than this for the same second means something is wrong (the folder is full of them): give up.</summary>
     public const int MaxTries = 1000;
 
-    public static string Base(DateTimeOffset localTime) =>
-        "Photo " + localTime.ToString("yyyy-MM-dd HHmmss", CultureInfo.InvariantCulture);
+    public static string Base(DateTimeOffset localTime, bool video = false) =>
+        (video ? "Video " : "Photo ") + localTime.ToString("yyyy-MM-dd HHmmss", CultureInfo.InvariantCulture);
 
     /// <summary>The <paramref name="attempt"/>th candidate (0 is the plain name), with the format's extension.</summary>
-    public static string Candidate(DateTimeOffset localTime, ImageFormat format, int attempt) =>
-        Base(localTime) + (attempt == 0 ? string.Empty : $" ({(attempt + 1).ToString(CultureInfo.InvariantCulture)})") + ImageFormats.Extension(format);
+    public static string Candidate(DateTimeOffset localTime, MediaFormat format, int attempt) =>
+        Base(localTime, MediaFormats.IsVideo(format)) + (attempt == 0 ? string.Empty : $" ({(attempt + 1).ToString(CultureInfo.InvariantCulture)})") + MediaFormats.Extension(format);
 }
 
 /// <summary>

@@ -1,4 +1,4 @@
-# Security (M0 → M2.3)
+# Security (M0 → M2.4)
 
 > **Two transports.** With `--tls-cert`/`--tls-key` the host serves HTTPS/WSS with a publicly trusted
 > certificate ([s1-https.md](s1-https.md)). With `--insecure-dev-http` it serves the unencrypted
@@ -237,6 +237,77 @@ Options (to verify on the owner's iPhone, `photos.md`).
   phone could already type commands. Choose *Only save them* to keep anything from opening by itself.
 - **Disk use:** a paired phone can fill the folder up to 64 MiB short of a full drive, one photo at a time.
 - **Whoever holds your unlocked, paired phone** can put pictures on the PC and open them, as they could use its keyboard.
+
+## M2.4: videos to the PC, files to the iPhone, notifications
+
+Reviewed for the M2.4 branch (2026-12-22). Three additions, each behind the same gate as the keyboard (HTTPS, a device
+paired over HTTPS, an allowed network); none exists over the development transport.
+
+**Videos and resuming (to the PC).**
+
+- **Still judged by the bytes:** a video is a QuickTime or MP4 file (an ISO `ftyp` box with a brand of the fixtures'
+  list, `MediaFormats`); M4A, 3GP, AVIF and anything else are refused (`not_image`). It is saved as
+  `Video <date> <time>.mov|.mp4`: the extension still always names a media format the PC detected.
+- **Written as it arrives, never under a real name until whole.** A hidden temporary file in the owner's folder
+  (`.companion-<32 hex>.tmp`, created new: never an existing file), renamed only once every byte arrived and its
+  first bytes were a photo or a video. A refusal, a cancel, the switch and a stall delete it.
+- **Resuming is the same device's only.** An interrupted upload is kept for 15 minutes under a random 128-bit key
+  (`photo.accept {key}`), tied to the device id that sent it: another device presenting the key starts over, and the
+  key never appears in a log (`PhotoOfferMessage.ToString` redacts it). A session closed because the phone broke the
+  protocol, flooded it, asked for a refused feature or was revoked keeps nothing. Expired, and on Companion's stop, the
+  temporary file is deleted; a crash's leftovers are deleted the next time something arrives in that folder, once a day
+  old, and only files with exactly Companion's temporary name.
+- **Bounded:** 8 GiB a video, 64 MiB a photo (judged once its first bytes show which it is), one upload at a time per
+  session, 64 MiB that must stay free on the drive, at most 8 parts (256 KB) ahead of the disk.
+
+**Files to the iPhone.**
+
+- **Only what the owner chose on the PC goes.** The protocol has no message that asks for a file or names a path; a
+  phone can only accept, decline or acknowledge what the PC offers it. The owner chooses with a drop on Companion's
+  window, Explorer's Send to, or a file dialog; the outbox lives in memory and holds paths only.
+- **What the phone learns:** the file's name (never its folder), a kind and a type from its extension, its size, and
+  its bytes. It goes only to the session in control, of a device with the `files` feature.
+- **Read when it goes, checked first:** opened for reading only, sharing with other apps; a file whose size changed
+  since it was chosen is not sent (`changed`). Folders and links Windows can't read are refused when added.
+- **The Send to entry** is a shortcut in the owner's own SendTo folder, written only by the owner's tick (never by a
+  test copy), pointing at the running `Companion.exe` with `--send-to-iphone`; a second launch hands its paths to the
+  running one over a named pipe only the same Windows user in the same session can open (`CurrentUserOnly`), and only
+  full paths are taken.
+- **On the iPhone, nothing runs.** What arrives stays in the page's memory as Blobs; only pictures and videos are drawn
+  (as `<img>` and a muted `<video>` under `media-src 'self' blob:`), and only types on an allowlist keep their type.
+  HTML, SVG, XML, scripts and unknown types are kept as `application/octet-stream`, so the share sheet and a download
+  treat them as files, never pages. Names are shown as text (`dir="auto"`), never as markup, and names with path,
+  control or bidi characters are refused by the protocol.
+
+**Notifications.**
+
+- **The PC posts only to known push services:** https, port 443, no user information, hosts `*.push.apple.com`,
+  `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `*.notify.windows.com` (`PushEndpoints.IsAllowed`). So
+  a phone can't use the PC to reach the LAN, the PC itself or any other address (no SSRF), and redirects are not
+  followed. A subscription's key must be a valid P-256 point and its auth secret 16 bytes.
+- **What a notification says:** the PC's name and counts ("2 photos are waiting"), never a file name, path or content,
+  and it is encrypted for that one subscription (RFC 8291; checked against the RFC's own example byte for byte).
+  Apple's push service sees that a notification went to a device, when, and its size: not what it says.
+- **The PC's identity:** a VAPID key pair (P-256) made on first use, kept DPAPI-encrypted in `push.dpapi` with the
+  subscriptions (per state folder). The JWT names a placeholder contact (`mailto:companion@example.com`): Companion
+  never sends the owner's e-mail address to a push service.
+- **Who gets them:** only trusted devices that subscribed themselves; forgetting a device forgets its subscription, and
+  one Apple reports gone (404, 410) is dropped. The owner's switch on the PC turns them off; the phone's *Turn off*
+  unsubscribes there too. *Send a test* is limited to one every 30 seconds.
+- **The service worker** shows every push it gets as a notification (Safari takes the permission away from a page whose
+  pushes show nothing), takes only plain text from the payload, and a tap only focuses or opens Companion's own page.
+
+**Residual risks:**
+
+- **A paired phone can fill the owner's folder** with videos, up to 64 MiB short of a full drive, one at a time; and a
+  hidden temporary file may stay up to 15 minutes (a day after a crash) until it is cleaned.
+- **Files sent to the iPhone are the owner's choice:** anything sent there can be saved, shared or AirDropped from the
+  iPhone by whoever holds it unlocked.
+- **Notifications go through Apple** (or another push service, for other browsers): their timing and sizes are visible
+  to it, and they need the PC to be online. A stolen `push.dpapi` (with this Windows user's keys) would let someone send
+  notifications to the subscribed iPhones, not read anything.
+- **Video players and image viewers** on the PC (Media Player, Photos) open what the paired phone sent, like photos in
+  M2.3; *Only save them* keeps anything from opening by itself.
 
 ## M0 notes
 

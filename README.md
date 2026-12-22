@@ -2,9 +2,9 @@
 
 Turn your iPhone into a touchpad and keyboard for your Windows PC, over your own Wi-Fi. There is no phone app to
 install and no cloud service in between: the iPhone opens Companion in Safari, or from its Home Screen, and talks
-straight to the PC on your home network.
+straight to the PC on your home network. (Only notifications, if you turn them on, go through Apple's push service.)
 
-> **Status: early Alpha (0.1.0-alpha.6).** It works day to day on the developer's PC, iPhone and iPad. It has not yet
+> **Status: early Alpha (0.1.0-alpha.7).** It works day to day on the developer's PC, iPhone and iPad. It has not yet
 > been set up on a second PC. Expect rough edges; [known limits](#known-limits) and the
 > [release notes](docs/release-notes.md) say what has and hasn't been verified.
 
@@ -29,9 +29,15 @@ emulation), not from an iPhone.*
   (Esc, Tab, arrows, F-keys), shortcuts, and Ctrl, Alt, Shift or Win for the next key.
 - **Text transfer, both ways:** Get from PC, Copy to PC, Paste on PC, Type on PC. Only when you tap: nothing watches
   the clipboard.
-- **Photos to the PC:** choose photos on the iPhone (Transfer › Photos), or drag them from the Photos app onto
+- **Photos and videos to the PC:** choose them on the iPhone (Transfer › Photos), or drag them from the Photos app onto
   Companion: the PC saves them in Pictures › Companion and opens them (several: their folder, selected), or only saves
-  them, as you choose on the PC. JPEG, PNG, HEIC, GIF and WebP, checked by their content.
+  them, as you choose on the PC. JPEG, PNG, HEIC, GIF, WebP, MOV and MP4, checked by their content; videos up to 8 GB,
+  and an interrupted send goes on where it was.
+- **Send to iPhone:** drag files onto Companion's window, or right-click them in File Explorer › Send to › iPhone
+  (Companion). They wait on the PC until Companion is open on the iPhone, then show in Transfer › From PC: tap Save to
+  keep them (Save Image, Save Video, Save to Files, AirDrop…).
+- **Notifications (if you turn them on, in the Home Screen app):** the iPhone tells you when something from the PC is
+  waiting; a tap opens Companion and it arrives.
 - **Actions for the app in front:** the phone shows shortcuts for VS Code, Chrome or Ableton Live when that app is in
   front on the PC, and you can customize them.
 - **Screen Preview (off until you turn it on, on the PC):** see the PC's screen on the phone as sharp pictures, Auto
@@ -53,11 +59,12 @@ emulation), not from an iPhone.*
 iPhone (Safari or the Home Screen app)
         │  HTTPS page + one secure WebSocket, on your Wi-Fi only
         ▼                                         ▲ Screen Preview: pictures (JPEG) or Live (H.264)
-Companion.exe on the PC  ──►  Windows mouse, keyboard and clipboard; photos into Pictures › Companion
+Companion.exe on the PC  ──►  Windows mouse, keyboard and clipboard; photos and videos into Pictures › Companion
 ```
 
 - **The PC serves the phone app itself,** on your home network. Nothing is relayed through the internet, and no port
-  is opened on your router.
+  is opened on your router. The one exception is notifications, if you turn them on: the PC posts each one, encrypted
+  for your iPhone and naming no file, to Apple's push service, which delivers it.
 - **Every phone is approved on the PC** before it can do anything, and can be removed there at any time.
 - **The connection is always HTTPS.** Safari only allows the keyboard, the clipboard, the camera and a Home Screen
   app on a secure page, so Companion needs a certificate the iPhone trusts. There are two ways to get one.
@@ -132,7 +139,10 @@ More: [getting started](docs/getting-started.md#troubleshooting) ·
 - **Screen Preview is off until you turn it on** in the Windows app, and works only over HTTPS, only on a phone you
   approved, never while the PC is locked. The PC shows who is viewing; turning it off stops everything at once. Pictures
   and video are never saved or logged; clicks from the picture are checked on the PC.
-- **No telemetry and no update checks.** The internet is used only by Trusted HTTPS, for dynv6 and Let's Encrypt.
+- **Files go to the iPhone only when you send them** from the PC: the iPhone can't ask for anything. What arrives there
+  stays in Companion's memory until you save it.
+- **No telemetry and no update checks.** The internet is used only by Trusted HTTPS, for dynv6 and Let's Encrypt, and
+  by notifications if you turn them on (Apple's push service; Apple sees that one went, not what it says).
 
 More: [SECURITY.md](SECURITY.md) · [threat model](docs/security.md).
 
@@ -145,6 +155,9 @@ More: [SECURITY.md](SECURITY.md) · [threat model](docs/security.md).
   expired one haven't been tried on a real device.
 - **Trusted HTTPS needs a dynv6 account,** and dynv6 may delete accounts it considers inactive. Some routers block
   its kind of address.
+- **Send to iPhone:** up to 256 MB a file; Companion must be open on the iPhone to receive (a notification can tell
+  you), and it keeps what arrived in memory until you save it. On Windows 11, Send to is under *Show more options*.
+- **Notifications** need the Home Screen app on iOS 16.4 or later, and the PC online. Not yet tried on an iPhone.
 - **Live video uses the PC's CPU:** Windows' own software encoder (hardware encoding is off: it failed on the developer's
   PC). A still desktop costs almost nothing; full-screen video about a core at 1080p, half that at 720p. One display at
   a time; Windows "N" editions need the Media Feature Pack. Live needs the PC's display on for its full frame rate.

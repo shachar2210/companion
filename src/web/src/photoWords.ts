@@ -1,4 +1,5 @@
-// M2.3: the owner's words for photos on their way to the PC (components/PhotosPanel). Codes in, sentences out.
+// M2.3 (videos M2.4): the owner's words for photos and videos on their way to the PC (components/PhotosPanel). Codes in,
+// sentences out.
 
 import { PHOTO_MAX_BATCH } from './protocol'
 import type { PhotoItem, PhotoSnapshot } from './photos'
@@ -8,14 +9,14 @@ export function photosBlocked(photos: PhotoSnapshot): string | null {
   if (!photos.connected) return null
   if (!photos.secure) return 'Photos need the secure HTTPS connection. This development connection is unencrypted, so the PC refuses them.'
   if (!photos.available) return 'Your PC doesn’t take photos on this connection. Update Companion on the PC.'
-  if (photos.enabled === false) return 'Photos are turned off on your PC. Turn them on in Companion on the PC: Settings › Photos.'
+  if (photos.enabled === false) return 'Photos are turned off on your PC. Turn them on in Companion on the PC: Settings › Photos and videos.'
   return null
 }
 
-/** The line once a send is over, and its tone. */
-export function doneWords(saved: number, shown: string | null, cancelled: boolean): [string, 'ok' | 'warn' | 'bad'] {
+/** The line once a send is over, and its tone. `videos`: how many of the saved ones are videos (M2.4). */
+export function doneWords(saved: number, shown: string | null, cancelled: boolean, videos = 0): [string, 'ok' | 'warn' | 'bad'] {
   if (saved === 0) return [cancelled ? 'Cancelled. Nothing was saved on your PC.' : 'Nothing was saved on your PC.', cancelled ? 'warn' : 'bad']
-  const what = saved === 1 ? 'The photo is' : `${saved} photos are`
+  const what = saved === 1 ? (videos === 1 ? 'The video is' : 'The photo is') : `${savedWords(saved - videos, videos)} are`
   const prefix = cancelled ? 'Cancelled. ' : ''
   switch (shown) {
     case 'opened':
@@ -25,6 +26,13 @@ export function doneWords(saved: number, shown: string | null, cancelled: boolea
     default:
       return [`${prefix}${what} saved on your PC.`, 'ok']
   }
+}
+
+/** "3 photos", "2 videos", "2 photos and a video". */
+function savedWords(photos: number, videos: number): string {
+  const parts = [photos === 0 ? null : photos === 1 ? 'a photo' : `${photos} photos`, videos === 0 ? null : videos === 1 ? 'a video' : `${videos} videos`].filter((p): p is string => p !== null)
+  const text = parts.join(' and ')
+  return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
 /** The first problem in words, and how many more there are. */
@@ -37,15 +45,17 @@ export function problemWords(item: PhotoItem, items: readonly PhotoItem[]): stri
 export function errorWords(error: string | undefined): string {
   switch (error) {
     case 'not_photo':
-      return 'Only photos can be sent: videos and other files stay on this iPhone.'
+      return 'Only photos and videos can be sent: other files stay on this iPhone.'
     case 'empty':
       return 'An empty file was skipped.'
     case 'too_large':
-      return 'Too large: a photo can be up to 64 MB.'
+      return 'Too large: a photo can be up to 64 MB, a video up to 8 GB.'
+    case 'videos_unsupported':
+      return 'Your PC takes photos only. Update Companion on the PC to send videos.'
     case 'limit':
       return `Up to ${PHOTO_MAX_BATCH} photos at a time: send the rest in another go.`
     case 'not_image':
-      return 'Your PC takes JPEG, PNG, HEIC, GIF and WebP photos; that one is none of them.'
+      return 'Your PC takes JPEG, PNG, HEIC, GIF and WebP photos and MOV and MP4 videos; that one is none of them.'
     case 'disabled':
       return 'Photos are turned off on your PC (Settings › Photos).'
     case 'not_available':
@@ -55,7 +65,7 @@ export function errorWords(error: string | undefined): string {
     case 'write_failed':
       return 'Your PC couldn’t save it in its photos folder. Check the folder in Settings › Photos on the PC.'
     case 'unreadable':
-      return 'This iPhone couldn’t read the photo. If it’s in iCloud, open it in Photos first.'
+      return 'This iPhone couldn’t read it. If it’s in iCloud, open it in Photos first.'
     case 'disconnected':
       return 'The connection to your PC dropped before it was sent.'
     case 'unconfirmed':

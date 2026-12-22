@@ -2,7 +2,10 @@ using Companion.Core.RateLimiting;
 
 namespace Companion.Core.Protocol;
 
-/// <summary>Optional capabilities a session may be granted. Wire names: <c>keyboard</c>, <c>clipboard</c>, <c>context</c>, <c>screen</c>, <c>photos</c>.</summary>
+/// <summary>
+/// Optional capabilities a session may be granted. Wire names: <c>keyboard</c>, <c>clipboard</c>, <c>context</c>,
+/// <c>screen</c>, <c>photos</c>, <c>files</c>, <c>notifications</c>.
+/// </summary>
 public enum Feature
 {
     Keyboard,
@@ -24,8 +27,21 @@ public enum Feature
     /// <summary>
     /// M2.3: photos from the phone, saved on the PC. Offered only by hosts that keep received photos; on top of the
     /// feature, the owner's switch on the PC (<see cref="Companion.Core.Photos.PhotoAccess"/>) decides every photo.
+    /// Videos too, since M2.4.
     /// </summary>
     Photos,
+
+    /// <summary>
+    /// M2.4: things the owner sends from the PC to the phone. Offered only by hosts with a place to send from; the phone
+    /// can only accept, decline and acknowledge what the PC offers, never ask for anything.
+    /// </summary>
+    Files,
+
+    /// <summary>
+    /// M2.4: Web Push, so the phone hears when something waits for it while Companion isn't open. Offered only by hosts
+    /// that can send it.
+    /// </summary>
+    Notifications,
 }
 
 /// <summary>
@@ -52,6 +68,12 @@ public enum MessageBudget
     /// the size the PC accepted, and acknowledged one by one.
     /// </summary>
     Photo,
+
+    /// <summary>
+    /// M2.4: the phone's answers to things the PC sends it (accept, decline, one acknowledgement per 256 KB chunk). Push
+    /// subscriptions draw from <see cref="Control"/>: they come once per session at most.
+    /// </summary>
+    File,
 }
 
 /// <summary>How the host treats one client message type.</summary>
@@ -90,6 +112,12 @@ public sealed record RateBudgets(BudgetSpec Motion, BudgetSpec Control, BudgetSp
     /// the previous one's answer: a whole send fits the burst, and small photos on a fast network stay well inside the rate.
     /// </summary>
     public BudgetSpec Photo { get; init; } = new(64, 32);
+
+    /// <summary>
+    /// M2.4: one <c>file.ack</c> per 256 KB chunk the PC sends: 100 a second at 25 MB/s on a fast Wi-Fi; the rate leaves
+    /// room for twice that, and the burst for a whole 1 MB window and the answers around it.
+    /// </summary>
+    public BudgetSpec File { get; init; } = new(256, 256);
 }
 
 /// <summary>
@@ -107,6 +135,9 @@ public static class MessagePolicy
     private static readonly MessageRule ScreenRequest = new(MessageBudget.Screen, ProtocolConstants.DefaultMessageBytes, Feature.Screen);
     private static readonly MessageRule LiveAck = new(MessageBudget.Live, ProtocolConstants.DefaultMessageBytes, Feature.Screen);
     private static readonly MessageRule PhotoRequest = new(MessageBudget.Photo, ProtocolConstants.DefaultMessageBytes, Feature.Photos);
+    private static readonly MessageRule FileAnswer = new(MessageBudget.File, ProtocolConstants.DefaultMessageBytes, Feature.Files);
+    private static readonly MessageRule PushSubscription = new(MessageBudget.Control, 2048, Feature.Notifications);
+    private static readonly MessageRule PushRequest = new(MessageBudget.Control, ProtocolConstants.DefaultMessageBytes, Feature.Notifications);
 
     /// <summary>Rules by wire type name.</summary>
     public static IReadOnlyDictionary<string, MessageRule> ByType { get; } = new Dictionary<string, MessageRule>(StringComparer.Ordinal)
@@ -139,6 +170,12 @@ public static class MessagePolicy
         ["photo.offer"] = PhotoRequest,
         ["photo.cancel"] = PhotoRequest,
         ["photo.end"] = PhotoRequest,
+        ["file.accept"] = FileAnswer,
+        ["file.decline"] = FileAnswer,
+        ["file.ack"] = FileAnswer,
+        ["push.subscribe"] = PushSubscription,
+        ["push.unsubscribe"] = PushRequest,
+        ["push.test"] = PushRequest,
     };
 
     public static string TypeOf(ClientMessage message) => message switch
@@ -171,6 +208,12 @@ public static class MessagePolicy
         PhotoOfferMessage => "photo.offer",
         PhotoCancelMessage => "photo.cancel",
         PhotoEndMessage => "photo.end",
+        FileAcceptMessage => "file.accept",
+        FileDeclineMessage => "file.decline",
+        FileAckMessage => "file.ack",
+        PushSubscribeMessage => "push.subscribe",
+        PushUnsubscribeMessage => "push.unsubscribe",
+        PushTestMessage => "push.test",
         _ => throw new ArgumentOutOfRangeException(nameof(message), message.GetType().Name, "No rule for this message type."),
     };
 
@@ -213,6 +256,7 @@ public sealed class MessageGate(RateBudgets budgets, TimeProvider time)
     private readonly TokenBucket _screen = Bucket(budgets.Screen, time);
     private readonly TokenBucket _live = Bucket(budgets.Live, time);
     private readonly TokenBucket _photo = Bucket(budgets.Photo, time);
+    private readonly TokenBucket _file = Bucket(budgets.File, time);
 
     public Admission Admit(ClientMessage message, int sizeBytes, IReadOnlySet<Feature> granted)
     {
@@ -245,6 +289,7 @@ public sealed class MessageGate(RateBudgets budgets, TimeProvider time)
             MessageBudget.Screen => _screen,
             MessageBudget.Live => _live,
             MessageBudget.Photo => _photo,
+            MessageBudget.File => _file,
             _ => _transfer,
         };
         if (bucket.TryTake())

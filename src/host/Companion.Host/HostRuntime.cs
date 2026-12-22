@@ -79,6 +79,18 @@ internal sealed record HostRuntimeOptions
     /// </summary>
     public PhotoAccess? Photos { get; init; }
 
+    /// <summary>
+    /// M2.4: what the owner sends to the phone. The desktop app keeps one for its lifetime (a host restart keeps what
+    /// waits); the console host's gets the <c>--send</c> files when S is pressed. Null: nothing is sent. HTTPS only.
+    /// </summary>
+    public Outbox? Outbox { get; init; }
+
+    /// <summary>M2.4: notifications (Web Push) to phones that turned them on (HTTPS only; <c>--no-notifications</c> turns them off).</summary>
+    public bool Notifications { get; init; } = true;
+
+    /// <summary>M2.4, console host: the files <c>--send</c> names, queued when S is pressed.</summary>
+    public IReadOnlyList<string> SendFiles { get; init; } = [];
+
     public bool UsesTls => CertificatePath is not null || Managed is not null || Local is not null;
 
     public static HostRuntimeOptions From(HostCommandLine commandLine) => new()
@@ -97,6 +109,9 @@ internal sealed record HostRuntimeOptions
         Local = commandLine.LocalHttps ? new LocalHttpsOptions(LocalHttpsOptions.DefaultDirectory(commandLine.ResolvedStateDirectory)) : null,
         ScreenAccess = new ScreenAccess(commandLine.ScreenPreview),
         Photos = commandLine.NoPhotos ? null : new PhotoAccess(new PhotoSettings(true, commandLine.ResolvedPhotosDirectory, PhotoAfterReceive.Open)),
+        Outbox = new Outbox(),
+        Notifications = !commandLine.NoNotifications,
+        SendFiles = commandLine.SendFiles ?? [],
     };
 }
 
@@ -140,6 +155,12 @@ internal sealed record HostPlatform
 
     /// <summary>M2.3: how received photos are shown. Null: Windows' shell, or the dry run's stand-in (tests: a fake).</summary>
     public Func<IPhotoShell>? PhotoShell { get; init; }
+
+    /// <summary>M2.4: where the push identity and subscriptions are kept (tests: memory; never the owner's store).</summary>
+    public Func<string, Companion.Core.Notifications.IPushStore> PushStore { get; init; } = dir => new DpapiPushStore(dir);
+
+    /// <summary>M2.4: how notifications reach push services. Null: HTTPS, or the dry run's stand-in (tests: a fake; never a real service).</summary>
+    public Func<IPushTransport>? PushTransport { get; init; }
 
     public Action<ILoggingBuilder>? ConfigureLogging { get; init; }
 
@@ -349,6 +370,9 @@ internal sealed class HostRuntime : IAsyncDisposable
     /// <summary>M2.3: a phone's send of photos ended (counts and what was shown, never names or contents). Any thread.</summary>
     public event Action<PhotoBatchReport>? PhotosReceived;
 
+    /// <summary>M2.4: things the owner sent reached the phone (or couldn't): counts, never names.</summary>
+    public event Action<SendReport>? SentToPhone;
+
     /// <summary>Text or keys are about to be injected into the focused window, which may be the console.</summary>
     public event Action? TextInjecting;
 
@@ -528,6 +552,18 @@ internal sealed class HostRuntime : IAsyncDisposable
             photoShell = _platform.PhotoShell?.Invoke() ?? (_options.DryRun ? new DryRunPhotoShell(text => Raise(NoticeLevel.Info, text)) : new ShellPhotoViewer());
         }
 
+        // M2.4: sending to the phone and notifications, HTTPS only like every feature. The dry run never reaches a real push
+        // service: it says what it would send.
+        var outbox = _tls is not null ? _options.Outbox : null;
+        Companion.Core.Notifications.IPushStore? pushStore = null;
+        IPushTransport? pushTransport = null;
+        if (_tls is not null && _options.Notifications)
+        {
+            pushStore = _platform.PushStore(_options.StateDirectory);
+            pushTransport = _platform.PushTransport?.Invoke()
+                ?? (_options.DryRun ? new DryRunPushTransport(text => Raise(NoticeLevel.Info, text)) : new HttpPushTransport(Own(HttpPushTransport.CreateClient())));
+        }
+
         var options = new CompanionServerOptions
         {
             Endpoint = endpoint.IsLoopback ? endpoint : _platform.Listen?.Invoke(endpoint) ?? endpoint,
@@ -544,6 +580,9 @@ internal sealed class HostRuntime : IAsyncDisposable
             ScreenAccess = _options.ScreenAccess,
             Photos = photos,
             PhotoShell = photoShell,
+            Outbox = outbox,
+            PushStore = pushStore,
+            PushTransport = pushTransport,
         };
 
         var server = CompanionServer.Create(options, input, configureLogging: _platform.ConfigureLogging);
@@ -1069,6 +1108,24 @@ internal sealed class HostRuntime : IAsyncDisposable
                 PhotosReceived?.Invoke(report);
             };
         }
+
+        if (server.Send is { } send)
+        {
+            send.Finished += report =>
+            {
+                Raise(report.Delivered > 0 ? NoticeLevel.Success : NoticeLevel.Warning, SendWords.Describe(report));
+                SentToPhone?.Invoke(report);
+            };
+        }
+
+        if (server.Push is { } push)
+        {
+            push.Reported += report => Raise(report.Outcome == PushOutcome.Sent ? NoticeLevel.Info : NoticeLevel.Warning, PushWords.Describe(report));
+            if (push.LoadProblem is { } problem)
+            {
+                Raise(NoticeLevel.Warning, $"Notifications: the stored push key couldn't be used ({problem}); phones that had notifications on turn them on again.");
+            }
+        }
     }
 
     private DnsSyncReport? _dnsFirst;
@@ -1200,6 +1257,18 @@ internal sealed class HostRuntime : IAsyncDisposable
             ? _tls is null ? "Photos      off: photos from phones need HTTPS (--tls-cert)" : "Photos      off (--no-photos)"
             : $"Photos      from paired phones, only when the phone sends them; saved in {server.Photos.Access.Settings.Folder}")];
 
+        notes = [.. notes, new(false, _tls is null || server.Send is null
+            ? "Send        off: sending to the phone needs HTTPS (--tls-cert)"
+            : _options.SendFiles.Count > 0
+                ? $"Send        press S to send {_options.SendFiles.Count} file(s) (--send) to the phone; they wait until Companion is open on it"
+                : "Send        to the phone only what you choose here (--send <file>, then S); nothing is ever sent on a phone's request")];
+
+        notes = [.. notes, new(false, server.Push is null
+            ? _tls is null ? "Notify      off: notifications need HTTPS (--tls-cert)" : "Notify      off (--no-notifications)"
+            : _options.DryRun
+                ? "Notify      dry run: notifications are written here, never sent to a push service"
+                : "Notify      phones that turned notifications on hear when something waits for them (Web Push, encrypted; counts only, never names)")];
+
         notes = [.. notes, new(false, _tls is null
             ? "Profiles    off: the phone's action row needs HTTPS (--tls-cert)"
             : _options.DryRun
@@ -1298,6 +1367,22 @@ internal sealed class HostRuntime : IAsyncDisposable
     // ---- Trusted devices
 
     public IReadOnlyList<TrustedDevice> ListDevices() => _server?.Devices.List() ?? [];
+
+    /// <summary>M2.4, console host: queues the <c>--send</c> files for the phone; null when this host sends nothing (no HTTPS).</summary>
+    public OutboxAddResult? QueueSendFiles() =>
+        _server?.Send is { } send && _options.SendFiles.Count > 0 ? send.Outbox.Add(_options.SendFiles) : null;
+
+    /// <summary>M2.4: whether the phone is connected and taking what is sent (for the owner's words).</summary>
+    public bool PhoneTakesFiles => _server?.Sessions.Active is not null && _server.Send is not null;
+
+    /// <summary>M2.4: notifications can go from this host now.</summary>
+    public bool CanNotify => _server?.Push is not null;
+
+    /// <summary>M2.4: the names of the paired devices with notifications on.</summary>
+    public IReadOnlyList<string> NotifiedDevices =>
+        _server is { Push: { } push } server
+            ? [.. push.SubscribedDevices.Select(id => server.Devices.List().FirstOrDefault(d => d.DeviceId == id)?.Name).OfType<string>()]
+            : [];
 
     public string? ActiveDeviceId => _server?.Sessions.Active?.Device?.DeviceId;
 

@@ -2,9 +2,10 @@ import { useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { HostConnection } from '../connection'
 import { MAX_TYPE_CHARS, type TransferDelivery } from '../protocol'
 import { httpUrl, utf8Length, type Incoming, type Outgoing, type TransferSnapshot } from '../transfer'
+import { FromPcFiles } from './FromPcFiles'
 import { PhotosPanel } from './PhotosPanel'
 
-/** The Transfer panel's tabs: text from the PC, text to it, and photos to it (M2.3). */
+/** The Transfer panel's tabs: from the PC (text, and M2.4 what the PC sends), text to it, and photos and videos to it (M2.3). */
 export type TransferTab = 'from-pc' | 'to-pc' | 'photos'
 
 interface TransferSheetProps {
@@ -51,6 +52,7 @@ export function TransferSheet({ connection, tab, onTabChange, draft, onDraftChan
         <PhotosPanel connection={connection} />
       ) : (
         <>
+          {tab === 'from-pc' && <FromPcFiles connection={connection} />}
           <Availability transfers={transfers} />
           {tab === 'from-pc' ? (
             <FromPc connection={connection} transfers={transfers} />
@@ -62,7 +64,9 @@ export function TransferSheet({ connection, tab, onTabChange, draft, onDraftChan
       <p className="transfer-note">
         {tab === 'photos'
           ? 'Sent only when you choose or drop them. Nothing is kept on this iPhone.'
-          : 'Sent only when you tap. Nothing is kept on this iPhone or in Windows clipboard history.'}
+          : tab === 'from-pc'
+            ? 'Files come only when you send them from the PC; text only when you tap. They stay in memory until you save or clear them.'
+            : 'Sent only when you tap. Nothing is kept on this iPhone or in Windows clipboard history.'}
       </p>
     </section>
   )
@@ -163,7 +167,10 @@ function FromPc({ connection, transfers }: { connection: HostConnection; transfe
           )}
         </>
       ) : (
-        <p className="transfer-placeholder">Copy text on the PC, then tap Get from PC: it shows here, ready to copy to this iPhone.</p>
+        <p className="transfer-placeholder">
+          Copy text on the PC, then tap Get from PC: it shows here, ready to copy to this iPhone. Photos and files you send from the PC (drag them onto
+          Companion there) show here too.
+        </p>
       )}
     </div>
   )
