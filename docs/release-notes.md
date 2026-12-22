@@ -10,7 +10,7 @@ The source of every commit is otherwise the same. ZIPs built before that date na
 | 0.1.0-alpha.3 | `c684646` | `6831dcb` |
 | 0.1.0-alpha.4, first candidate (replaced, never shared) | `50e3aa2` | `a0fdf29` |
 
-## 0.1.0-alpha.7: Videos, Send to iPhone and notifications (release candidate, 2026-12-22)
+## 0.1.0-alpha.7: Videos, Send to iPhone and notifications (published 2026-12-22 from `a109b4f`)
 
 Videos to the PC, photos and files from the PC to the iPhone, and notifications on the iPhone when something waits.
 Designs and the owner's checklists: [photos.md](photos.md) (videos) and [send-to-iphone.md](send-to-iphone.md); the
