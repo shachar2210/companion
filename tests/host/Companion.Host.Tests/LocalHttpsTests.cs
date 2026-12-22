@@ -632,10 +632,18 @@ public sealed class CertificateDownloadTests
     {
         await using var download = await StartAsync();
         var downloaded = 0;
-        download.Downloaded += () => Interlocked.Increment(ref downloaded);
+        var announced = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        download.Downloaded += () =>
+        {
+            Interlocked.Increment(ref downloaded);
+            announced.TrySetResult();
+        };
         using var http = new HttpClient();
 
         using var response = await http.GetAsync(download.Link, TestContext.Current.CancellationToken);
+        // The server counts and announces a download once the body went out, so the client may have it a moment earlier
+        // (CI, 2026-12-22: counted, not yet announced).
+        await announced.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("application/x-x509-ca-cert", response.Content.Headers.ContentType!.MediaType);
