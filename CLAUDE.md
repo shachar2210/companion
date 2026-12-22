@@ -372,8 +372,8 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   certificate files and token, and show Start with Windows as unavailable; they never write or delete the Run entry.
   Each `--state-dir` is its own single instance (`SingleInstance.NameFor`, M2.0), so a second test copy or a
   verification run never wakes or blocks one that is running; options without `--state-dir` share one name.
-- Release (M1.7, M2.0): the version is `<Version>` in `Directory.Build.props` (0.1.0-alpha.6: the M2.3 release
-  candidate, photos to the PC; 0.1.0-alpha.5: the M2.2 release candidate, Screen Preview and Live; 0.1.0-alpha.4, published 2026-11-15 from `f9c8881`, the M2.0 one; 0.1.0-alpha.3 is packaged from `6831dcb`, whose ZIP names its id from before the history rewrite, 0.1.0-alpha.2 is the earlier private Alpha's ZIP;
+- Release (M1.7, M2.0): the version is `<Version>` in `Directory.Build.props` (0.1.0-alpha.6, published 2026-12-22 from
+  `a75d0e8`, the M2.3 one, photos to the PC; 0.1.0-alpha.5, published 2026-11-23 from `e44d1a0`, the M2.2 one, Screen Preview and Live; 0.1.0-alpha.4, published 2026-11-15 from `f9c8881`, the M2.0 one; 0.1.0-alpha.3 is packaged from `6831dcb`, whose ZIP names its id from before the history rewrite, 0.1.0-alpha.2 is the earlier private Alpha's ZIP;
   never reuse a version for different contents). Packages go to `dist/release`, never `dist/companion`.
   `package-release.mjs` packages only a committed working tree (the ZIP names its commit) and removes the developer
   console host (`Companion.Host.exe`), which `release-check.mjs` refuses.

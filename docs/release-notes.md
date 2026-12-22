@@ -10,7 +10,7 @@ The source of every commit is otherwise the same. ZIPs built before that date na
 | 0.1.0-alpha.3 | `c684646` | `6831dcb` |
 | 0.1.0-alpha.4, first candidate (replaced, never shared) | `50e3aa2` | `a0fdf29` |
 
-## 0.1.0-alpha.6: Photos to the PC (release candidate, 2026-12-21)
+## 0.1.0-alpha.6: Photos to the PC (published 2026-12-22 from `a75d0e8`)
 
 Photos from the iPhone, saved on the PC and opened there. Design and the owner's checklist: [photos.md](photos.md); the
 milestone: [M2.3 report](reports/m2.3-report.md).
