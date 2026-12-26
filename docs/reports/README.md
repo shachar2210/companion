@@ -6,6 +6,8 @@ Companion works today, start from the [README](../../README.md).
 
 | Document | Date | What it covers |
 |---|---|---|
+| [M2.4 report](m2.4-report.md) | 2026-12-22 | Videos to the PC, Send to iPhone (a drop on the window and Explorer's Send to), notifications, and the 0.1.0-alpha.7 release |
+| [M2.3 report](m2.3-report.md) | 2026-12-21 | Photos from the iPhone to the PC, the owner's results, and the 0.1.0-alpha.6 release |
 | [M2.2 report](m2.2-report.md) | 2026-11-24 | Tap to click and double-click, Live video, the final audit and the 0.1.0-alpha.5 release candidate. M2.1 (Screen Preview's pictures) is documented in [screen-preview.md](../screen-preview.md) |
 | [M2.0 report](m2.0-report.md) | 2026-11-15 | Release readiness: what changed, the tests, the release candidate and its verification, the plan to publish |
 | [M2.0 audit](m2.0-audit.md) | 2026-11-14 | Release-readiness review: security, both HTTPS methods, packaging, the Git history; the remediation plan |

@@ -1,25 +1,36 @@
 # Companion
 
-Turn your iPhone into a touchpad and keyboard for your Windows PC, over your own Wi-Fi. There is no phone app to
-install and no cloud service in between: the iPhone opens Companion in Safari, or from its Home Screen, and talks
-straight to the PC on your home network. (Only notifications, if you turn them on, go through Apple's push service.)
+![Companion: the Windows app and the iPhone app side by side](docs/images/companion-hero.png)
+
+Turn your iPhone into a touchpad, keyboard and photo bridge for your Windows PC, over your own Wi-Fi. There is no
+phone app to install and no cloud service in between: the iPhone opens Companion in Safari, or from its Home Screen,
+and talks straight to the PC on your home network. (Only notifications, if you turn them on, go through Apple's push
+service.)
 
 > **Status: early Alpha (0.1.0-alpha.7).** It works day to day on the developer's PC, iPhone and iPad. It has not yet
 > been set up on a second PC. Expect rough edges; [known limits](#known-limits) and the
 > [release notes](docs/release-notes.md) say what has and hasn't been verified.
+> **[Download the latest release](https://github.com/shachar2210/companion/releases).**
+
+## Screenshots
+
+**On the iPhone:** photos sent to the PC, files the PC sent, and quick actions.
+
+<p>
+  <img src="docs/images/phone-photos.png" alt="Transfer › Photos: four photos sent to the PC, each with a green tick" width="250">
+  <img src="docs/images/phone-from-pc.png" alt="Transfer › From PC: a photo and a PDF sent from the PC, ready to save" width="250">
+  <img src="docs/images/phone-actions.png" alt="Actions: Copy, Paste, Undo, Select all, Switch app and Desktop with their shortcuts" width="250">
+</p>
+
+**On the PC:** the Windows app and its guided setup.
 
 | | |
 |---|---|
-| ![The Windows app's Overview](docs/images/desktop-overview.png) | ![Pairing a phone](docs/images/desktop-pair.png) |
+| ![The Windows app's Overview, with the Send to your iPhone card](docs/images/desktop-overview.png) | ![Pairing a phone](docs/images/desktop-pair.png) |
 | ![Setup: choosing a secure connection](docs/images/desktop-setup-method.png) | ![Setup: putting Companion on the iPhone](docs/images/desktop-setup-phone.png) |
 
-<p>
-  <img src="docs/images/phone-home-screen.png" alt="The phone app before pairing" width="260">
-  <img src="docs/images/phone-keyboard.png" alt="Keyboard mode with the shortcut palette" width="260">
-</p>
-
-*The Windows app shows sample data. The phone screens come from the project's automated browser check (Chrome's phone
-emulation), not from an iPhone.*
+*The Windows app shows sample data. The phone screens come from a test copy in Chrome's phone emulation, not from an
+iPhone, with sample photos; the PC's name is shown as "My PC".*
 
 ## What it does
 
@@ -38,8 +49,9 @@ emulation), not from an iPhone.*
   keep them (Save Image, Save Video, Save to Files, AirDrop…).
 - **Notifications (if you turn them on, in the Home Screen app):** the iPhone tells you when something from the PC is
   waiting; a tap opens Companion and it arrives.
-- **Actions for the app in front:** the phone shows shortcuts for VS Code, Chrome or Ableton Live when that app is in
-  front on the PC, and you can customize them.
+- **Actions:** one-tap shortcuts (Copy, Paste, Undo, Switch app, Desktop…), keys, F1–F12 and media controls (play,
+  pause, next, volume). The phone also shows shortcuts for VS Code, Chrome or Ableton Live when that app is in front on
+  the PC, and you can customize them.
 - **Screen Preview (off until you turn it on, on the PC):** see the PC's screen on the phone as sharp pictures, Auto
   Refresh (1, 2 or 4 a second) or **Live video** (H.264, 720p or 1080p, up to 30 frames a second). Tap the picture to
   click there, double-tap to double-click, press and hold to move the pointer; pinch and pan to zoom; the touchpad sits
@@ -58,7 +70,7 @@ emulation), not from an iPhone.*
 ```text
 iPhone (Safari or the Home Screen app)
         │  HTTPS page + one secure WebSocket, on your Wi-Fi only
-        ▼                                         ▲ Screen Preview: pictures (JPEG) or Live (H.264)
+        ▼                                         ▲ Screen Preview (JPEG pictures or H.264 video), files sent to the iPhone
 Companion.exe on the PC  ──►  Windows mouse, keyboard and clipboard; photos and videos into Pictures › Companion
 ```
 
@@ -87,7 +99,8 @@ Details: [Trusted HTTPS](docs/https-setup.md) · [Local HTTPS](docs/local-https.
 
 ## Download and run
 
-1. **Download** `Companion-<version>-win-x64.zip` and its `.sha256` from the repository's Releases page.
+1. **Download** `Companion-<version>-win-x64.zip` and its `.sha256` from the repository's
+   [Releases page](https://github.com/shachar2210/companion/releases).
 2. **Check it** in PowerShell: `Get-FileHash .\Companion-<version>-win-x64.zip`. The value must match the `.sha256`.
 3. **Unblock and extract:** right-click the ZIP › Properties › tick **Unblock** › OK, then extract it, for example
    to `C:\Users\<you>\AppData\Local\Programs\Companion` (`%LOCALAPPDATA%\Programs\Companion`; Explorer's **Extract All**
@@ -139,6 +152,9 @@ More: [getting started](docs/getting-started.md#troubleshooting) ·
 - **Screen Preview is off until you turn it on** in the Windows app, and works only over HTTPS, only on a phone you
   approved, never while the PC is locked. The PC shows who is viewing; turning it off stops everything at once. Pictures
   and video are never saved or logged; clicks from the picture are checked on the PC.
+- **Photos and videos are judged by their content** on the PC: only real photo and video formats are kept, under
+  names the PC chooses, never overwriting a file, and nothing half-sent is saved. A switch in the Windows app turns
+  them off.
 - **Files go to the iPhone only when you send them** from the PC: the iPhone can't ask for anything. What arrives there
   stays in Companion's memory until you save it.
 - **No telemetry and no update checks.** The internet is used only by Trusted HTTPS, for dynv6 and Let's Encrypt, and
@@ -157,7 +173,8 @@ More: [SECURITY.md](SECURITY.md) · [threat model](docs/security.md).
   its kind of address.
 - **Send to iPhone:** up to 256 MB a file; Companion must be open on the iPhone to receive (a notification can tell
   you), and it keeps what arrived in memory until you save it. On Windows 11, Send to is under *Show more options*.
-- **Notifications** need the Home Screen app on iOS 16.4 or later, and the PC online. Not yet tried on an iPhone.
+- **Notifications** need the Home Screen app on iOS 16.4 or later, and the PC online. On the developer's iPhone the
+  test notification arrives; the alpha.7 fix for a notice while Companion is in the background isn't re-checked yet.
 - **Live video uses the PC's CPU:** Windows' own software encoder (hardware encoding is off: it failed on the developer's
   PC). A still desktop costs almost nothing; full-screen video about a core at 1080p, half that at 720p. One display at
   a time; Windows "N" editions need the Media Feature Pack. Live needs the PC's display on for its full frame rate.
@@ -204,6 +221,7 @@ How the project is organized and tested: [CONTRIBUTING.md](CONTRIBUTING.md) · [
 ## Documentation
 
 - **Using it:** [getting started](docs/getting-started.md) · [the Windows app](docs/desktop.md) ·
+  [photos and videos to the PC](docs/photos.md) · [Send to iPhone and notifications](docs/send-to-iphone.md) ·
   [connection troubleshooting](docs/connection-troubleshooting.md) · [release notes](docs/release-notes.md)
 - **Secure connection:** [Trusted HTTPS](docs/https-setup.md) · [Local HTTPS](docs/local-https.md) ·
   [security model](docs/security.md)

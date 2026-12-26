@@ -10,7 +10,8 @@ The design keeps that power on your own network, behind your explicit approval.
     adapters.
   - **When it accepts LAN connections:** only while Windows identifies the network as one you allowed (by
     network ID, not name). Otherwise it drops them before TLS.
-  - **No cloud:** no relay and no port forwarding.
+  - **No cloud:** no relay and no port forwarding. The one exception is notifications, if you turn them on: each
+    is encrypted for your iPhone alone and goes through Apple's push service, naming no file.
 - **TLS always** for the phone app. There is never a silent fallback to HTTP. One of two certificates:
   - **Trusted HTTPS:** a publicly trusted certificate for your own name
     ([docs/https-setup.md](docs/https-setup.md)).
@@ -31,13 +32,23 @@ The design keeps that power on your own network, behind your explicit approval.
     otherwise).
   - **What the PC keeps:** a hash of each phone's secret, encrypted with DPAPI.
 - **Feature gating:** every message type has a size limit, a rate budget and a required feature. Sensitive
-  features (keyboard, clipboard, app context) are granted only to TLS sessions of devices paired over TLS on
+  features (keyboard, clipboard, app context, screen, photos, files, notifications) are granted only to TLS sessions of devices paired over TLS on
   allowed networks.
 - **Screen Preview and Live video (off by default):** only for sessions with the HTTPS-only `screen` feature, only while
   the owner's switch on the PC is on, only after the phone opens the preview, never while the PC is locked or on a
   secure desktop. Turning the switch off stops everything at once; the PC shows who is viewing. Pictures and video
   frames are never stored, cached or logged. Clicks from the picture are checked on the PC against what the picture
   showed. Details: [docs/security.md](docs/security.md#m21-and-m22-screen-preview-live-video-and-tapping-to-click).
+- **Photos and videos to the PC (on by default, a switch on the PC):** judged by their bytes, not their name or type:
+  only JPEG, PNG, HEIC, GIF, WebP, MOV and MP4 are kept, under names the PC chooses, never overwriting a file. Parts go to
+  a hidden temporary file that is renamed only when the whole file arrived and checked. Details:
+  [docs/security.md](docs/security.md#m23-photos-from-the-iphone-to-the-pc).
+- **Files to the iPhone:** only what the owner sends from the PC; the phone has no message that can ask for a file or
+  name a path. What arrives stays in the page's memory until the owner saves it, and the service worker never sees it.
+- **Notifications (off until turned on in the iPhone app):** a subscription is kept only for known push services
+  (Apple's, `*.push.apple.com`, and the major browsers'), encrypted with DPAPI per trusted device, and forgotten with
+  the device. Each notification is encrypted for that iPhone (RFC 8291) and carries counts and the PC's name only.
+  Details: [docs/security.md](docs/security.md#m24-videos-to-the-pc-files-to-the-iphone-notifications).
 - **Secrets at rest:** the certificate key, the ACME account key, the dynv6 token, trusted devices and allowed
   networks are encrypted with DPAPI for the Windows user. Nothing secret is in `desktop.json`.
 - **Logs:** they never contain tokens, keys, pairing codes, typed or transferred text, window titles or file

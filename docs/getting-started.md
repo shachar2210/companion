@@ -117,6 +117,30 @@ While a phone is viewing, the Overview, Settings and the notification area say s
 locked, and pictures and video are never saved on the PC. Details:
 [screen-preview.md](screen-preview.md#18-live-at-the-end-of-m22-architecture-cost-devices-and-limits).
 
+## 6. Photos and videos to the PC
+
+1. **On the iPhone:** Transfer › Photos › *Choose photos and videos*, or drag photos from the Photos app onto Companion.
+   Each gets a progress bar, then a tick.
+2. **On the PC** they're saved in *Pictures › Companion* and open: one photo in its app, several in their folder,
+   selected. Settings › *Photos and videos* chooses what happens (open them, show them in their folder, or only save
+   them), changes the folder, or turns photos off.
+
+JPEG, PNG, HEIC, GIF and WebP photos (up to 64 MB) and MOV and MP4 videos (up to 8 GB). An interrupted video goes on
+where it was when Companion is open again within 15 minutes. Details: [photos.md](photos.md).
+
+## 7. Send to your iPhone, and notifications
+
+1. **On the PC:** drag files onto Companion's window, or right-click them in File Explorer › Send to › *iPhone
+   (Companion)* (on Windows 11, under *Show more options*; add the entry once from the Overview's *Send to your
+   iPhone* card). *Choose files…* on that card works too.
+2. **On the iPhone:** they arrive in Transfer › From PC as soon as Companion is open there. Tap **Save** (Save Image,
+   Save Video, Save to Files, AirDrop…). Until you do, they're only in Companion's memory: save them before you close it.
+3. **Notifications (optional):** in the Home Screen app, Settings › Notifications › *Turn on notifications*, then
+   *Send a test*. When the PC has something waiting and Companion isn't open, the iPhone tells you; a tap opens
+   Companion and it arrives. They need iOS 16.4 or later and pass, encrypted, through Apple's push service.
+
+Details: [send-to-iphone.md](send-to-iphone.md).
+
 ## Troubleshooting
 
 | What you see | What to do |
