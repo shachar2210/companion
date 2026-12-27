@@ -52,4 +52,4 @@ for (const required of [exe, join(out, 'wwwroot', 'index.html')]) {
 const size = (dir) => readdirSync(dir, { withFileTypes: true }).reduce((sum, e) => sum + (e.isDirectory() ? size(join(dir, e.name)) : statSync(join(dir, e.name)).size), 0)
 console.log(`\nCompanion desktop app: ${exe}`)
 console.log(`Folder: ${out} (${Math.round(size(out) / 1024 / 1024)} MB, self-contained, portable)`)
-console.log('Double-click Companion.exe; it starts in the notification area (see docs/desktop.md).')
+console.log('Double-click Companion.exe: its window opens, and it stays in the notification area (see docs/desktop.md).')
