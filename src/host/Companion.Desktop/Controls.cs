@@ -501,7 +501,11 @@ internal sealed class ThemedDialog : Form
             _initialFocus = ok;
         }
 
-        Controls.Add(Ui.Stack(heading, body, buttons));
+        // An auto-sized form keeps its padding on the right and below, but places its child at the corner: placed by hand
+        // (before 2026-12-27 every dialog's text touched its left and top edges).
+        var content = Ui.Stack(heading, body, buttons);
+        content.Location = new Point(LogicalToDeviceUnits(Padding.Left), LogicalToDeviceUnits(Padding.Top));
+        Controls.Add(content);
     }
 
     /// <summary>The button with the keyboard focus once the dialog shows: Cancel for a destructive action.</summary>

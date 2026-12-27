@@ -44,6 +44,16 @@ internal sealed class SettingsPage : Page
     private readonly CheckBox _notify = new() { Text = "Notify iPhones when something waits for them", AutoSize = true, Font = Theme.Body, ForeColor = Theme.Text, Margin = new Padding(0, 6, 0, 4) };
     private readonly DotLabel _notifyNote = new() { Font = Theme.Small, ForeColor = Theme.Muted };
 
+    // Updates and installing (M2.5)
+    private readonly CheckBox _updates = new() { Text = "Tell me when a new version of Companion is out", AutoSize = true, Font = Theme.Body, ForeColor = Theme.Text, Margin = new Padding(0, 8, 0, 2) };
+    private readonly Label _installed = Ui.Muted();
+    private readonly FlatButton _install = new("Install on this PC");
+    private readonly FlatButton _uninstall = new("Uninstall…", ButtonKind.Danger);
+
+    // Now Playing and Power (M2.5)
+    private readonly CheckBox _nowPlaying = new() { Text = "Show what plays on this PC on paired iPhones, and let them change its volume", AutoSize = true, Font = Theme.Body, ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 4) };
+    private readonly CheckBox _power = new() { Text = "Let paired iPhones lock, sleep, restart or shut down this PC", AutoSize = true, Font = Theme.Body, ForeColor = Theme.Text, Margin = new Padding(0, 0, 0, 4) };
+
     // Connection
     private readonly DotLabel _connection = new() { Font = Theme.Strong, Margin = new Padding(0, 0, 0, 4) };
     private readonly Label _method = Ui.Muted();
@@ -84,7 +94,14 @@ internal sealed class SettingsPage : Page
                 _host.SetStartWithWindows(_startWithWindows.Checked);
             }
         };
-        Add(Section("General", _startWithWindows, _startNote));
+        _updates.CheckedChanged += (_, _) =>
+        {
+            if (!_updating)
+            {
+                _host.SetUpdateChecks(_updates.Checked);
+            }
+        };
+        Add(Section("General", _startWithWindows, _startNote, _updates, Ui.Muted("Companion then asks GitHub once a day, saying only that it is Companion and its version. It never downloads anything by itself.")));
 
         _screenPreview.CheckedChanged += (_, _) =>
         {
@@ -148,6 +165,24 @@ internal sealed class SettingsPage : Page
         var sendHint = Ui.Text("Drag photos, videos or files onto Companion's window, or use the Send to menu. They wait on this PC until Companion is open on your iPhone.", color: Theme.Muted);
         Add(Section(SendPresenter.Title, sendHint, _sendToMenu, _sendToNote, _notify, _notifyNote));
 
+        _nowPlaying.CheckedChanged += (_, _) =>
+        {
+            if (!_updating)
+            {
+                _host.SetNowPlaying(_nowPlaying.Checked);
+            }
+        };
+        Add(Section("Now Playing", _nowPlaying, Ui.Muted("Title, artist and artwork of what plays (music, videos in the browser) show in Actions › Media on the iPhone, with play, pause, skip and the volume. The media keys work either way.")));
+
+        _power.CheckedChanged += (_, _) =>
+        {
+            if (!_updating)
+            {
+                _host.SetPowerFromPhone(_power.Checked);
+            }
+        };
+        Add(Section("Power", _power, Ui.Muted("In Actions › PC on the iPhone. It asks before sleep, restart and shut down; restart and shut down wait 30 seconds, and you can cancel them here on the Overview or on the iPhone.")));
+
         var manage = new FlatButton("Manage connection…");
         manage.Click += (_, _) => _navigator.Navigate(PageKind.Connection);
         _renew.Click += async (_, _) =>
@@ -194,7 +229,15 @@ internal sealed class SettingsPage : Page
             Ui.Muted("Certificate files are for a certificate you get and renew yourself (Trusted HTTPS)."),
             Ui.Row(files, folder));
         _technical.Visible = false;
-        Add(Section("Advanced", _version, Ui.Row(restart, data, _technicalToggle), _technical));
+        _install.Click += (_, _) =>
+        {
+            if (_host.InstallHere() is { } problem)
+            {
+                _dialogs.Inform("Install Companion", problem);
+            }
+        };
+        _uninstall.Click += (_, _) => _host.Uninstall();
+        Add(Section("Advanced", _version, _installed, Ui.Row(restart, data, _install, _uninstall, _technicalToggle), _technical));
     }
 
     private static RadioButton Choice(string text) => new()
@@ -229,7 +272,14 @@ internal sealed class SettingsPage : Page
         _sendToMenu.Checked = menu == SendToState.On;
         _sendToMenu.Enabled = host.SendToMenuChangeable;
         _notify.Checked = host.NotifyPhone;
+        _nowPlaying.Checked = host.NowPlaying;
+        _power.Checked = host.PowerFromPhone;
+        _updates.Checked = host.UpdateChecks;
         _updating = false;
+        _installed.Text = host.InstalledFolder is { } folder ? $"Installed in {folder}." : host.CanInstall ? "Runs from the folder you downloaded it to: install it to get a Start menu entry and updates in one place." : string.Empty;
+        _installed.Visible = _installed.Text.Length > 0;
+        _install.Visible = host.CanInstall;
+        _uninstall.Visible = host.InstalledFolder is not null;
         _sendToNote.Text = !host.SendToMenuChangeable ? "Not available in this test copy of Companion: your installed Companion keeps its own menu entry."
             : menu == SendToState.OtherLocation ? "The Send to entry starts another copy of Companion. Tick the box to use this one."
             : menu == SendToState.On ? "On Windows 11, Send to is under Show more options (or Shift + right-click)."

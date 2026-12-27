@@ -1,7 +1,7 @@
 Companion {{VERSION}} (build {{COMMIT}}) - Alpha tester checklist
 =====================================================================
 
-Thank you for testing! This takes 30 to 40 minutes. You need:
+Thank you for testing! This takes 40 to 50 minutes. You need:
 - this PC (Windows 10 or 11, 64-bit) and your iPhone, on the same home Wi-Fi;
 - a few minutes of Windows administrator access, if Windows Firewall asks;
 - for Trusted HTTPS only: an e-mail address (for a free dynv6 account).
@@ -146,6 +146,18 @@ If either fails, that's exactly what we need to hear.
 [ ] Close Companion on the iPhone (swipe it away), then send a photo from the PC: a
     notification says it's waiting; a tap opens Companion and the photo arrives.
 
+9E. YOUR OWN BUTTONS, NOW PLAYING, POWER, PRESENTING
+[ ] (YOU) On the PC: Companion > Buttons > Add some examples, and Add a button that
+    opens an app (Choose an app or file... > the Start menu). On the iPhone: Actions >
+    Buttons. Tap each: the app opens, the folder opens, the keys work. Note if an app
+    opened behind other windows.
+[ ] (YOU) Play music or a video on the PC. iPhone: Actions > Media shows its title and
+    artwork; try pause, next, the timeline and the volume slider.
+[ ] iPhone: Actions > PC > Lock: the PC locks (unlock it there). Shut down > Shut down:
+    "Shutting down in 30s" shows; tap Cancel. The PC stays on.
+[ ] iPhone: Actions > PC > Presentation remote with a slideshow open on the PC: Start,
+    Next, Back, Black, End; set a 5-minute timer and start it.
+
 10. RECONNECTING AND RESTARTING
 [ ] Close the Home Screen app completely and open it again: it reconnects without
     pairing again.
@@ -232,8 +244,10 @@ WHAT TO SEND BACK
 Never send: the dynv6 token, your dynv6 password, or anything from the folders
 %LOCALAPPDATA%\Companion\https and %LOCALAPPDATA%\Companion\local-https.
 
-Removing Companion afterwards: Settings > untick Start with Windows; Quit Companion;
-delete its folder; to remove your data too, delete %LOCALAPPDATA%\Companion.
+Removing Companion afterwards: if you installed it (the Overview's Install), use
+Windows Settings > Apps > Companion > Uninstall. Otherwise: Settings > untick Start
+with Windows; Quit Companion; delete its folder; to remove your data too, delete
+%LOCALAPPDATA%\Companion.
 Trusted HTTPS: you can delete the name (or the whole account) on dynv6.com.
 Local HTTPS: on the iPhone, remove the profile under Settings > General > VPN & Device
 Management.

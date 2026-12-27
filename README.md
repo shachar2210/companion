@@ -7,27 +7,33 @@ phone app to install and no cloud service in between: the iPhone opens Companion
 and talks straight to the PC on your home network. (Only notifications, if you turn them on, go through Apple's push
 service.)
 
-> **Status: early Alpha (0.1.0-alpha.7).** It works day to day on the developer's PC, iPhone and iPad. It has not yet
+> **Status: early Alpha (0.1.0-alpha.8).** It works day to day on the developer's PC, iPhone and iPad. It has not yet
 > been set up on a second PC. Expect rough edges; [known limits](#known-limits) and the
 > [release notes](docs/release-notes.md) say what has and hasn't been verified.
 > **[Download the latest release](https://github.com/shachar2210/companion/releases).**
 
 ## Screenshots
 
-**On the iPhone:** photos sent to the PC, files the PC sent, and quick actions.
+**On the iPhone:** your own buttons, Now Playing, the PC's power, the presentation remote, photos sent to the PC and
+files the PC sent.
 
 <p>
+  <img src="docs/images/phone-buttons.png" alt="Actions › Buttons: nine colored tiles, Spotify, VS Code, Downloads, YouTube, Email sign-off, Mute mic, Screenshot, Task Manager and Calendar" width="250">
+  <img src="docs/images/phone-media.png" alt="Actions › Media: Night Drive by The Example Band with its artwork, the timeline, previous, pause and next, and the PC's volume" width="250">
+  <img src="docs/images/phone-pc.png" alt="Actions › PC: the presentation remote, then Lock, Screen off, Sleep, Restart and Shut down" width="250">
+</p>
+<p>
+  <img src="docs/images/phone-presentation.png" alt="The presentation remote: a big Next, Back, Start, From here, Black and End, and a talk timer" width="250">
   <img src="docs/images/phone-photos.png" alt="Transfer › Photos: four photos sent to the PC, each with a green tick" width="250">
   <img src="docs/images/phone-from-pc.png" alt="Transfer › From PC: a photo and a PDF sent from the PC, ready to save" width="250">
-  <img src="docs/images/phone-actions.png" alt="Actions: Copy, Paste, Undo, Select all, Switch app and Desktop with their shortcuts" width="250">
 </p>
 
-**On the PC:** the Windows app and its guided setup.
+**On the PC:** the Windows app, your buttons, pairing and the guided setup.
 
 | | |
 |---|---|
-| ![The Windows app's Overview, with the Send to your iPhone card](docs/images/desktop-overview.png) | ![Pairing a phone](docs/images/desktop-pair.png) |
-| ![Setup: choosing a secure connection](docs/images/desktop-setup-method.png) | ![Setup: putting Companion on the iPhone](docs/images/desktop-setup-phone.png) |
+| ![The Windows app's Overview, with the Send to your iPhone card](docs/images/desktop-overview.png) | ![Buttons: your own buttons for the iPhone, as it shows them](docs/images/desktop-buttons.png) |
+| ![Pairing a phone](docs/images/desktop-pair.png) | ![Setup: choosing a secure connection](docs/images/desktop-setup-method.png) |
 
 *The Windows app shows sample data. The phone screens come from a test copy in Chrome's phone emulation, not from an
 iPhone, with sample photos; the PC's name is shown as "My PC".*
@@ -56,8 +62,17 @@ iPhone, with sample photos; the PC's name is shown as "My PC".*
   Refresh (1, 2 or 4 a second) or **Live video** (H.264, 720p or 1080p, up to 30 frames a second). Tap the picture to
   click there, double-tap to double-click, press and hold to move the pointer; pinch and pan to zoom; the touchpad sits
   beside it. View only turns taps off. Save or share a full screenshot to the phone's Photos.
+- **Your own buttons:** make big buttons on the PC (open an app, a folder or a website, type a text you use often, or
+  press a shortcut), with an emoji or the app's own icon and a color; tap them on the iPhone in Actions › Buttons. The
+  iPhone only presses them: what they do stays on the PC.
+- **Now Playing:** Actions › Media shows what plays on the PC (Spotify, YouTube in a browser, most players) with its
+  artwork and timeline, play, pause, skip and the PC's own volume.
+- **Power and presenting:** Actions › PC locks the PC, turns off its screen, puts it to sleep (or hibernates it), and
+  restarts or shuts it down after a 30-second countdown you can cancel. The **presentation remote** is a big Next and Back
+  for slides, with Start, Black, End and a talk timer.
 - **A Windows app** in the notification area: a guided setup, pairing with a QR code, trusted devices, allowed
-  networks, an activity log, and Start with Windows (off unless you turn it on).
+  networks, your buttons, an activity log, and Start with Windows (off unless you turn it on). It installs itself for your
+  Windows user (Start menu, Settings › Apps) and can tell you when a new version is out (off unless you turn it on).
 
 ## What you need
 
@@ -102,13 +117,14 @@ Details: [Trusted HTTPS](docs/https-setup.md) · [Local HTTPS](docs/local-https.
 1. **Download** `Companion-<version>-win-x64.zip` and its `.sha256` from the repository's
    [Releases page](https://github.com/shachar2210/companion/releases).
 2. **Check it** in PowerShell: `Get-FileHash .\Companion-<version>-win-x64.zip`. The value must match the `.sha256`.
-3. **Unblock and extract:** right-click the ZIP › Properties › tick **Unblock** › OK, then extract it, for example
-   to `C:\Users\<you>\AppData\Local\Programs\Companion` (`%LOCALAPPDATA%\Programs\Companion`; Explorer's **Extract All**
-   box needs the full path, it doesn't expand `%LOCALAPPDATA%`).
+3. **Unblock and extract:** right-click the ZIP › Properties › tick **Unblock** › OK, then extract it anywhere.
 4. **Run `Companion.exe`.** The Alpha isn't code-signed, so Windows SmartScreen may warn: choose **More info › Run
    anyway**, but only for a ZIP whose SHA-256 matched.
 5. **Follow the setup.** It allows your home network, sets up the secure connection, and asks Windows Firewall for
    access (choose **Allow**).
+6. **Install it** (optional): the Overview offers *Install Companion on this PC*. It copies itself to
+   `%LOCALAPPDATA%\Programs\Companion` (no administrator rights), with a Start menu entry and an entry in Settings › Apps
+   to uninstall. **To update,** start a newer Companion.exe while the old one runs: the old one offers *Update now*.
 
 ## Set up your iPhone
 
@@ -157,8 +173,13 @@ More: [getting started](docs/getting-started.md#troubleshooting) ·
   them off.
 - **Files go to the iPhone only when you send them** from the PC: the iPhone can't ask for anything. What arrives there
   stays in Companion's memory until you save it.
-- **No telemetry and no update checks.** The internet is used only by Trusted HTTPS, for dynv6 and Let's Encrypt, and
-  by notifications if you turn them on (Apple's push service; Apple sees that one went, not what it says).
+- **Your buttons are the PC's:** the iPhone presses one by its id and never sees the app, folder, address or text behind
+  it. They are kept encrypted for your Windows account.
+- **Power asks first:** sleep, restart and shut down are confirmed on the iPhone; restart and shut down wait 30 seconds and
+  can be cancelled on either side. Now Playing and power each have a switch in the Windows app.
+- **No telemetry, and no update checks unless you turn them on.** The internet is used only by Trusted HTTPS, for dynv6
+  and Let's Encrypt; by notifications if you turn them on (Apple's push service; Apple sees that one went, not what it
+  says); and by the update check if you turn it on (GitHub's public list of releases, once a day).
 
 More: [SECURITY.md](SECURITY.md) · [threat model](docs/security.md).
 
@@ -175,6 +196,11 @@ More: [SECURITY.md](SECURITY.md) · [threat model](docs/security.md).
   you), and it keeps what arrived in memory until you save it. On Windows 11, Send to is under *Show more options*.
 - **Notifications** need the Home Screen app on iOS 16.4 or later, and the PC online. On the developer's iPhone the
   test notification arrives; the alpha.7 fix for a notice while Companion is in the background isn't re-checked yet.
+- **Sleep on request** isn't possible on PCs with *modern standby* only (most new laptops): Companion offers Hibernate
+  there instead. Not yet tried on the developer's PC: the buttons, Now Playing, power and the presentation remote are
+  checked by machine only so far.
+- **Now Playing** shows what Windows shows in its own volume flyout; an app that doesn't tell Windows shows nothing (its
+  media keys still work).
 - **Live video uses the PC's CPU:** Windows' own software encoder (hardware encoding is off: it failed on the developer's
   PC). A still desktop costs almost nothing; full-screen video about a core at 1080p, half that at 720p. One display at
   a time; Windows "N" editions need the Media Feature Pack. Live needs the PC's display on for its full frame rate.
@@ -226,7 +252,7 @@ How the project is organized and tested: [CONTRIBUTING.md](CONTRIBUTING.md) · [
 - **Secure connection:** [Trusted HTTPS](docs/https-setup.md) · [Local HTTPS](docs/local-https.md) ·
   [security model](docs/security.md)
 - **Design:** [architecture](docs/architecture.md) · [protocol](docs/protocol.md) · [gestures](docs/gestures.md) ·
-  [Screen Preview and Live](docs/screen-preview.md) ·
+  [Screen Preview and Live](docs/screen-preview.md) · [buttons, Now Playing and power](docs/buttons.md) ·
   [keyboard](docs/m1.2-keyboard.md) · [product spec](docs/PRODUCT_SPEC_v0.1.md)
 - **Testing and releasing:** [development guide](docs/development.md) ·
   [iPhone test checklist](docs/iphone-safari-test-checklist.md) · [release checklist](docs/release-checklist.md)

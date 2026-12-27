@@ -162,6 +162,62 @@ internal interface IDesktopHost
 
     void OpenCertificateFolder();
 
+    // ---- The owner's buttons, Now Playing and power (M2.5)
+
+    /// <summary>The owner's buttons, in their order (only this window changes them; phones press them by id).</summary>
+    IReadOnlyList<Companion.Core.Buttons.ButtonDefinition> Buttons { get; }
+
+    /// <summary>Keeps the buttons (the owner saved, removed or moved one); null, or a problem in words.</summary>
+    string? SaveButtons(IReadOnlyList<Companion.Core.Buttons.ButtonDefinition> buttons);
+
+    /// <summary>The shell's icon for an app, file or folder, for the page's tiles; null when there is none.</summary>
+    System.Drawing.Image? ButtonIcon(Companion.Core.Buttons.ButtonKind kind, string path);
+
+    /// <summary>Lets the owner pick what a button opens (a file or app, or a folder); null when cancelled.</summary>
+    string? ChooseButtonTarget(IWin32Window owner, Companion.Core.Buttons.ButtonKind kind);
+
+    /// <summary>The owner's Now Playing switch (on by default).</summary>
+    bool NowPlaying { get; }
+
+    void SetNowPlaying(bool on);
+
+    /// <summary>The owner's switch for power from the iPhone (on by default).</summary>
+    bool PowerFromPhone { get; }
+
+    void SetPowerFromPhone(bool on);
+
+    /// <summary>A restart or shutdown an iPhone asked for, while Windows counts down.</summary>
+    PowerPending? PowerPending { get; }
+
+    /// <summary>The owner's Cancel on the PC; the words for what happened.</summary>
+    string CancelPower();
+
+    // ---- Installing and updates (M2.5)
+
+    /// <summary>What the Overview offers now: an update to a newer copy that was started, a newer release, or to install.</summary>
+    IReadOnlyList<DesktopOffer> Offers { get; }
+
+    /// <summary>The owner's click on an offer; null, or a problem in words (it may quit this copy: an update, an install).</summary>
+    string? AcceptOffer(DesktopOffer offer);
+
+    void DismissOffer(DesktopOffer offer);
+
+    /// <summary>Where Companion is installed, when this is the installed copy.</summary>
+    string? InstalledFolder { get; }
+
+    /// <summary>This copy can install itself (it isn't the installed one, nor a test copy).</summary>
+    bool CanInstall { get; }
+
+    string? InstallHere();
+
+    /// <summary>Starts Windows' uninstall of this installed copy (it asks first).</summary>
+    void Uninstall();
+
+    /// <summary>The owner's choice: ask GitHub once a day whether a newer Companion is out (off by default).</summary>
+    bool UpdateChecks { get; }
+
+    void SetUpdateChecks(bool on);
+
     // ---- First-run setup
 
     InstallState Install { get; }

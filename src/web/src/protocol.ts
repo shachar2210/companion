@@ -113,6 +113,38 @@ export const PUSH_MAX_ENDPOINT_LENGTH = 1024
 export const PUSH_TEST_INTERVAL_MS = 30000
 export const PUSH_ERRORS = ['unsupported_service', 'failed'] as const
 
+/** The owner's buttons (M2.5, fixtures `buttons`): made and kept on the PC; this phone presses one by its id. */
+export const BUTTONS_MAX = 24
+export const BUTTON_MAX_LABEL_LENGTH = 32
+export const BUTTON_MAX_EMOJI_LENGTH = 16
+export const BUTTON_MAX_HINT_LENGTH = 40
+export const BUTTON_ID_CHARS = 8
+export const BUTTON_IMAGE_PIXELS = 96
+export const BUTTON_MAX_IMAGE_CHARS = 16384
+export const BUTTON_KINDS = ['app', 'folder', 'website', 'text', 'keys'] as const
+export type ButtonKind = (typeof BUTTON_KINDS)[number]
+export const BUTTON_COLORS = ['blue', 'purple', 'pink', 'red', 'orange', 'yellow', 'green', 'teal', 'gray'] as const
+export type ButtonColor = (typeof BUTTON_COLORS)[number]
+export const BUTTON_ERRORS = ['unknown', 'missing', 'failed', 'busy', 'modifier_held', 'elevated_target', 'no_target', 'input_failed'] as const
+
+/** Now Playing (M2.5, fixtures `media`): what plays on the PC and its volume, asked for while the Media page is open. */
+export const MEDIA_MAX_TEXT_LENGTH = 200
+export const MEDIA_MAX_POSITION_MS = 86400000
+export const MEDIA_ART_PIXELS = 300
+export const MEDIA_MAX_ART_CHARS = 65536
+export const MEDIA_STATUSES = ['playing', 'paused', 'stopped', 'changing'] as const
+export type MediaStatus = (typeof MEDIA_STATUSES)[number]
+export const MEDIA_ACTIONS = ['play', 'pause', 'toggle', 'next', 'previous', 'seek'] as const
+export type MediaAction = (typeof MEDIA_ACTIONS)[number]
+export const MEDIA_ERRORS = ['disabled', 'unavailable'] as const
+
+/** Power (M2.5, fixtures `power`): lock, screen off, sleep or hibernate, restart and shut down. */
+export const POWER_ACTIONS = ['lock', 'screen_off', 'sleep', 'hibernate', 'restart', 'shutdown'] as const
+export type PowerAction = (typeof POWER_ACTIONS)[number]
+/** Restart and shutdown wait this long on the PC (Windows counts down), and can be cancelled meanwhile. */
+export const POWER_GRACE_SECONDS = 30
+export const POWER_ERRORS = ['disabled', 'unsupported', 'failed', 'not_pending'] as const
+
 /** Pairing (fixtures, `pairing`): the code typed from the PC screen, and how many wrong ones withdraw it. */
 export const PAIRING_CODE_DIGITS = 8
 export const MAX_PAIRING_CODE_ATTEMPTS = 5
@@ -212,6 +244,18 @@ export type ClientMessage =
   | { type: 'push.unsubscribe' }
   /** M2.4: one notification now, please (after a few seconds; at most every 30 s). */
   | { type: 'push.test' }
+  /** M2.5: press the owner's button `id`; `req` numbers the press for its answer. Only the id: the rest stays on the PC. */
+  | { type: 'buttons.run'; id: string; req: number }
+  /** M2.5: what plays on the PC and its volume, please (only while the Media page is open). */
+  | { type: 'media.get' }
+  /** M2.5: play, pause, skip or jump (`positionMs`, for `seek` only). */
+  | { type: 'media.control'; action: MediaAction; positionMs?: number }
+  /** M2.5: the PC's volume (0 to 100), its mute, or both. */
+  | { type: 'media.volume'; level?: number; muted?: boolean }
+  /** M2.5: lock, turn off the screen, sleep, hibernate, restart or shut down the PC. */
+  | { type: 'power.run'; action: PowerAction }
+  /** M2.5: stop the restart or shutdown that is counting down. */
+  | { type: 'power.cancel' }
 
 /** What the PC does with text from the phone: put it on its clipboard, also press Ctrl+V, or type it. */
 export type TransferDelivery = 'clipboard' | 'paste' | 'type' | 'lab'
@@ -295,6 +339,52 @@ export type HostMessage =
   | { type: 'file.cancel'; id: number; error: string }
   /** M2.4: the PC's push key, whether it holds this device's subscription, and why it refused one. */
   | { type: 'push.state'; key: string; subscribed: boolean; error?: string }
+  /** M2.5: the owner's buttons, in their order (after session.ready, and whenever the owner changes them). */
+  | { type: 'buttons.state'; buttons: ButtonInfo[] }
+  /** M2.5: press `req` of button `id` happened, or not (`error`: a code; a newer PC may send another). */
+  | { type: 'buttons.result'; req: number; id: string; ok: boolean; error?: string }
+  /** M2.5: what plays (null: nothing) and the volume (null: nothing to control); `error` 'disabled' or 'unavailable'. */
+  | { type: 'media.state'; session: MediaSession | null; volume: MediaVolume | null; error?: string }
+  /** M2.5: artwork `id` as a JPEG (base64), once per session before the state that names it. */
+  | { type: 'media.art'; id: string; mime: 'image/jpeg'; data: string }
+  /** M2.5: what this phone may do to the PC's power now, and a restart or shutdown counting down. */
+  | { type: 'power.state'; enabled: boolean; actions: string[]; pending?: { action: 'restart' | 'shutdown'; remainingMs: number } }
+  /** M2.5: the answer to power.run (`action`) or power.cancel (`action` 'cancel'). */
+  | { type: 'power.result'; action: string; ok: boolean; error?: string }
+
+/** M2.5: one of the owner's buttons as this phone shows it. A newer PC may send a kind or color this page doesn't know. */
+export interface ButtonInfo {
+  id: string
+  label: string
+  kind: string
+  color: string
+  emoji?: string
+  /** The app's, file's or folder's own icon: a PNG in base64. */
+  image?: string
+  /** For keys: the shortcut, as Windows writes it. */
+  hint?: string
+}
+
+/** M2.5: what plays on the PC. Positions are where playback was when the PC answered. */
+export interface MediaSession {
+  title: string
+  artist?: string
+  album?: string
+  status: string
+  positionMs?: number
+  durationMs?: number
+  canPlay: boolean
+  canPause: boolean
+  canNext: boolean
+  canPrevious: boolean
+  canSeek: boolean
+  art?: string
+}
+
+export interface MediaVolume {
+  level: number
+  muted: boolean
+}
 
 export type ParseError = 'malformed' | 'unsupported_version' | 'unknown_type' | 'invalid_field'
 
@@ -523,9 +613,115 @@ export function parseHostMessage(raw: string): ParseResult {
       if (error !== undefined && !isShortText(error)) return fail('invalid_field')
       return ok({ type: 'push.state', key, subscribed, ...(error !== undefined && { error }) })
     }
+    case 'buttons.state': {
+      const { buttons } = value
+      if (!Array.isArray(buttons) || buttons.length > BUTTONS_MAX) return fail('invalid_field')
+      const list: ButtonInfo[] = []
+      for (const b of buttons) {
+        if (!isRecord(b)) return fail('invalid_field')
+        const { id, label, kind, color, emoji, image, hint } = b
+        if (!isButtonId(id) || !isShownText(label, BUTTON_MAX_LABEL_LENGTH) || !isShortText(kind) || !isShortText(color)) return fail('invalid_field')
+        if (emoji !== undefined && !isShownText(emoji, BUTTON_MAX_EMOJI_LENGTH)) return fail('invalid_field')
+        if (image !== undefined && !isBase64(image, BUTTON_MAX_IMAGE_CHARS)) return fail('invalid_field')
+        if (hint !== undefined && !isShownText(hint, BUTTON_MAX_HINT_LENGTH)) return fail('invalid_field')
+        list.push({ id, label, kind, color, ...(emoji !== undefined && { emoji }), ...(image !== undefined && { image }), ...(hint !== undefined && { hint }) })
+      }
+      return ok({ type: 'buttons.state', buttons: list })
+    }
+    case 'buttons.result': {
+      const { req, id, ok: done, error } = value
+      if (!isPositiveInteger(req) || !isButtonId(id) || typeof done !== 'boolean') return fail('invalid_field')
+      if (error !== undefined && !isShortText(error)) return fail('invalid_field')
+      return ok({ type: 'buttons.result', req, id, ok: done, ...(error !== undefined && { error }) })
+    }
+    case 'media.state': {
+      const { session, volume, error } = value
+      let cleanSession: MediaSession | null = null
+      if (session !== null) {
+        if (!isRecord(session)) return fail('invalid_field')
+        const { title, artist, album, status, positionMs, durationMs, canPlay, canPause, canNext, canPrevious, canSeek, art } = session
+        if (!isShownText(title, MEDIA_MAX_TEXT_LENGTH) || !isShortText(status)) return fail('invalid_field')
+        if (artist !== undefined && !isShownText(artist, MEDIA_MAX_TEXT_LENGTH)) return fail('invalid_field')
+        if (album !== undefined && !isShownText(album, MEDIA_MAX_TEXT_LENGTH)) return fail('invalid_field')
+        if (positionMs !== undefined && !(isIndex(positionMs) && positionMs <= MEDIA_MAX_POSITION_MS)) return fail('invalid_field')
+        if (durationMs !== undefined && !(isIndex(durationMs) && durationMs <= MEDIA_MAX_POSITION_MS)) return fail('invalid_field')
+        if (![canPlay, canPause, canNext, canPrevious, canSeek].every((b) => typeof b === 'boolean')) return fail('invalid_field')
+        if (art !== undefined && !isArtId(art)) return fail('invalid_field')
+        cleanSession = {
+          title,
+          ...(artist !== undefined && { artist }),
+          ...(album !== undefined && { album }),
+          status,
+          ...(positionMs !== undefined && { positionMs }),
+          ...(durationMs !== undefined && { durationMs }),
+          canPlay: canPlay as boolean,
+          canPause: canPause as boolean,
+          canNext: canNext as boolean,
+          canPrevious: canPrevious as boolean,
+          canSeek: canSeek as boolean,
+          ...(art !== undefined && { art }),
+        }
+      }
+      let cleanVolume: MediaVolume | null = null
+      if (volume !== null) {
+        if (!isRecord(volume)) return fail('invalid_field')
+        const { level, muted } = volume
+        if (!(isIndex(level) && level <= 100) || typeof muted !== 'boolean') return fail('invalid_field')
+        cleanVolume = { level, muted }
+      }
+      if (error !== undefined && !isShortText(error)) return fail('invalid_field')
+      return ok({ type: 'media.state', session: cleanSession, volume: cleanVolume, ...(error !== undefined && { error }) })
+    }
+    case 'media.art': {
+      const { id, mime, data } = value
+      return isArtId(id) && mime === 'image/jpeg' && isBase64(data, MEDIA_MAX_ART_CHARS) ? ok({ type: 'media.art', id, mime, data }) : fail('invalid_field')
+    }
+    case 'power.state': {
+      const { enabled, actions, pending } = value
+      if (typeof enabled !== 'boolean' || !Array.isArray(actions) || actions.length > 16 || !actions.every(isShortText)) return fail('invalid_field')
+      let cleanPending: { action: 'restart' | 'shutdown'; remainingMs: number } | undefined
+      if (pending !== undefined) {
+        if (!isRecord(pending) || (pending.action !== 'restart' && pending.action !== 'shutdown') || !isIndex(pending.remainingMs)) return fail('invalid_field')
+        cleanPending = { action: pending.action, remainingMs: pending.remainingMs }
+      }
+      return ok({ type: 'power.state', enabled, actions: [...actions], ...(cleanPending && { pending: cleanPending }) })
+    }
+    case 'power.result': {
+      const { action, ok: done, error } = value
+      if (!isShortText(action) || typeof done !== 'boolean') return fail('invalid_field')
+      if (error !== undefined && !isShortText(error)) return fail('invalid_field')
+      return ok({ type: 'power.result', action, ok: done, ...(error !== undefined && { error }) })
+    }
     default:
       return typeof value.type === 'string' ? fail('unknown_type') : fail('invalid_field')
   }
+}
+
+/** M2.5: a button's id: exactly BUTTON_ID_CHARS base64url characters (made by the PC). */
+export function isButtonId(value: unknown): value is string {
+  return typeof value === 'string' && value.length === BUTTON_ID_CHARS && /^[A-Za-z0-9_-]+$/.test(value)
+}
+
+function isArtId(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(value)
+}
+
+function isBase64(value: unknown, max: number): value is string {
+  return typeof value === 'string' && value.length >= 4 && value.length <= max && value.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(value)
+}
+
+/**
+ * M2.5: words from the PC shown as they are (a label, a title): 1 to `max` characters, without control characters or ones
+ * that reorder or hide text (joiners stay, so emoji sequences are whole).
+ */
+function isShownText(value: unknown, max: number): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length >= 1 &&
+    value.length <= max &&
+    // eslint-disable-next-line no-control-regex -- control characters are exactly what shown text may not hold.
+    !/[\u0000-\u001f\u007f-\u009f\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/.test(value)
+  )
 }
 
 /**

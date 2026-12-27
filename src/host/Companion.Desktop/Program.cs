@@ -47,9 +47,28 @@ internal static class Program
             return 2;
         }
 
+        // M2.5: the copy that installed or updated this one quits first; this one starts once it is gone.
+        if (launch.WaitFor is { } pid)
+        {
+            Installing.WaitForExit(pid, TimeSpan.FromSeconds(30));
+        }
+
         // A developer copy with its own options (another port or state folder) doesn't block the normal one, and
         // copies with different state folders don't block each other.
         var instanceName = SingleInstance.NameFor(launch.Overrides);
+
+        // M2.5: Windows' Settings › Apps › Uninstall. A copy that runs is asked to quit first, so its folder can go.
+        if (launch.Uninstall)
+        {
+            return Installing.Uninstall(instanceName);
+        }
+
+        // M2.5: a newer copy the owner chose to update to installs itself (the older one has quit), then starts installed.
+        if (launch.Install && launch.Overrides is null && Installing.InstallAndRestart())
+        {
+            return 0;
+        }
+
         using var instance = SingleInstance.Claim(instanceName, () => app?.ShowFromOtherLaunch());
         if (!instance.IsFirst)
         {
@@ -66,6 +85,8 @@ internal static class Program
                 }
             }
 
+            // M2.5: the copy running hears which version this is and where it runs from, so it can offer to update to it.
+            SendToHandoff.TrySendLaunch(instanceName, new LaunchNote(Installing.Executable, Installing.Version), TimeSpan.FromMilliseconds(500));
             instance.SignalFirst();
             return 0;
         }

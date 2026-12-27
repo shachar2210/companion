@@ -9,10 +9,10 @@ on the same home Wi-Fi. No developer tools.
 2. Check it: in PowerShell, run `Get-FileHash .\Companion-<version>-win-x64.zip`. The value must match the `.sha256`
    file. If it doesn't, don't run it.
 3. Right-click the ZIP › **Properties**. If it says the file came from another computer, tick **Unblock** › OK.
-4. Extract it, for example to `%LOCALAPPDATA%\Programs\Companion`. Explorer's **Extract All** box doesn't expand
-   `%LOCALAPPDATA%`: type the full path (`C:\Users\<you>\AppData\Local\Programs\Companion`). Any folder you own works;
-   Companion never writes into it.
-5. Double-click **Companion.exe**.
+4. Extract it anywhere you like, for example your Downloads folder.
+5. Double-click **Companion.exe**. Once it runs, the Overview offers **Install Companion on this PC** (M2.5): it copies
+   itself to `%LOCALAPPDATA%\Programs\Companion` (no administrator rights), adds a Start menu entry and an entry in
+   Windows' Settings › Apps, and starts from there. You can also keep running it from the folder you extracted.
    - **SmartScreen:** "Windows protected your PC" means the Alpha isn't code-signed. Choose **More info › Run
      anyway** only for a ZIP whose SHA-256 matched.
    - **Administrator rights:** Companion never asks for them.
@@ -141,6 +141,34 @@ where it was when Companion is open again within 15 minutes. Details: [photos.md
 
 Details: [send-to-iphone.md](send-to-iphone.md).
 
+## 8. Your own buttons
+
+1. **On the PC:** Companion › **Buttons** › *Add a button* (or *Add some examples*). Choose what it does: open an app or a
+   file, open a folder, open a website, type a text you use often, or press keys (up to four shortcuts in a row). Give it
+   a name, an emoji (or the app's own icon) and a color.
+2. **On the iPhone:** Actions › **Buttons**. A tap does it on the PC; the tile shows a tick, or says why not.
+
+Up to 24. Only the PC knows what a button does: the iPhone only presses it. Details: [buttons.md](buttons.md).
+
+## 9. Now Playing, power and presenting
+
+- **Now Playing:** Actions › **Media** shows what plays on the PC (Spotify, YouTube in a browser, most players): title,
+  artist, artwork and timeline, with play, pause, skip and the PC's volume. Turn it off on the PC in Settings › Now
+  Playing.
+- **Power:** Actions › **PC**: Lock, Screen off, Sleep or Hibernate (whichever your PC can do on request), Restart and
+  Shut down. Sleep, Restart and Shut down ask first; Restart and Shut down wait 30 seconds, and **Cancel** stops them on
+  the iPhone or on the PC's Overview. Turn it off on the PC in Settings › Power.
+- **Presenting:** Actions › PC › **Presentation remote**: a big Next and Back for PowerPoint, Google Slides or a PDF,
+  Start, From here, Black and End, and a timer for your talk (amber near the end, red when over). The iPhone's screen
+  stays on meanwhile.
+
+## 10. Updates
+
+- **Turn on** Settings › General › *Tell me when a new version of Companion is out*: Companion then asks GitHub once a day,
+  and the Overview says when one is out, with a link to it. Off by default.
+- **To update:** download the new ZIP and start its Companion.exe while the old one runs: the old one offers *Update now*
+  on its Overview, then the new one installs itself and starts. Settings and pairings stay.
+
 ## Troubleshooting
 
 | What you see | What to do |
@@ -163,9 +191,11 @@ Details: [send-to-iphone.md](send-to-iphone.md).
 
 ## Removing Companion
 
-1. In Settings, untick **Start Companion when I sign in to Windows**.
-2. Quit Companion (right-click the icon › Quit Companion).
-3. Delete its folder.
-4. To remove your data too, delete `%LOCALAPPDATA%\Companion` (settings, trusted phones, certificates, the token).
-5. **Trusted HTTPS:** you can delete the name or the account on dynv6.com.
-6. **Local HTTPS:** on the iPhone, remove the profile under Settings › General › VPN & Device Management.
+1. **Installed:** Windows' Settings › Apps › Companion › **Uninstall** (or Companion › Settings › Advanced ›
+   **Uninstall…**). It quits Companion, asks whether to remove your settings and pairings too, and removes its Start menu
+   entry, Start with Windows and Explorer's Send to.
+2. **Not installed:** in Settings, untick **Start Companion when I sign in to Windows**, quit Companion (right-click the
+   icon › Quit Companion) and delete its folder. To remove your data too, delete `%LOCALAPPDATA%\Companion` (settings,
+   trusted phones, certificates, the token).
+3. **Trusted HTTPS:** you can delete the name or the account on dynv6.com.
+4. **Local HTTPS:** on the iPhone, remove the profile under Settings › General › VPN & Device Management.

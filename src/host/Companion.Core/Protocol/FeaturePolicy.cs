@@ -28,8 +28,12 @@ public static class FeaturePolicy
     /// switch (<see cref="Companion.Core.Photos.PhotoAccess"/>, on by default), which no phone can change either.
     /// <see cref="Feature.Files"/> (M2.4) only by hosts with a place to send from (what the owner chose on the PC), and
     /// <see cref="Feature.Notifications"/> (M2.4) only by hosts that can send Web Push.
+    /// <see cref="Feature.Buttons"/> (M2.5) only by hosts that keep the owner's buttons, <see cref="Feature.Media"/> only by
+    /// hosts that can tell what plays, and <see cref="Feature.Power"/> only by hosts that can lock or shut down the PC; each of
+    /// the last two also needs the owner's switch on the PC for every request.
     /// </remarks>
-    public static IReadOnlyList<Feature> Implemented { get; } = [Feature.Keyboard, Feature.Clipboard, Feature.Context, Feature.Screen, Feature.Photos, Feature.Files, Feature.Notifications];
+    public static IReadOnlyList<Feature> Implemented { get; } =
+        [Feature.Keyboard, Feature.Clipboard, Feature.Context, Feature.Screen, Feature.Photos, Feature.Files, Feature.Notifications, Feature.Buttons, Feature.Media, Feature.Power];
 
     private static readonly IReadOnlySet<Feature> None = new HashSet<Feature>();
 
@@ -49,6 +53,9 @@ public static class FeaturePolicy
         Feature.Photos => "photos",
         Feature.Files => "files",
         Feature.Notifications => "notifications",
+        Feature.Buttons => "buttons",
+        Feature.Media => "media",
+        Feature.Power => "power",
         _ => throw new ArgumentOutOfRangeException(nameof(feature)),
     };
 }

@@ -1,6 +1,26 @@
 import { describe, expect, it } from 'vitest'
 import fixtures from '../../shared/protocol/fixtures/protocol-v1.json'
 import {
+  BUTTONS_MAX,
+  BUTTON_COLORS,
+  BUTTON_ERRORS,
+  BUTTON_ID_CHARS,
+  BUTTON_IMAGE_PIXELS,
+  BUTTON_KINDS,
+  BUTTON_MAX_EMOJI_LENGTH,
+  BUTTON_MAX_HINT_LENGTH,
+  BUTTON_MAX_IMAGE_CHARS,
+  BUTTON_MAX_LABEL_LENGTH,
+  MEDIA_ACTIONS,
+  MEDIA_ART_PIXELS,
+  MEDIA_ERRORS,
+  MEDIA_MAX_ART_CHARS,
+  MEDIA_MAX_POSITION_MS,
+  MEDIA_MAX_TEXT_LENGTH,
+  MEDIA_STATUSES,
+  POWER_ACTIONS,
+  POWER_ERRORS,
+  POWER_GRACE_SECONDS,
   CloseCode,
   MAX_POINTER_DELTA,
   MAX_SCROLL_DELTA,
@@ -102,6 +122,12 @@ describe('protocol v1 contract (src/shared/protocol/fixtures/protocol-v1.json)',
         expect(rule.feature, type).toBe('notifications')
         expect(rule.budget, type).toBe('control')
         expect(rule.maxBytes, type).toBeLessThanOrEqual(2048)
+      } else if (type.startsWith('buttons.') || type.startsWith('media.') || type.startsWith('power.')) {
+        // M2.5: each needs its own feature and draws from its own budget, within 1 KB.
+        const feature = type.split('.')[0]
+        expect(rule.feature, type).toBe(feature)
+        expect(rule.budget, type).toBe(feature)
+        expect(rule.maxBytes, type).toBeLessThanOrEqual(fixtures.limits.preAuthFrameBytes)
       } else if (type.startsWith('live.')) {
         // M2.2: Live video needs the screen feature; its acknowledgements have a budget of their own.
         expect(rule.feature, type).toBe('screen')
@@ -120,7 +146,32 @@ describe('protocol v1 contract (src/shared/protocol/fixtures/protocol-v1.json)',
         expect(rule.feature, type).toBeNull()
       }
     }
-    expect(fixtures.features.implemented).toEqual(['keyboard', 'clipboard', 'context', 'screen', 'photos', 'files', 'notifications'])
+    expect(fixtures.features.implemented).toEqual(['keyboard', 'clipboard', 'context', 'screen', 'photos', 'files', 'notifications', 'buttons', 'media', 'power'])
+  })
+
+  it('agrees on the owner\'s buttons, Now Playing and power (M2.5)', () => {
+    expect(BUTTONS_MAX).toBe(fixtures.buttons.maxButtons)
+    expect(BUTTON_MAX_LABEL_LENGTH).toBe(fixtures.buttons.maxLabelLength)
+    expect(BUTTON_MAX_EMOJI_LENGTH).toBe(fixtures.buttons.maxEmojiLength)
+    expect(BUTTON_MAX_HINT_LENGTH).toBe(fixtures.buttons.maxHintLength)
+    expect(BUTTON_ID_CHARS).toBe(fixtures.buttons.idChars)
+    expect(BUTTON_IMAGE_PIXELS).toBe(fixtures.buttons.imagePixels)
+    expect(BUTTON_MAX_IMAGE_CHARS).toBe(fixtures.buttons.maxImageChars)
+    expect([...BUTTON_KINDS]).toEqual(fixtures.buttons.kinds)
+    expect([...BUTTON_COLORS]).toEqual(fixtures.buttons.colors)
+    expect([...BUTTON_ERRORS]).toEqual(fixtures.buttons.errors)
+    expect(MEDIA_MAX_TEXT_LENGTH).toBe(fixtures.media.maxTextLength)
+    expect(MEDIA_MAX_POSITION_MS).toBe(fixtures.media.maxPositionMs)
+    expect(MEDIA_ART_PIXELS).toBe(fixtures.media.artPixels)
+    expect(MEDIA_MAX_ART_CHARS).toBe(fixtures.media.maxArtChars)
+    expect([...MEDIA_STATUSES]).toEqual(fixtures.media.statuses)
+    expect([...MEDIA_ACTIONS]).toEqual(fixtures.media.actions)
+    expect([...MEDIA_ERRORS]).toEqual(fixtures.media.errors)
+    expect([...POWER_ACTIONS]).toEqual(fixtures.power.actions)
+    expect(POWER_GRACE_SECONDS).toBe(fixtures.power.graceSeconds)
+    expect([...POWER_ERRORS]).toEqual(fixtures.power.errors)
+    // Asking about once a second while the page is open, and a slider at most every 100 ms, stay inside the budget.
+    expect(1 + 1000 / 100).toBeLessThanOrEqual(fixtures.budgets.media.perSecond)
   })
 
   it('agrees on the Screen Preview limits and codes (M2.1)', () => {

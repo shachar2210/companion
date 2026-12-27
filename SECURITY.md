@@ -32,7 +32,7 @@ The design keeps that power on your own network, behind your explicit approval.
     otherwise).
   - **What the PC keeps:** a hash of each phone's secret, encrypted with DPAPI.
 - **Feature gating:** every message type has a size limit, a rate budget and a required feature. Sensitive
-  features (keyboard, clipboard, app context, screen, photos, files, notifications) are granted only to TLS sessions of devices paired over TLS on
+  features (keyboard, clipboard, app context, screen, photos, files, notifications, buttons, media, power) are granted only to TLS sessions of devices paired over TLS on
   allowed networks.
 - **Screen Preview and Live video (off by default):** only for sessions with the HTTPS-only `screen` feature, only while
   the owner's switch on the PC is on, only after the phone opens the preview, never while the PC is locked or on a
@@ -54,7 +54,14 @@ The design keeps that power on your own network, behind your explicit approval.
 - **Logs:** they never contain tokens, keys, pairing codes, typed or transferred text, window titles or file
   paths of your documents.
 - **The PC never changes** firewall rules, router settings, network profiles or the iPhone's settings.
-- **No telemetry, no auto-update.**
+- **Your own buttons (M2.5)** are made and kept on the PC (encrypted with DPAPI); the phone presses one by its id and
+  never sends or learns a path, web address, text or keys. Each is checked again when read.
+- **Now Playing and power (M2.5)** each have a switch on the PC (on by default). Now Playing is read only while the phone's
+  Media page is open, and titles never reach a log. Sleep, restart and shut down ask on the phone first; restart and shut
+  down wait 30 seconds in Windows' own countdown, cancellable on the PC or the phone, and are never forced.
+  Details: [docs/security.md](docs/security.md#m25-the-owners-buttons-now-playing-power-installing-and-update-checks).
+- **No telemetry, no auto-update.** An update check (M2.5) only when you turn it on: once a day, GitHub's public list of
+  releases, naming nothing but Companion and its version. Nothing is downloaded or installed by itself.
 
 Details: [docs/security.md](docs/security.md) (threat model) and [docs/protocol.md](docs/protocol.md).
 

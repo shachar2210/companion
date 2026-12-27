@@ -131,6 +131,30 @@ public sealed record CompanionServerOptions
     /// <summary>M2.4: how long a test notification waits, so the owner can lock the phone to see it arrive (tests: none).</summary>
     internal TimeSpan PushTestDelay { get; init; } = TimeSpan.FromSeconds(5);
 
+    /// <summary>
+    /// M2.5: the owner's buttons. The desktop app keeps one board for its lifetime (changed only in its window); the console
+    /// host's comes from <c>--buttons</c>. Null: this host offers no buttons, and no session gets the <c>buttons</c> feature.
+    /// </summary>
+    public ButtonBoard? Buttons { get; init; }
+
+    /// <summary>M2.5: how buttons open files, apps, folders and sites (Windows' shell; the dry run and tests: stand-ins).</summary>
+    public Companion.Core.Buttons.IShellLauncher? ButtonShell { get; init; }
+
+    /// <summary>M2.5: the shell's icons for buttons that open an app, a file or a folder; null: emoji only.</summary>
+    public Companion.Core.Buttons.IButtonIcons? ButtonIcons { get; init; }
+
+    /// <summary>M2.5: what plays and the volume (Windows; the dry run: sample tracks). Null: no <c>media</c> feature.</summary>
+    public Companion.Core.Media.IMediaSource? Media { get; init; }
+
+    /// <summary>M2.5: the owner's Now Playing switch (on unless the owner turned it off); null: on.</summary>
+    public Companion.Core.OwnerSwitch? MediaAccess { get; init; }
+
+    /// <summary>M2.5: lock, sleep, restart and shut down (Windows; the dry run: a stand-in). Null: no <c>power</c> feature.</summary>
+    public Companion.Core.Power.IPowerControl? Power { get; init; }
+
+    /// <summary>M2.5: the owner's switch for power from the phone; null: on.</summary>
+    public Companion.Core.OwnerSwitch? PowerAccess { get; init; }
+
     /// <summary>How long an app must stay in front before the phone hears of it (Alt+Tab passes through several).</summary>
     public TimeSpan ContextDebounce { get; init; } = TimeSpan.FromMilliseconds(350);
 

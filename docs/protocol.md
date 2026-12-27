@@ -91,6 +91,12 @@ Input is accepted only after `session.ready`. Pings are allowed in any state aft
 | `push.subscribe` | M2.4: `endpoint` (an https URL, ≤ 1024 characters), `p256dh` (a P-256 point, base64url), `auth` (16 bytes, base64url): this device's Web Push subscription | control (≤ 2 KB); needs `notifications` |
 | `push.unsubscribe` | M2.4: forget this device's subscription | control; needs `notifications` |
 | `push.test` | M2.4: one notification in a few seconds (at most every 30 s) | control; needs `notifications` |
+| `buttons.run` | M2.5: `id` (8 base64url characters, one of the owner's buttons), `req` (1 to 2³¹−1, the phone's number for the press) | buttons (20 burst, 5/s); needs `buttons` |
+| `media.get` | M2.5: what plays and the volume, please (only while the Media page is open, about once a second) | media (30 burst, 12/s); needs `media` |
+| `media.control` | M2.5: `action`: `play`, `pause`, `toggle`, `next`, `previous` or `seek` (with `positionMs`, 0 to a day; no other action carries it) | media; needs `media` |
+| `media.volume` | M2.5: `level` (0-100, an integer), `muted` (true or false), or both | media; needs `media` |
+| `power.run` | M2.5: `action`: `lock`, `screen_off`, `sleep`, `hibernate`, `restart` or `shutdown` | power (6 burst, 1/s); needs `power` |
+| `power.cancel` | M2.5: stop the restart or shutdown counting down | power; needs `power` |
 
 `deviceName` rejects control, format (bidi override, zero-width), separator, private-use and
 unassigned characters, because it is shown in the PC's approval prompt.
@@ -101,7 +107,7 @@ unassigned characters, because it is shown in the PC's approval prompt.
 |---|---|
 | `pair.pending` | `code`: six digits, also shown on the PC; `expiresInMs` |
 | `pair.approved` | `deviceId`, `secret`: the device credential, sent exactly once |
-| `session.ready` | `sessionId`, `hostName`, `heartbeatIntervalMs`, `idleTimeoutMs`; `secure`: true over TLS (HTTPS/WSS); `features`: the optional features the host granted: `clipboard` (M1.1), `keyboard` (M1.2), `context` (M1.5, on hosts that can tell the app in front), `screen` (M2.1, on hosts that can capture the screen), `photos` (M2.3, on hosts that keep received photos; videos too since M2.4), `files` (M2.4, on hosts with a place to send from) and `notifications` (M2.4, on hosts that can send Web Push) over HTTPS, empty over the development transport |
+| `session.ready` | `sessionId`, `hostName`, `heartbeatIntervalMs`, `idleTimeoutMs`; `secure`: true over TLS (HTTPS/WSS); `features`: the optional features the host granted: `clipboard` (M1.1), `keyboard` (M1.2), `context` (M1.5, on hosts that can tell the app in front), `screen` (M2.1, on hosts that can capture the screen), `photos` (M2.3, on hosts that keep received photos; videos too since M2.4), `files` (M2.4, on hosts with a place to send from), `notifications` (M2.4, on hosts that can send Web Push), `buttons`, `media` and `power` (M2.5, on hosts that have them) over HTTPS, empty over the development transport |
 | `pong` | `t`: echoed from the ping; host timing for [diagnostics](diagnostics.md): `receivedAt`, `sentAt` (host monotonic ms; only differences matter), `maxGapMs` (longest silence from this client), `maxStallMs` (longest host stall), `maxInputMs` (slowest SendInput call), all since the previous pong |
 | `transfer.text` | `id` (of the `clipboard.get`), `source`: `clipboard`, `part`, `parts`, `text` |
 | `transfer.ack` | `id`, `part`: the host received this part from the phone |
@@ -125,6 +131,12 @@ unassigned characters, because it is shown in the PC's approval prompt.
 | `file.offer` | M2.4, with `files` only: `id` (the PC's number for the item, the same when offered again), `name` (its name, ≤ 128 characters, never a path, a control or a bidi character), `kind` (`photo`, `video`, `file`; anything else reads as `file`), `mime` (from its extension), `bytes` (≤ 256 MiB) |
 | `file.data` | M2.4: `id`, `offset`, `bytes` (≤ 256 KB), `parts` (= ⌈bytes / 32768⌉); exactly `parts` **binary** messages follow, in order; no other binary sequence comes between |
 | `file.cancel` | M2.4: `id`, `error`: `cancelled` (on the PC), `unreadable` or `changed` (the file isn't what the owner chose any more) |
+| `buttons.state` | M2.5, with `buttons` only, after `session.ready` and on every change: `buttons` (≤ 24, the owner's order), each `{id, label, kind, color, emoji?, image?, hint?}`: `kind` `app`\|`folder`\|`website`\|`text`\|`keys`, `color` one of nine, `image` the shell's icon (PNG, base64, ≤ 16 384 characters), `hint` the shortcut for `keys` (Win+Alt+K). Never a path, address, text or keys |
+| `buttons.result` | M2.5: `req`, `id`, `ok`; `error`: `unknown`, `missing`, `failed`, `busy`, or the keyboard's `modifier_held`, `elevated_target`, `no_target`, `input_failed` |
+| `media.state` | M2.5, the answer to every media message: `session` (null: nothing plays; else `{title, artist?, album?, status, positionMs?, durationMs?, canPlay, canPause, canNext, canPrevious, canSeek, art?}`), `volume` (null, or `{level, muted}`), `error` (`disabled`: the owner's switch is off; `unavailable`) |
+| `media.art` | M2.5: `id`, `mime` (`image/jpeg`), `data` (base64, ≤ 300 px on the longer side): once per session, before the first state that names it |
+| `power.state` | M2.5, with `power` only, after `session.ready` and on every change: `enabled` (the owner's switch), `actions` (what this PC offers now), `pending` (`{action: restart\|shutdown, remainingMs}` while Windows counts down) |
+| `power.result` | M2.5: `action` (asked, or `cancel`), `ok`; `error`: `disabled`, `unsupported`, `failed` or `not_pending` |
 | `push.state` | M2.4, with `notifications` only: `key` (the PC's VAPID public key, 87 base64url characters), `subscribed` (the PC holds this device's subscription), `error` (`unsupported_service` or `failed`, after a `push.subscribe` it refused); after `session.ready` and after every subscribe or unsubscribe |
 
 ## Semantics
@@ -440,6 +452,24 @@ What the owner sends from the PC: [send-to-iphone.md](send-to-iphone.md) has the
   subscribed device gets one notification, encrypted for it (RFC 8291, aes128gcm), identified with VAPID (RFC 8292,
   ES256, 12-hour tokens). Counts and kinds, never names. `404`/`410` from the push service forgets the subscription.
 - **Forgotten** when the device is revoked, or the phone sends `push.unsubscribe`.
+
+## Buttons, Now Playing and power (M2.5)
+
+The owner's buttons, what plays on the PC and its power: [buttons.md](buttons.md) has the design and the owner's checklist.
+
+- **Who.** `buttons`, `media` and `power` are granted like `keyboard`, each only by a host that has it. `media` and
+  `power` also need the owner's switch on the PC (`desktop.json` `nowPlaying`, `power`; on when absent), read for every
+  request: off, media answers `disabled` and reads nothing; power answers `disabled` and does nothing.
+- **Buttons are made on the PC.** The phone presses one by `id`; it never sends or learns a path, an address, a text or
+  keys (the plan's tier 2, [m1-plan.md §6.2](reports/m1-plan.md)). Keys press on the receive loop like `action.run`, text
+  types in chunks off it (one text button at a time: `busy`), apps, files, folders and sites open through the shell off it.
+  One answer per press.
+- **Now Playing asks, the PC answers.** `media.get` only while the Media page is open; each control or volume change is
+  answered by a fresh `media.state`. The PC works one request at a time per session, the latest volume only. Artwork goes
+  once per session (`media.art`), before the state that names it; titles never reach a log.
+- **Power.** `lock` and `screen_off` at once; `sleep` or `hibernate` (only the one this PC offers: sleep needs S1–S3)
+  answer after Windows returns (a PC that slept answers nothing); `restart` and `shutdown` start Windows' 30-second
+  countdown (`power.state.pending`), which `power.cancel` or the owner on the PC stops. Never forced.
 
 ## Keyboard lab (S2, development only)
 

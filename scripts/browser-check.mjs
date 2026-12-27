@@ -86,7 +86,18 @@ const sendDir = mkdtempSync(join(tmpdir(), 'companion-send-'))
 process.on('exit', () => rmSync(sendDir, { recursive: true, force: true }))
 const sendPhoto = join(sendDir, 'Holiday 2026.jpg')
 const sendNotes = join(sendDir, 'notes.txt')
-const host = await startDryRunHost({ tls, local, keyboardLab: true, screenPreview: true, sendFiles: [sendPhoto, sendNotes] })
+// M2.5: the owner's buttons for this check, in the format Companion keeps them in (the dry run opens and types nothing real).
+const buttonsFile = join(sendDir, 'buttons.json')
+writeFileSync(buttonsFile, JSON.stringify({
+  version: 1,
+  buttons: [
+    { id: 'mutemic1', label: 'Mute mic', kind: 'keys', color: 'purple', chords: [['win', 'alt', 'KeyK']], emoji: '🎙️' },
+    { id: 'news0001', label: 'News', kind: 'website', color: 'red', url: 'https://news.example/today', emoji: '📰' },
+    { id: 'signoff1', label: 'Sign-off', kind: 'text', color: 'teal', text: 'CANARY-button Best wishes', emoji: '✍️' },
+    { id: 'download', label: 'Downloads', kind: 'folder', color: 'yellow', path: 'C:\\Users\\Public\\Downloads' },
+  ],
+}))
+const host = await startDryRunHost({ tls, local, keyboardLab: true, screenPreview: true, sendFiles: [sendPhoto, sendNotes], buttonsFile })
 const browser = await launchBrowser(
   tls ? [`--host-resolver-rules=MAP ${host.hostName} 127.0.0.1`]
   : local ? [`--host-resolver-rules=MAP ${host.hostName} 127.0.0.1`, `--ignore-certificate-errors-spki-list=${await verifyLocalCertificate()}`]
@@ -978,7 +989,9 @@ try {
     await until("document.querySelector('.actions-panel') !== null && document.querySelector('.actions-toggle').getAttribute('aria-expanded') === 'true'", 'the Actions panel above the dock')
     const tabs = await evaluate("[...document.querySelectorAll('.actions-panel .keyboard-more-tab')].map((b) => b.textContent.trim())")
     const quick = await evaluate("[...document.querySelectorAll('.actions-panel .keyboard-more-grid[data-page=\"quick\"] button')].map((b) => b.querySelector('.more-label').textContent + ' ' + b.querySelector('.more-hint').textContent)")
-    if (tabs.join(',') !== 'Quick,Shortcuts,Keys,F1–F12,Media' || quick.join(',') !== 'Copy Ctrl+C,Paste Ctrl+V,Undo Ctrl+Z,Select all Ctrl+A,Switch app Alt+Tab,Desktop Win+D') {
+    // M2.5: the owner's buttons, Now Playing and the PC come right after Quick (over HTTP, Media is its keys and there are no buttons).
+    const expectedTabs = secure ? 'Quick,Buttons,Media,PC,Shortcuts,Keys,F1–F12' : 'Quick,Media,PC,Shortcuts,Keys,F1–F12'
+    if (tabs.join(',') !== expectedTabs || quick.join(',') !== 'Copy Ctrl+C,Paste Ctrl+V,Undo Ctrl+Z,Select all Ctrl+A,Switch app Alt+Tab,Desktop Win+D') {
       throw new Error(`unexpected Actions panel: tabs ${tabs.join(', ')}; quick ${quick.join(', ')}`)
     }
     await sleep(300) // The panel's entrance.
@@ -1002,6 +1015,83 @@ try {
     await screenshot('14c-actions-keys.png')
     await tapAt("document.querySelector('.actions-toggle')")
     await until("document.querySelector('.actions-panel') === null", 'a second tap to close Actions')
+  }
+
+  step('M2.5: the owner\'s buttons, Now Playing, power and the presentation remote (dry run: nothing opens, plays, locks or shuts down)')
+  {
+    const tap = (expression) => evaluate(`(() => { const el = ${expression}; if (!el) throw new Error('missing: ' + ${JSON.stringify(expression)}); el.click(); return true })()`)
+    const tab = (label) => evaluate(`(() => { const t = [...document.querySelectorAll('.actions-panel [role=tab]')].find((b) => b.textContent.trim() === ${JSON.stringify(label)}); t.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true })); return true })()`)
+    await evaluate("document.querySelector('.actions-toggle').click()")
+    await until("document.querySelector('.actions-panel') !== null", 'the Actions panel')
+    if (!secure) {
+      await tab('Media')
+      if (await evaluate("document.querySelector('.now-playing') !== null")) throw new Error('Now Playing must need HTTPS')
+      await tab('PC')
+      if (!(await evaluate("document.querySelector('.present-tile')?.disabled === true && document.querySelector('.power') === null"))) throw new Error('over HTTP the presentation remote is disabled and there is no power')
+      pass('over HTTP: no buttons, Media is its keys, the presentation remote is disabled and there are no power buttons')
+    } else {
+      let mark = host.output().length
+      await tab('Buttons')
+      await until("document.querySelectorAll('.deck-tile:not(.deck-skeleton)').length === 4", 'the owner\'s four buttons')
+      const tiles = await evaluate("[...document.querySelectorAll('.deck-tile')].map((t) => t.getAttribute('aria-label') + '|' + t.dataset.color + '|' + (t.querySelector('.deck-emoji')?.textContent ?? ''))")
+      if (tiles.join(';') !== 'Mute mic, Win+Alt+K|purple|🎙️;News|red|📰;Sign-off|teal|✍️;Downloads|yellow|📁') throw new Error(`unexpected tiles: ${tiles.join('; ')}`)
+      await screenshot('25-buttons.png')
+      await tap("document.querySelector('.deck-tile[aria-label^=\"Mute mic\"]')")
+      await host.waitFor((o) => o.slice(mark).includes('[dry-run] keyboard: 1 shortcut(s)'), 'the keys on the PC')
+      await until("document.querySelector('.deck-tile[aria-label^=\"Mute mic\"] .deck-badge[data-state=done]') !== null", 'a tick on the tile')
+      await tap("document.querySelector('.deck-tile[aria-label=News]')")
+      await host.waitFor((o) => o.slice(mark).includes('[dry-run] would open a website'), 'the website (dry run)')
+      await tap("document.querySelector('.deck-tile[aria-label=Sign-off]')")
+      await host.waitFor((o) => /Buttons: .* typed a text\./.test(o.slice(mark)), 'the text typed')
+      const said = host.output().slice(mark)
+      if (said.includes('CANARY-button') || said.includes('news.example') || said.includes('Sign-off') || said.includes('Mute mic')) throw new Error('a press must never log the label, address or text')
+      pass('Buttons: the owner\'s four tiles in their colors and emoji; keys, a website and a text press on the PC and each tile shows a tick; the PC logs kinds only')
+
+      mark = host.output().length
+      await tab('Media')
+      await until("document.querySelector('.np-title')?.textContent === 'Night Drive' && document.querySelector('.np-art img') !== null", 'Now Playing with its artwork')
+      await sleep(400)
+      await screenshot('26-now-playing.png')
+      await tap("document.querySelector('.np-play')")
+      await host.waitFor((o) => o.slice(mark).includes('[dry-run] media: toggle'), 'play/pause on the PC')
+      await until("document.querySelector('.np-play')?.getAttribute('aria-label') === 'Play'", 'paused at once on the phone')
+      await evaluate("(() => { const s = document.querySelector('.np-level'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(s, '70'); s.dispatchEvent(new Event('input', { bubbles: true })); return true })()")
+      await host.waitFor((o) => o.slice(mark).includes('[dry-run] media: volume'), 'the volume on the PC')
+      pass('Now Playing: title, artist and artwork; play/pause and the volume reach the PC, and the screen follows at once')
+
+      mark = host.output().length
+      await tab('PC')
+      await until("document.querySelectorAll('.power-button').length === 5", 'five power buttons')
+      await screenshot('27-pc.png')
+      await tap("document.querySelector('.power-button[data-action=lock]')")
+      await host.waitFor((o) => o.slice(mark).includes('[dry-run] power: would lock this PC'), 'a lock (dry run)')
+      await tap("document.querySelector('.power-button[data-action=shutdown]')")
+      await until("document.querySelector('.power-sheet') !== null", 'a question before shutting down')
+      if (host.output().slice(mark).includes('shut down')) throw new Error('nothing may happen before the owner says yes')
+      await tap("[...document.querySelectorAll('.power-sheet .sheet-button')].find((b) => b.textContent.trim() === 'Shut down')")
+      await until("document.querySelector('.power-pending-text')?.textContent.startsWith('Shutting down in')", 'the countdown')
+      await tap("document.querySelector('.power-cancel')")
+      await host.waitFor((o) => o.slice(mark).includes('[dry-run] power: the countdown is cancelled'), 'the shutdown cancelled')
+      await until("document.querySelector('.power-pending') === null", 'the countdown gone')
+      pass('PC: lock at once; shut down asks first, then counts down, and Cancel stops it')
+
+      mark = host.output().length
+      await tap("document.querySelector('.present-tile')")
+      await until("document.querySelector('.present') !== null && document.querySelector('.actions-panel') === null", 'the presentation remote over the app')
+      await tap("document.querySelector('.present-next')")
+      await host.waitFor((o) => o.slice(mark).includes('[dry-run] keyboard: 1 shortcut(s), 1 key press(es)'), 'Next (Page Down) on the PC')
+      await tap("document.querySelector('.present-timer')")
+      await tap("[...document.querySelectorAll('.present-length')].find((b) => b.textContent.trim() === '10 min')")
+      await tap("[...document.querySelectorAll('.present-timer-panel .sheet-button')].find((b) => b.textContent.trim() === 'Start timer')")
+      await tap("document.querySelector('.present-timer')")
+      await until("document.querySelector('.present-timer')?.dataset.talk === 'running'", 'the talk timer running')
+      await screenshot('28-presentation.png')
+      await tap("document.querySelector('.present-close')")
+      await until("document.querySelector('.present') === null", 'the remote closed')
+      pass('the presentation remote: Next reaches the PC as a key, the talk timer runs, and it closes back to the app')
+    }
+    if (await evaluate("document.querySelector('.actions-panel') !== null")) await evaluate("document.querySelector('.actions-toggle').click()")
+    await until("document.querySelector('.actions-panel') === null", 'Actions closed')
   }
 
   step('M1.5: the action row follows the app in front (dry run: A pretends another app is in front)')
@@ -1049,7 +1139,7 @@ try {
       await tapAt("document.querySelector('.actions-toggle')")
       await until("document.querySelector('.actions-panel') !== null && document.querySelector('.context-row') === null", 'Actions open, the row out of the way')
       const tabs = await evaluate("[...document.querySelectorAll('.actions-panel .keyboard-more-tab')].map((b) => b.textContent.trim()).join(',')")
-      if (tabs !== 'VS Code,Shortcuts,Keys,F1–F12,Media') throw new Error(`Actions should open on the VS Code page, got ${tabs}`)
+      if (tabs !== 'VS Code,Buttons,Media,PC,Shortcuts,Keys,F1–F12') throw new Error(`Actions should open on the VS Code page, got ${tabs}`)
       await tapAt("document.querySelector('.actions-toggle')")
       await until("document.querySelector('.context-row') !== null", 'the row back after closing Actions')
       pass('the row follows the app in front (General → VS Code) without resizing the touchpad; Terminal reaches the PC; Actions opens on the VS Code page and the row steps aside')

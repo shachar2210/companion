@@ -23,7 +23,7 @@ namespace Companion.Host;
 /// is abandoned before it can reach the clipboard or the keyboard, Screen Preview (M2.1) stops, a photo or video still
 /// arriving (M2.3) is kept for its device to resume (M2.4), and an item on its way to the phone (M2.4) waits again.
 /// </summary>
-public sealed class ControlConnection : ITransferChannel, IScreenChannel, IPhotoChannel, ISendChannel
+public sealed class ControlConnection : ITransferChannel, IScreenChannel, IPhotoChannel, ISendChannel, IButtonsChannel, IMediaChannel, IPowerChannel
 {
     private static readonly HostMessageJsonContext Json = HostMessageJsonContext.Default;
 
@@ -50,6 +50,9 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel, IPhoto
     private readonly ScreenPreviewSession? _screen;
     private readonly PhotoSession? _photos;
     private readonly SendSession? _send;
+    private readonly ButtonsSession? _buttons;
+    private readonly MediaSession? _media;
+    private readonly PowerSession? _power;
     private readonly PushService? _push;
     private readonly byte[] _discard = new byte[1024];
 
@@ -93,7 +96,10 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel, IPhoto
         ScreenPreviewService? screen = null,
         PhotoService? photos = null,
         SendService? send = null,
-        PushService? push = null)
+        PushService? push = null,
+        ButtonsService? buttons = null,
+        MediaService? media = null,
+        PowerService? power = null)
     {
         _socket = socket;
         RemoteAddress = remoteAddress;
@@ -114,6 +120,9 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel, IPhoto
         _photos = photos is null ? null : new PhotoSession(photos, this, () => Device?.Name, () => Device?.DeviceId);
         _send = send is null ? null : new SendSession(send, this, () => Device?.Name);
         _push = push;
+        _buttons = buttons is null ? null : new ButtonsSession(buttons, this, () => Device?.Name);
+        _media = media is null ? null : new MediaSession(media, this);
+        _power = power is null ? null : new PowerSession(power, this, () => Device?.Name);
     }
 
     private enum Phase
@@ -229,6 +238,9 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel, IPhoto
         _screen?.Abort();
         _photos?.Abort(keepForResume: KeepsUploads(closeCode));
         _send?.Abort();
+        _buttons?.Abort();
+        _media?.Abort();
+        _power?.Abort();
         lease?.Dispose();
         attempt?.Cancel();
         _ = SendCloseAsync((WebSocketCloseStatus)closeCode, reason);
@@ -401,6 +413,30 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel, IPhoto
                 // After a few seconds, so the owner can lock the phone to see it arrive; at most every 30 seconds.
                 _push!.TryTest(Device!.DeviceId, Device.Name, _options.PushTestDelay);
                 break;
+            case (Phase.Active, ButtonsRunMessage) when _buttons is null:
+            case (Phase.Active, MediaGetMessage or MediaControlMessage or MediaVolumeMessage) when _media is null:
+            case (Phase.Active, PowerRunMessage or PowerCancelMessage) when _power is null:
+                // Never granted without them; a backstop only.
+                RequestClose(CloseCodes.FeatureUnavailable, "this feature is not available on this connection");
+                return;
+            case (Phase.Active, ButtonsRunMessage press):
+                await _buttons!.OnRunAsync(press); // Keys on the receive loop like an action; text and opening on tasks of their own.
+                break;
+            case (Phase.Active, MediaGetMessage):
+                _media!.OnGet(); // Read and answered off the receive loop.
+                break;
+            case (Phase.Active, MediaControlMessage control):
+                _media!.OnControl(control);
+                break;
+            case (Phase.Active, MediaVolumeMessage volume):
+                _media!.OnVolume(volume);
+                break;
+            case (Phase.Active, PowerRunMessage run):
+                _power!.OnRun(run); // Off the receive loop: sleep returns only once the PC is awake again.
+                break;
+            case (Phase.Active, PowerCancelMessage):
+                _power!.OnCancel();
+                break;
             default:
                 RequestClose(CloseCodes.ProtocolError, "unexpected message in this state");
                 return;
@@ -512,6 +548,22 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel, IPhoto
     Task ISendChannel.EnterBinaryAsync() => _binarySequence.WaitAsync();
 
     void ISendChannel.ExitBinary() => _binarySequence.Release();
+
+    InputLease? IButtonsChannel.Lease => ((ITransferChannel)this).Lease;
+
+    Task IButtonsChannel.SendButtonsStateAsync(ButtonsStateMessage state) => SendAsync(state, Json.ButtonsStateMessage);
+
+    Task IButtonsChannel.SendButtonsResultAsync(ButtonsResultMessage result) => SendAsync(result, Json.ButtonsResultMessage);
+
+    void IButtonsChannel.Injecting() => _keysInjecting?.Invoke();
+
+    Task IMediaChannel.SendMediaStateAsync(MediaStateMessage state) => SendAsync(state, Json.MediaStateMessage);
+
+    Task IMediaChannel.SendMediaArtAsync(MediaArtMessage art) => SendAsync(art, Json.MediaArtMessage);
+
+    Task IPowerChannel.SendPowerStateAsync(PowerStateMessage state) => SendAsync(state, Json.PowerStateMessage);
+
+    Task IPowerChannel.SendPowerResultAsync(PowerResultMessage result) => SendAsync(result, Json.PowerResultMessage);
 
     /// <summary>M2.4: this device's notifications: the PC's push key, whether it holds a subscription, and why it refused one.</summary>
     private Task SendPushStateAsync(string? error) =>
@@ -873,6 +925,18 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel, IPhoto
             await SendPushStateAsync(null);
         }
 
+        if (_features.Contains(Feature.Buttons) && _buttons is not null)
+        {
+            // M2.5: the owner's buttons, now and whenever they change.
+            _buttons.Start();
+        }
+
+        if (_features.Contains(Feature.Power) && _power is not null)
+        {
+            // M2.5: what this PC lets the phone do to its power, now and whenever it changes.
+            _power.Start();
+        }
+
         if (_features.Contains(Feature.Files) && _send is not null)
         {
             // M2.4: what the owner sends to the phone goes now (last: the phone knows everything else first).
@@ -951,6 +1015,9 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel, IPhoto
         _screen?.Abort();
         _photos?.Abort();
         _send?.Abort();
+        _buttons?.Abort();
+        _media?.Abort();
+        _power?.Abort();
         lease?.Dispose();
         attempt?.Cancel();
         _sessions.Untrack(this);

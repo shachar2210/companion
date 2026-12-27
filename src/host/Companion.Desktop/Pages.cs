@@ -21,6 +21,9 @@ internal enum PageKind
     Overview,
     Pair,
     Devices,
+
+    /// <summary>M2.5: the owner's own buttons for the iPhone.</summary>
+    Buttons,
     Settings,
     Activity,
 
@@ -53,6 +56,17 @@ internal sealed class OverviewPage : Page
     private readonly FlatButton _sendCancel = new("Cancel sending", ButtonKind.Quiet);
     private readonly FlatButton _sendClear = new("Clear list", ButtonKind.Quiet);
 
+    // M2.5: a restart or shutdown an iPhone asked for, while Windows counts down: when, and Cancel. Ticks once a second, only
+    // while there is one.
+    private readonly Card _power = new() { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Visible = false, Edge = Theme.Bad };
+    private readonly Label _powerTitle = Ui.Text(string.Empty, Theme.Heading);
+    private readonly Label _powerDetail = Ui.Text("Apps with unsaved work may still ask you first.", color: Theme.Muted);
+    private readonly FlatButton _powerCancel = new("Cancel", ButtonKind.Primary);
+    private readonly System.Windows.Forms.Timer _powerTick = new() { Interval = 1000 };
+
+    // M2.5: offers (install, update), one card each, under the countdown.
+    private readonly FlowLayoutPanel _offers = Ui.Stack();
+
     public OverviewPage(IDesktopHost host, INavigator navigator)
         : base("Overview")
     {
@@ -64,6 +78,20 @@ internal sealed class OverviewPage : Page
         heroStack.Dock = DockStyle.Top;
         _hero.Controls.Add(heroStack);
         Add(_hero);
+
+        _powerTitle.Margin = new Padding(0, 0, 0, 4);
+        _powerCancel.Click += (_, _) =>
+        {
+            _powerDetail.Text = _host.CancelPower();
+            RefreshPower(_host);
+        };
+        var powerStack = Ui.Stack(_powerTitle, _powerDetail, Ui.Row(_powerCancel));
+        powerStack.Dock = DockStyle.Top;
+        _power.Controls.Add(powerStack);
+        Add(_power, gap: 0);
+        _powerTick.Tick += (_, _) => RefreshPower(_host);
+        Disposed += (_, _) => _powerTick.Dispose();
+        Add(_offers, gap: 0);
         Add(_attention, gap: 0);
         var tableCard = new Card { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(16, 4, 16, 4) };
         _table.Dock = DockStyle.Top;
@@ -187,7 +215,77 @@ internal sealed class OverviewPage : Page
         }
 
         _attention.ResumeLayout();
+        RefreshOffers(host);
+        RefreshPower(host);
         RefreshSend(host);
+    }
+
+    /// <summary>M2.5: what the owner may want now: an update, or installing this copy (each can be put off for this run).</summary>
+    private void RefreshOffers(IDesktopHost host)
+    {
+        _offers.SuspendLayout();
+        foreach (Control old in _offers.Controls.Cast<Control>().ToList())
+        {
+            old.Dispose();
+        }
+
+        foreach (var offer in host.Offers)
+        {
+            var title = Ui.Text(offer.Title, Theme.Heading);
+            title.Margin = new Padding(0, 0, 0, 4);
+            var problem = Ui.Text(string.Empty, color: Theme.Bad);
+            problem.Visible = false;
+            var accept = new FlatButton(offer.Action, ButtonKind.Primary);
+            var target = offer;
+            accept.Click += (_, _) =>
+            {
+                if (host.AcceptOffer(target) is { } words)
+                {
+                    problem.Text = words;
+                    problem.Visible = true;
+                    ReflowAll();
+                }
+            };
+            var later = new FlatButton("Not now", ButtonKind.Quiet);
+            later.Click += (_, _) => host.DismissOffer(target);
+            var card = Ui.CardOf(title, Ui.Text(offer.Text, color: Theme.Muted), problem, Ui.Row(accept, later));
+            card.Edge = Theme.Accent;
+            card.Dock = DockStyle.None;
+            card.Margin = new Padding(0, 0, 0, 10);
+            _offers.Controls.Add(card);
+        }
+
+        _offers.ResumeLayout();
+    }
+
+    /// <summary>M2.5: the countdown card, shown only while an iPhone's restart or shutdown is on its way.</summary>
+    private void RefreshPower(IDesktopHost host)
+    {
+        if (host.PowerPending is { } pending)
+        {
+            var left = Math.Max(0, (int)Math.Ceiling((pending.At - DateTimeOffset.UtcNow).TotalSeconds));
+            _powerTitle.Text = pending.Action == Companion.Core.Power.PowerAction.Restart
+                ? $"Your iPhone is restarting this PC in {left} s"
+                : $"Your iPhone is shutting down this PC in {left} s";
+            _powerCancel.Text = pending.Action == Companion.Core.Power.PowerAction.Restart ? "Cancel the restart" : "Cancel the shutdown";
+            if (!_power.Visible)
+            {
+                _powerDetail.Text = "Apps with unsaved work may still ask you first.";
+                _power.Visible = true;
+                ReflowAll();
+            }
+
+            _powerTick.Enabled = true;
+        }
+        else
+        {
+            _powerTick.Enabled = false;
+            if (_power.Visible)
+            {
+                _power.Visible = false;
+                ReflowAll();
+            }
+        }
     }
 
     private void Act(OverviewAction action)

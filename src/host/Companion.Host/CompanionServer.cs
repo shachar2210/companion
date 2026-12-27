@@ -1,3 +1,4 @@
+using Companion.Core.Buttons;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Security;
@@ -55,7 +56,10 @@ public sealed class CompanionServer : IAsyncDisposable
             .Where(f => f != Feature.Screen || options.ScreenCapture is not null)
             .Where(f => f != Feature.Photos || options.Photos is not null)
             .Where(f => f != Feature.Files || options.Outbox is not null)
-            .Where(f => f != Feature.Notifications || (options.PushStore is not null && options.PushTransport is not null));
+            .Where(f => f != Feature.Notifications || (options.PushStore is not null && options.PushTransport is not null))
+            .Where(f => f != Feature.Buttons || options.Buttons is not null)
+            .Where(f => f != Feature.Media || options.Media is not null)
+            .Where(f => f != Feature.Power || options.Power is not null);
         _options = options with { Features = [.. features] };
         _time = time;
 
@@ -102,7 +106,31 @@ public sealed class CompanionServer : IAsyncDisposable
         {
             Send = new SendService(outbox, Push, options.HostName);
         }
+
+        if (options.Buttons is { } buttons)
+        {
+            Buttons = new ButtonsService(buttons, options.ButtonShell ?? new DryRunShellLauncher(_ => { }), options.ButtonIcons ?? NoButtonIcons.Instance, time);
+        }
+
+        if (options.Media is { } media)
+        {
+            Media = new MediaService(media, options.MediaAccess ?? new Companion.Core.OwnerSwitch(true));
+        }
+
+        if (options.Power is { } power)
+        {
+            Power = new PowerService(power, options.PowerAccess ?? new Companion.Core.OwnerSwitch(true), time);
+        }
     }
+
+    /// <summary>M2.5: the owner's buttons as phones press them; null when this host offers none.</summary>
+    public ButtonsService? Buttons { get; }
+
+    /// <summary>M2.5: Now Playing; null when this host can't tell what plays.</summary>
+    public MediaService? Media { get; }
+
+    /// <summary>M2.5: power from the phone; null when this host can't do it.</summary>
+    public PowerService? Power { get; }
 
     public InputDispatcher Input { get; }
 
@@ -337,6 +365,7 @@ public sealed class CompanionServer : IAsyncDisposable
         Photos?.Dispose();
         Send?.Dispose();
         Push?.Dispose();
+        Power?.Dispose();
         Input.ReleaseAll();
     }
 
@@ -432,7 +461,8 @@ public sealed class CompanionServer : IAsyncDisposable
             var remote = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
             var connection = new ControlConnection(
                 socket, remote, ArrivedViaLan(context), _options, Sessions, Pairing, Devices, _time, Clock, StallMonitor,
-                _options.Clipboard ?? UnavailableClipboard.Instance, report => TransferFinished?.Invoke(report), () => TextInjecting?.Invoke(), _lab, Apps, ScreenPreview, Photos, Send, Push);
+                _options.Clipboard ?? UnavailableClipboard.Instance, report => TransferFinished?.Invoke(report), () => TextInjecting?.Invoke(), _lab, Apps, ScreenPreview, Photos, Send, Push,
+                Buttons, Media, Power);
             await connection.RunAsync();
         }
         finally

@@ -215,6 +215,89 @@ public sealed record PushStateMessage(
     bool Subscribed,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Error = null) : HostMessage("push.state");
 
+/// <summary>
+/// M2.5: one of the owner's buttons as the phone shows it: its label, kind and color, the emoji or the app's own icon (a PNG in
+/// base64) and, for keys, the shortcut it presses. Never the path, web address or text it uses.
+/// </summary>
+public sealed record ButtonInfo(
+    string Id,
+    string Label,
+    string Kind,
+    string Color,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Emoji = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Image = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Hint = null)
+{
+    public override string ToString() => $"ButtonInfo {{ Id = {Id}, Kind = {Kind} }}";
+}
+
+/// <summary>M2.5: the owner's buttons, in their order (<c>buttons.state</c>); sent after session.ready and whenever they change.</summary>
+public sealed record ButtonsStateMessage(IReadOnlyList<ButtonInfo> Buttons) : HostMessage("buttons.state")
+{
+    public override string ToString() => $"ButtonsState {{ {Buttons.Count} button(s) }}";
+}
+
+/// <summary>M2.5: press <paramref name="Req"/> of button <paramref name="Id"/> happened (<paramref name="Ok"/>) or not (<paramref name="Error"/>).</summary>
+public sealed record ButtonsResultMessage(
+    int Req,
+    string Id,
+    bool Ok,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Error = null) : HostMessage("buttons.result");
+
+/// <summary>M2.5: what plays on the PC, for the phone's Now Playing (titles never reach a log: <see cref="ToString"/>).</summary>
+public sealed record MediaSessionInfo(
+    string Title,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Artist,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Album,
+    string Status,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? PositionMs,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? DurationMs,
+    bool CanPlay,
+    bool CanPause,
+    bool CanNext,
+    bool CanPrevious,
+    bool CanSeek,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Art = null)
+{
+    public override string ToString() => $"MediaSessionInfo {{ Status = {Status}, Title = ***, Art = {Art ?? "none"} }}";
+}
+
+/// <summary>M2.5: the PC's output volume, 0 to 100, and its mute.</summary>
+public sealed record MediaVolumeInfo(int Level, bool Muted);
+
+/// <summary>
+/// M2.5: what plays and the volume (<c>media.state</c>), the answer to every media request. Both null with
+/// <paramref name="Error"/> <c>disabled</c> when the owner's switch is off.
+/// </summary>
+public sealed record MediaStateMessage(
+    MediaSessionInfo? Session,
+    MediaVolumeInfo? Volume,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Error = null) : HostMessage("media.state");
+
+/// <summary>M2.5: artwork <paramref name="Id"/> (<c>media.art</c>), a JPEG in base64, sent once per session before the state that names it.</summary>
+public sealed record MediaArtMessage(string Id, string Mime, string Data) : HostMessage("media.art")
+{
+    public override string ToString() => $"MediaArt {{ Id = {Id}, {Data.Length} characters }}";
+}
+
+/// <summary>M2.5: a restart or shutdown Windows counts down: which, and how long is left.</summary>
+public sealed record PowerPendingInfo(string Action, int RemainingMs);
+
+/// <summary>
+/// M2.5: what the phone may do to this PC's power right now (<c>power.state</c>): whether the owner allows it, the actions this
+/// PC offers, and a restart or shutdown on its way.
+/// </summary>
+public sealed record PowerStateMessage(
+    bool Enabled,
+    IReadOnlyList<string> Actions,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PowerPendingInfo? Pending = null) : HostMessage("power.state");
+
+/// <summary>M2.5: the answer to <c>power.run</c> or <c>power.cancel</c> (<paramref name="Action"/> is what was asked).</summary>
+public sealed record PowerResultMessage(
+    string Action,
+    bool Ok,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Error = null) : HostMessage("power.result");
+
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(PairPendingMessage))]
 [JsonSerializable(typeof(PairApprovedMessage))]
@@ -242,4 +325,10 @@ public sealed record PushStateMessage(
 [JsonSerializable(typeof(FileDataMessage))]
 [JsonSerializable(typeof(FileCancelMessage))]
 [JsonSerializable(typeof(PushStateMessage))]
+[JsonSerializable(typeof(ButtonsStateMessage))]
+[JsonSerializable(typeof(ButtonsResultMessage))]
+[JsonSerializable(typeof(MediaStateMessage))]
+[JsonSerializable(typeof(MediaArtMessage))]
+[JsonSerializable(typeof(PowerStateMessage))]
+[JsonSerializable(typeof(PowerResultMessage))]
 public sealed partial class HostMessageJsonContext : JsonSerializerContext;

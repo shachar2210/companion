@@ -1,4 +1,4 @@
-# Security (M0 → M2.4)
+# Security (M0 → M2.5)
 
 > **Two transports.** With `--tls-cert`/`--tls-key` the host serves HTTPS/WSS with a publicly trusted
 > certificate ([s1-https.md](s1-https.md)). With `--insecure-dev-http` it serves the unencrypted
@@ -308,6 +308,65 @@ paired over HTTPS, an allowed network); none exists over the development transpo
   notifications to the subscribed iPhones, not read anything.
 - **Video players and image viewers** on the PC (Media Player, Photos) open what the paired phone sent, like photos in
   M2.3; *Only save them* keeps anything from opening by itself.
+
+## M2.5: the owner's buttons, Now Playing, power, installing and update checks
+
+Reviewed for the M2.5 branch (2026-12-27). The three new features sit behind the same gate as the keyboard (HTTPS, a device
+paired over HTTPS, an allowed network); none exists over the development transport. A paired phone could already press any
+key, so the bar is: nothing here may do more than the owner set up, or be steered by what a phone sends.
+
+**The owner's buttons.**
+
+- **Made on the PC, pressed by id** (the plan's tier 2): the protocol has no message that names a program, path, address,
+  text or keys; `buttons.run` carries an 8-character id that must be one of the owner's buttons (else `unknown`). The phone
+  learns only labels, kinds, colors, emoji, the shell's icons and a keys button's shortcut.
+- **Kept encrypted** (DPAPI, `buttons.dpapi`): a text button may hold an address or a phrase. Checked again when read: a full
+  path, an http or https address with a host and no user name (no `file:`, `javascript:` or `ms-settings:`), text without
+  control characters, 1–4 chords; a damaged or edited file gives fewer buttons, never another kind. Labels, paths,
+  addresses and texts never reach a log (`ButtonDefinition.ToString` and the Activity lines name the kind only).
+- **Opening** goes through the shell with the owner's exact path or address (an app the owner chose, its folder as the
+  working directory), only after the path still exists; an app that asks for administrator rights still shows Windows'
+  own prompt on the PC. **Typing** goes through the same path as Type it (Unicode, no shortcuts), one text at a time.
+
+**Now Playing.**
+
+- **Read only Windows' own media session** (what its volume flyout shows): title, artist, album, artwork, status and
+  timeline, and the default output's volume. Nothing about the app or its window, no window titles, no files.
+- **Asked for, never pushed:** only while the phone's Media page is open, about once a second; nothing runs on the PC
+  otherwise. The owner's switch turns it off (answered `disabled`, nothing read). Titles never reach a log; artwork is
+  re-encoded on the PC (a JPEG of at most 300 px), so what the phone gets is always a plain picture.
+- **Controls** are the session's own (play, pause, skip, seek) and the volume: no more than the media keys already did.
+
+**Power.**
+
+- **What a paired phone could already do with keys** (Win+L, the power menu), behind the owner's switch (off: `disabled`,
+  nothing happens). Sleep, hibernate, restart and shut down **ask on the phone first**; restart and shut down **wait 30
+  seconds** in Windows' own countdown, shown on the PC (Overview card, notification, Activity) and cancellable on either
+  side; nothing is forced, so apps with unsaved work can still stop it. Only a countdown Companion started is cancelled.
+- **Privileges:** Companion enables SeShutdownPrivilege in its own token only for these calls (every user has it). Tests
+  never call Windows' power functions: they use stand-ins.
+
+**Installing and update checks.**
+
+- **Per user, no administrator:** `%LOCALAPPDATA%\Programs\Companion`, a Start menu shortcut, and an Apps entry in HKCU.
+  An existing folder is replaced only if it has Companion's marker, and only whole (a complete copy first, then a swap).
+  Uninstalling deletes only a folder with the marker, and the data folder only when the owner ticks it and it holds
+  Companion's `desktop.json`.
+- **A second launch's note** (its path and version, over the same per-user, per-session pipe as Send to) only offers an
+  update on the Overview: nothing runs until the owner clicks *Update now*, and the path must be a full path to a
+  Companion.exe.
+- **Update checks are off by default.** When the owner turns them on: one GET a day to GitHub's public releases list of
+  this project, with the user agent `Companion/<version>` and nothing else; only this project's release pages on github.com
+  are ever offered, and nothing is downloaded or run.
+
+**Residual risks:**
+
+- **A button does what the owner set up** for whoever holds the paired phone, as the keyboard does: a website button opens
+  that site, a text button types that text into whatever is in front.
+- **What plays on the PC** is visible to the paired phone while Now Playing is on (titles and artwork).
+- **Power:** a paired phone can lock the PC or put it to sleep at once, and restart or shut it down after 30 seconds unless
+  someone cancels.
+- **The update check** tells GitHub that a Companion of this version runs at this IP address, once a day, while it is on.
 
 ## M0 notes
 

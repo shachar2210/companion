@@ -3,13 +3,16 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization.Metadata;
 using Companion.Core.Actions;
+using Companion.Core.Buttons;
 using Companion.Core.Context;
 using Companion.Core.Input;
 using Companion.Core.Keyboard;
+using Companion.Core.Media;
 using Companion.Core.Pairing;
 using Companion.Core.Files;
 using Companion.Core.Notifications;
 using Companion.Core.Photos;
+using Companion.Core.Power;
 using Companion.Core.Protocol;
 using Companion.Core.Screen;
 using Companion.Core.Transfers;
@@ -105,6 +108,12 @@ public sealed class ProtocolContractTests
                 "file.data" => HostMessageJsonContext.Default.FileDataMessage,
                 "file.cancel" => HostMessageJsonContext.Default.FileCancelMessage,
                 "push.state" => HostMessageJsonContext.Default.PushStateMessage,
+                "buttons.state" => HostMessageJsonContext.Default.ButtonsStateMessage,
+                "buttons.result" => HostMessageJsonContext.Default.ButtonsResultMessage,
+                "media.state" => HostMessageJsonContext.Default.MediaStateMessage,
+                "media.art" => HostMessageJsonContext.Default.MediaArtMessage,
+                "power.state" => HostMessageJsonContext.Default.PowerStateMessage,
+                "power.result" => HostMessageJsonContext.Default.PowerResultMessage,
                 var other => throw new InvalidOperationException($"No C# type for '{other}'"),
             };
 
@@ -153,6 +162,9 @@ public sealed class ProtocolContractTests
             ["live"] = (RateBudgets.Default.Live, "close"),
             ["photo"] = (RateBudgets.Default.Photo, "close"),
             ["file"] = (RateBudgets.Default.File, "close"),
+            ["buttons"] = (RateBudgets.Default.Buttons, "close"),
+            ["media"] = (RateBudgets.Default.Media, "close"),
+            ["power"] = (RateBudgets.Default.Power, "close"),
         };
 
         Assert.Equal(expected.Keys.Order(), budgets.EnumerateObject().Select(p => p.Name).Where(n => n != "$comment").Order());
@@ -213,6 +225,24 @@ public sealed class ProtocolContractTests
             Assert.Equal(Feature.Notifications, MessagePolicy.For(parsed).Feature);
             Assert.Equal(MessageBudget.Control, MessagePolicy.For(parsed).Budget);
         }
+        else if (parsed is ButtonsRunMessage)
+        {
+            // M2.5: a press of the owner's buttons needs their feature and draws from its own budget.
+            Assert.Equal(Feature.Buttons, MessagePolicy.For(parsed).Feature);
+            Assert.Equal(MessageBudget.Buttons, MessagePolicy.For(parsed).Budget);
+        }
+        else if (parsed is MediaGetMessage or MediaControlMessage or MediaVolumeMessage)
+        {
+            // M2.5: every Now Playing request needs the media feature and draws from its own budget.
+            Assert.Equal(Feature.Media, MessagePolicy.For(parsed).Feature);
+            Assert.Equal(MessageBudget.Media, MessagePolicy.For(parsed).Budget);
+        }
+        else if (parsed is PowerRunMessage or PowerCancelMessage)
+        {
+            // M2.5: power requests need the power feature and draw from their own small budget.
+            Assert.Equal(Feature.Power, MessagePolicy.For(parsed).Feature);
+            Assert.Equal(MessageBudget.Power, MessagePolicy.For(parsed).Budget);
+        }
         else if (parsed is LiveAckMessage)
         {
             // M2.2: Live's acknowledgements need the screen feature and have a budget of their own (30 a second).
@@ -246,7 +276,53 @@ public sealed class ProtocolContractTests
 
         Assert.Equal(Enum.GetValues<Feature>().Select(FeaturePolicy.WireName), features.GetProperty("known").EnumerateArray().Select(e => e.GetString()));
         Assert.Equal(FeaturePolicy.Implemented.Select(FeaturePolicy.WireName), features.GetProperty("implemented").EnumerateArray().Select(e => e.GetString()));
-        Assert.Equal([Feature.Keyboard, Feature.Clipboard, Feature.Context, Feature.Screen, Feature.Photos, Feature.Files, Feature.Notifications], FeaturePolicy.Implemented);
+        Assert.Equal(
+            [Feature.Keyboard, Feature.Clipboard, Feature.Context, Feature.Screen, Feature.Photos, Feature.Files, Feature.Notifications, Feature.Buttons, Feature.Media, Feature.Power],
+            FeaturePolicy.Implemented);
+    }
+
+    [Fact]
+    public void Button_limits_kinds_colors_and_codes_match_the_contract()
+    {
+        var buttons = Fixtures.GetProperty("buttons");
+
+        Assert.Equal(ButtonsProtocol.MaxButtons, buttons.GetProperty("maxButtons").GetInt32());
+        Assert.Equal(ButtonsProtocol.MaxLabelLength, buttons.GetProperty("maxLabelLength").GetInt32());
+        Assert.Equal(ButtonsProtocol.MaxEmojiLength, buttons.GetProperty("maxEmojiLength").GetInt32());
+        Assert.Equal(ButtonsProtocol.MaxHintLength, buttons.GetProperty("maxHintLength").GetInt32());
+        Assert.Equal(ButtonsProtocol.IdChars, buttons.GetProperty("idChars").GetInt32());
+        Assert.Equal(ButtonsProtocol.ImagePixels, buttons.GetProperty("imagePixels").GetInt32());
+        Assert.Equal(ButtonsProtocol.MaxImageChars, buttons.GetProperty("maxImageChars").GetInt32());
+        Assert.Equal(ButtonsProtocol.Kinds.All, buttons.GetProperty("kinds").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(ButtonsProtocol.Colors.All, buttons.GetProperty("colors").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(ButtonsProtocol.Errors.All, buttons.GetProperty("errors").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(Enum.GetValues<ButtonKind>().Select(ButtonRules.WireKind), ButtonsProtocol.Kinds.All);
+    }
+
+    [Fact]
+    public void Media_limits_statuses_actions_and_codes_match_the_contract()
+    {
+        var media = Fixtures.GetProperty("media");
+
+        Assert.Equal(MediaProtocol.MaxTextLength, media.GetProperty("maxTextLength").GetInt32());
+        Assert.Equal(MediaProtocol.MaxPositionMs, media.GetProperty("maxPositionMs").GetInt64());
+        Assert.Equal(MediaProtocol.ArtPixels, media.GetProperty("artPixels").GetInt32());
+        Assert.Equal(MediaProtocol.MaxArtChars, media.GetProperty("maxArtChars").GetInt32());
+        Assert.Equal(MediaProtocol.Statuses.All, media.GetProperty("statuses").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(MediaProtocol.Actions.All, media.GetProperty("actions").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(MediaProtocol.Errors.All, media.GetProperty("errors").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(Enum.GetValues<MediaStatus>().Select(MediaText.Status), MediaProtocol.Statuses.All);
+    }
+
+    [Fact]
+    public void Power_actions_grace_and_codes_match_the_contract()
+    {
+        var power = Fixtures.GetProperty("power");
+
+        Assert.Equal(PowerProtocol.Actions.All, power.GetProperty("actions").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(Enum.GetValues<PowerAction>().Select(PowerProtocol.WireName), PowerProtocol.Actions.All);
+        Assert.Equal(PowerProtocol.GraceSeconds, power.GetProperty("graceSeconds").GetInt32());
+        Assert.Equal(PowerProtocol.Errors.All, power.GetProperty("errors").EnumerateArray().Select(e => e.GetString()));
     }
 
     [Fact]
@@ -657,6 +733,23 @@ public sealed class ProtocolContractTests
                 Assert.DoesNotContain("web.push", subscribe.ToString(), StringComparison.Ordinal);
                 break;
             case PushUnsubscribeMessage or PushTestMessage:
+                break;
+            case ButtonsRunMessage press:
+                Assert.Equal(expected.GetProperty("id").GetString(), press.Id);
+                Assert.Equal(expected.GetProperty("req").GetInt32(), press.Req);
+                break;
+            case MediaGetMessage or PowerCancelMessage:
+                break;
+            case MediaControlMessage control:
+                Assert.Equal(expected.GetProperty("action").GetString(), MediaProtocol.Actions.All[(int)control.Action]);
+                Assert.Equal(expected.TryGetProperty("positionMs", out var position) ? position.GetInt64() : null, control.PositionMs);
+                break;
+            case MediaVolumeMessage volume:
+                Assert.Equal(expected.TryGetProperty("level", out var level) ? level.GetInt32() : null, volume.Level);
+                Assert.Equal(expected.TryGetProperty("muted", out var muted) ? muted.GetBoolean() : null, volume.Muted);
+                break;
+            case PowerRunMessage power:
+                Assert.Equal(expected.GetProperty("action").GetString(), PowerProtocol.WireName(power.Action));
                 break;
             case PhotoCancelMessage cancel:
                 Assert.Equal(expected.GetProperty("id").GetInt32(), cancel.Id);

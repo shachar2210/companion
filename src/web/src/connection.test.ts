@@ -696,7 +696,27 @@ describe('input path', () => {
     t.connection.start(TOKEN)
     t.socket().open()
     t.socket().receive({ type: 'pair.approved', deviceId: CREDENTIAL.deviceId, secret: CREDENTIAL.secret })
-    t.socket().receive({ type: 'session.ready', sessionId: 's1', hostName: 'PC', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000, secure: true, features: ['clipboard', 'keyboard', 'screen', 'photos', 'files', 'notifications'] })
+    t.socket().receive({ type: 'session.ready', sessionId: 's1', hostName: 'PC', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000, secure: true, features: ['clipboard', 'keyboard', 'screen', 'photos', 'files', 'notifications', 'buttons', 'media', 'power'] })
+    // M2.5: a button pressed; Now Playing asked for, a skip and a jump, the volume (unmuting, muting, a level); power: a lock,
+    // then a countdown stopped.
+    t.socket().receive({ type: 'buttons.state', buttons: [{ id: 'b1Xk2pQ7', label: 'Music', kind: 'app', color: 'green' }] })
+    t.connection.buttons.press('b1Xk2pQ7')
+    const stopWatching = t.connection.media.watch()
+    const session = { title: 'Night Drive', status: 'playing', positionMs: 0, durationMs: 1000, canPlay: true, canPause: true, canNext: true, canPrevious: true, canSeek: true }
+    t.socket().receive({ type: 'media.state', session, volume: { level: 10, muted: true } })
+    t.connection.media.control('next')
+    t.connection.media.control('seek', 500)
+    t.connection.media.setVolume(20)
+    vi.advanceTimersByTime(200)
+    t.connection.media.setMuted(true)
+    vi.advanceTimersByTime(2000)
+    t.socket().receive({ type: 'media.state', session, volume: { level: 20, muted: false } })
+    t.connection.media.setVolume(40)
+    stopWatching()
+    t.socket().receive({ type: 'power.state', enabled: true, actions: ['lock', 'shutdown'] })
+    t.connection.power.run('lock')
+    t.socket().receive({ type: 'power.result', action: 'lock', ok: true })
+    t.connection.power.cancel()
     // M2.4: something from the PC (taken, a chunk acknowledged, then dismissed while it arrives), and notifications
     // (turned on, tested, turned off).
     t.socket().receive({ type: 'file.offer', id: 1, name: 'a.jpg', kind: 'photo', mime: 'image/jpeg', bytes: 70000 })

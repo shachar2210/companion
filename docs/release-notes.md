@@ -10,6 +10,54 @@ The source of every commit is otherwise the same. ZIPs built before that date na
 | 0.1.0-alpha.3 | `c684646` | `6831dcb` |
 | 0.1.0-alpha.4, first candidate (replaced, never shared) | `50e3aa2` | `a0fdf29` |
 
+## 0.1.0-alpha.8: Your own buttons, Now Playing, power, the presentation remote, installing (not yet published)
+
+Four new things in Actions on the iPhone, an installer, and an opt-in check for new versions. Design and the owner's
+checklist: [buttons.md](buttons.md); the milestone: [M2.5 report](reports/m2.5-report.md).
+
+### New
+
+- **Your own buttons:** Companion › **Buttons** on the PC makes big buttons for the iPhone: open an app or a file, open a
+  folder, open a website, type a text you use often, or press keys (up to four shortcuts in a row), each with a name, an
+  emoji or the app's own icon, and a color; *Add some examples* to start. On the iPhone they are colored tiles in
+  **Actions › Buttons**: a tap does it on the PC, with a tick or a word on why not. Up to 24.
+- **Now Playing:** **Actions › Media** shows what plays on the PC (the session Windows shows in its volume flyout:
+  Spotify, YouTube in a browser, most players) with its title, artist, artwork and timeline, previous, play/pause, next, a
+  jump on the timeline, and the PC's own volume and mute. Settings › Now Playing turns it off.
+- **Power:** **Actions › PC**: Lock, Screen off, Sleep (or Hibernate, on PCs that can't sleep on request), Restart and
+  Shut down. Sleep, Restart and Shut down ask first; Restart and Shut down count down 30 seconds, with Cancel on the iPhone
+  and on the PC's Overview. Settings › Power turns it off.
+- **The presentation remote:** Actions › PC › *Presentation remote*: a big Next and Back (Page Down and Page Up, like a
+  clicker), Start, From here, Black and End, and a talk timer (amber near the end, red when over). The iPhone's screen
+  stays on meanwhile.
+- **Installing:** the Overview offers *Install Companion on this PC*: Programs › Companion for this Windows user (no
+  administrator), a Start menu entry, an entry in Settings › Apps to uninstall; Start with Windows and Send to follow.
+  **Updating:** start a newer Companion.exe while the older one runs: the older one offers *Update now*.
+- **Update check (off by default):** Settings › General › *Tell me when a new version of Companion is out*: GitHub once a
+  day; the Overview links to the new release. Nothing is downloaded by itself.
+- Console host: `--buttons <file>`, `--no-media`, `--no-power`.
+
+### Changed
+
+- Actions on the iPhone: Quick, Buttons, Media, PC, Shortcuts, Keys, F1–F12 (the row scrolls when it doesn't fit).
+- The PC window's dialogs (confirmations, notices) have their margins again: their text touched the left and top edges.
+
+### Security
+
+- All three need the same as the keyboard: HTTPS, a device paired over HTTPS, an allowed network.
+- Buttons are made and kept on the PC (encrypted for the Windows user); the iPhone presses one by its id and never sees or
+  sends the app, folder, address, text or keys behind it.
+- Now Playing is read only while the Media page is open; titles never reach a log. Power never forces anything and only
+  cancels Companion's own countdown.
+- Installing touches only the user's own folders and registry; the update check sends nothing but Companion's name and
+  version. Details: [security.md](security.md#m25-the-owners-buttons-now-playing-power-installing-and-update-checks).
+
+### Not verified yet
+
+- Everything new, on the owner's iPhone and PC: the checklist is in [buttons.md](buttons.md#what-to-try-the-owner). On
+  this PC, read only, Windows' media session and volume were read without trouble, and hibernate is offered rather than
+  sleep (modern standby).
+
 ## 0.1.0-alpha.7: Videos, Send to iPhone and notifications (published 2026-12-22 from `a109b4f`)
 
 Videos to the PC, photos and files from the PC to the iPhone, and notifications on the iPhone when something waits.

@@ -65,19 +65,35 @@ public sealed unsafe partial class SendToShortcut(string folder)
             return;
         }
 
-        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
-        var temporary = Path + ".tmp";
-        var written = RunOnSta(() => Write(temporary, executable));
+        Create(Path, executable, Argument, "Send to your iPhone with Companion");
+    }
+
+    /// <summary>
+    /// M2.5: writes a shortcut to <paramref name="executable"/> at <paramref name="path"/> (the Start menu entry too): written
+    /// beside it first, then moved into place, so a half-written shortcut never shows.
+    /// </summary>
+    public static void Create(string path, string executable, string arguments, string description)
+    {
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
+        var temporary = path + ".tmp";
+        var written = RunOnSta(() => Write(temporary, executable, arguments, description));
         if (written < 0)
         {
             File.Delete(temporary);
             throw new IOException($"Windows couldn't write the shortcut (0x{written:X8}).");
         }
 
-        File.Move(temporary, Path, overwrite: true);
+        File.Move(temporary, path, overwrite: true);
     }
 
-    private (string? Target, string? Arguments) Read()
+    /// <summary>The program a shortcut file starts, or null when it can't be read.</summary>
+    public static string? TargetOf(string path) => File.Exists(path) ? new SendToShortcut(System.IO.Path.GetDirectoryName(path)!).ReadAt(path).Target : null;
+
+    private (string? Target, string? Arguments) ReadAt(string path) => ReadFile(path);
+
+    private (string? Target, string? Arguments) Read() => ReadFile(Path);
+
+    private static (string? Target, string? Arguments) ReadFile(string file)
     {
         string? target = null;
         string? arguments = null;
@@ -85,7 +101,7 @@ public sealed unsafe partial class SendToShortcut(string folder)
         {
             var result = WithLink((link, persist) =>
             {
-                fixed (char* path = Path)
+                fixed (char* path = file)
                 {
                     var loaded = ((delegate* unmanaged[Stdcall]<nint, char*, uint, int>)Slot(persist, 5))(persist, path, 0); // IPersistFile::Load, STGM_READ
                     if (loaded < 0)
@@ -117,7 +133,7 @@ public sealed unsafe partial class SendToShortcut(string folder)
         return hr < 0 ? (null, null) : (target, arguments);
     }
 
-    private static int Write(string path, string executable) => WithLink((link, persist) =>
+    private static int Write(string path, string executable, string arguments, string description) => WithLink((link, persist) =>
     {
         int Call(int slot, string value)
         {
@@ -130,7 +146,7 @@ public sealed unsafe partial class SendToShortcut(string folder)
         var hr = Call(20, executable); // SetPath
         if (hr >= 0)
         {
-            hr = Call(11, Argument); // SetArguments
+            hr = Call(11, arguments); // SetArguments
         }
 
         if (hr >= 0)
@@ -140,7 +156,7 @@ public sealed unsafe partial class SendToShortcut(string folder)
 
         if (hr >= 0)
         {
-            hr = Call(7, "Send to your iPhone with Companion"); // SetDescription
+            hr = Call(7, description); // SetDescription
         }
 
         if (hr >= 0)

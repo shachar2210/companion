@@ -275,3 +275,24 @@ public sealed record PushUnsubscribeMessage : ClientMessage;
 
 /// <summary>M2.4: send this device one notification now (<c>push.test</c>), at most every 30 seconds.</summary>
 public sealed record PushTestMessage : ClientMessage;
+
+/// <summary>
+/// M2.5: press the owner's button <paramref name="Id"/> (<c>buttons.run</c>); <paramref name="Req"/> numbers the press for its
+/// answer (<c>buttons.result</c>). Only the id: what the button does is kept on the PC.
+/// </summary>
+public sealed record ButtonsRunMessage(string Id, int Req) : ClientMessage;
+
+/// <summary>M2.5: what plays on the PC and its volume, please (<c>media.get</c>), while the phone's Media page is open.</summary>
+public sealed record MediaGetMessage : ClientMessage;
+
+/// <summary>M2.5: ask the app that plays to do <paramref name="Action"/> (<c>media.control</c>); a seek carries <paramref name="PositionMs"/>.</summary>
+public sealed record MediaControlMessage(Companion.Core.Media.MediaAction Action, long? PositionMs) : ClientMessage;
+
+/// <summary>M2.5: set the PC's volume (0 to 100), its mute, or both (<c>media.volume</c>).</summary>
+public sealed record MediaVolumeMessage(int? Level, bool? Muted) : ClientMessage;
+
+/// <summary>M2.5: lock, screen off, sleep, hibernate, restart or shut down the PC (<c>power.run</c>).</summary>
+public sealed record PowerRunMessage(Companion.Core.Power.PowerAction Action) : ClientMessage;
+
+/// <summary>M2.5: stop a restart or shutdown that is counting down (<c>power.cancel</c>).</summary>
+public sealed record PowerCancelMessage : ClientMessage;

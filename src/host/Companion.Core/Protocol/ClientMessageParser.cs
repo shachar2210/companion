@@ -2,12 +2,15 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Companion.Core.Actions;
+using Companion.Core.Buttons;
 using Companion.Core.Context;
 using Companion.Core.Files;
 using Companion.Core.Input;
 using Companion.Core.Keyboard;
+using Companion.Core.Media;
 using Companion.Core.Notifications;
 using Companion.Core.Photos;
+using Companion.Core.Power;
 using Companion.Core.Screen;
 
 namespace Companion.Core.Protocol;
@@ -89,6 +92,49 @@ public static class ClientMessageParser
     }
 
     private static readonly Dictionary<string, string> DeclineErrors = FileProtocol.DeclineErrors.All.ToDictionary(e => e, StringComparer.Ordinal);
+
+    private static readonly Dictionary<string, MediaAction> MediaActions = new(StringComparer.Ordinal)
+    {
+        [MediaProtocol.Actions.Play] = MediaAction.Play,
+        [MediaProtocol.Actions.Pause] = MediaAction.Pause,
+        [MediaProtocol.Actions.Toggle] = MediaAction.Toggle,
+        [MediaProtocol.Actions.Next] = MediaAction.Next,
+        [MediaProtocol.Actions.Previous] = MediaAction.Previous,
+        [MediaProtocol.Actions.Seek] = MediaAction.Seek,
+    };
+
+    private static readonly Dictionary<string, PowerAction> PowerActions =
+        Enum.GetValues<PowerAction>().ToDictionary(PowerProtocol.WireName, a => a, StringComparer.Ordinal);
+
+    /// <summary>M2.5: a seek carries where to (0 to a day, in ms); no other action carries a position.</summary>
+    private static MediaControlMessage MediaControl(FieldReader fields)
+    {
+        var action = fields.Choice("action", MediaActions);
+        long? position = null;
+        if (action == MediaAction.Seek)
+        {
+            position = fields.Long("positionMs", 0, MediaProtocol.MaxPositionMs);
+        }
+        else if (fields.Has("positionMs"))
+        {
+            fields.Reject("only a seek carries 'positionMs'");
+        }
+
+        return new MediaControlMessage(action, position);
+    }
+
+    /// <summary>M2.5: a volume from 0 to 100, a mute, or both; a change of nothing is invalid.</summary>
+    private static MediaVolumeMessage MediaVolume(FieldReader fields)
+    {
+        int? level = fields.Has("level") ? fields.Integer("level", 0, 100) : null;
+        bool? muted = fields.Has("muted") ? fields.Boolean("muted") : null;
+        if (level is null && muted is null)
+        {
+            fields.Reject("'level', 'muted' or both are required");
+        }
+
+        return new MediaVolumeMessage(level, muted);
+    }
 
     private static readonly Dictionary<string, TransferDelivery> Deliveries = new(StringComparer.Ordinal)
     {
@@ -189,6 +235,13 @@ public static class ClientMessageParser
                 "push.subscribe" => new PushSubscribeMessage(fields.PushEndpoint("endpoint"), fields.PushKey("p256dh"), fields.PushAuth("auth")),
                 "push.unsubscribe" => new PushUnsubscribeMessage(),
                 "push.test" => new PushTestMessage(),
+                "buttons.run" => new ButtonsRunMessage(
+                    fields.Token("id", ButtonsProtocol.IdChars, ButtonsProtocol.IdChars), fields.Integer("req", 1, int.MaxValue)),
+                "media.get" => new MediaGetMessage(),
+                "media.control" => MediaControl(fields),
+                "media.volume" => MediaVolume(fields),
+                "power.run" => new PowerRunMessage(fields.Choice("action", PowerActions)),
+                "power.cancel" => new PowerCancelMessage(),
                 _ => null,
             };
 
@@ -457,6 +510,12 @@ public static class ClientMessageParser
         }
 
         public bool Has(string name) => root.TryGetProperty(name, out _);
+
+        /// <summary>M2.5: true or false, nothing else (not 0, 1 or a word).</summary>
+        public bool Boolean(string name) =>
+            root.TryGetProperty(name, out var element) && element.ValueKind is JsonValueKind.True or JsonValueKind.False
+                ? element.GetBoolean()
+                : Fail<bool>($"'{name}' must be true or false");
 
         /// <summary>The pairing code typed from the PC screen: exactly <see cref="ProtocolConstants.PairingCodeDigits"/> ASCII digits.</summary>
         public string PairingCode(string name)

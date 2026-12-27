@@ -1,6 +1,8 @@
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Windows.Forms;
+using Companion.Core.Buttons;
+using Companion.Core.Keyboard;
 using Companion.Core.Networking;
 using Companion.Core.Pairing;
 using Companion.Desktop;
@@ -155,6 +157,93 @@ internal sealed class FakeDesktopHost : IDesktopHost
     public bool CanNotify { get; set; } = true;
 
     public IReadOnlyList<string> NotifiedDevices { get; set; } = [];
+
+    // M2.5
+    public IReadOnlyList<Companion.Core.Buttons.ButtonDefinition> Buttons { get; set; } = [];
+
+    public string? SaveProblem { get; set; }
+
+    public string? SaveButtons(IReadOnlyList<Companion.Core.Buttons.ButtonDefinition> buttons)
+    {
+        Calls.Add($"SaveButtons {buttons.Count}");
+        if (SaveProblem is null)
+        {
+            Buttons = [.. buttons];
+        }
+
+        return SaveProblem;
+    }
+
+    public System.Drawing.Image? ButtonIcon(Companion.Core.Buttons.ButtonKind kind, string path) => null;
+
+    public string? NextTarget { get; set; }
+
+    public string? ChooseButtonTarget(IWin32Window owner, Companion.Core.Buttons.ButtonKind kind)
+    {
+        Calls.Add($"ChooseButtonTarget {kind}");
+        return NextTarget;
+    }
+
+    public bool NowPlaying { get; set; } = true;
+
+    public void SetNowPlaying(bool on)
+    {
+        Calls.Add($"NowPlaying {on}");
+        NowPlaying = on;
+    }
+
+    public bool PowerFromPhone { get; set; } = true;
+
+    public void SetPowerFromPhone(bool on)
+    {
+        Calls.Add($"PowerFromPhone {on}");
+        PowerFromPhone = on;
+    }
+
+    public Companion.Host.PowerPending? PowerPending { get; set; }
+
+    public List<DesktopOffer> OfferList { get; } = [];
+
+    public IReadOnlyList<DesktopOffer> Offers => OfferList;
+
+    public string? AcceptOffer(DesktopOffer offer)
+    {
+        Calls.Add($"AcceptOffer {offer.Kind}");
+        return null;
+    }
+
+    public void DismissOffer(DesktopOffer offer)
+    {
+        Calls.Add($"DismissOffer {offer.Kind}");
+        OfferList.Remove(offer);
+    }
+
+    public string? InstalledFolder { get; set; }
+
+    public bool CanInstall { get; set; }
+
+    public string? InstallHere()
+    {
+        Calls.Add("Install");
+        return null;
+    }
+
+    public void Uninstall() => Calls.Add("Uninstall");
+
+    public bool UpdateChecks { get; set; }
+
+    public void SetUpdateChecks(bool on)
+    {
+        Calls.Add($"UpdateChecks {on}");
+        UpdateChecks = on;
+    }
+
+    public string CancelPower()
+    {
+        Calls.Add("CancelPower");
+        PowerPending = null;
+        return "Cancelled: this PC stays on.";
+    }
 
     public string ForgetNetworks() => "Forgot.";
 
@@ -642,6 +731,167 @@ public sealed class DesktopUiTests
             }
 
             Save(window, Path.Combine(folder!, "4e-settings-send.png"));
+
+            // M2.5: the Buttons page with buttons, the editor for each kind, Settings' new sections, the countdown card.
+            host.Buttons = SampleButtons();
+            window.Navigate(PageKind.Buttons);
+            Save(window, Path.Combine(folder!, "4f-buttons.png"));
+            foreach (var (name, button) in new[] { ("app", (ButtonDefinition?)null), ("website", host.Buttons[2]), ("text", host.Buttons[3]), ("keys", host.Buttons[4]) })
+            {
+                using var editor = new ButtonEditor(host, button, button is null ? -1 : 2, host.Buttons.Count) { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-20000, -20000) };
+                editor.Show();
+                Save(editor, Path.Combine(folder!, $"4g-editor-{name}.png"));
+                editor.Close();
+            }
+
+            window.Navigate(PageKind.Settings);
+            var power = Descendants(window).OfType<CheckBox>().Single(c => c.Text.StartsWith("Let paired iPhones lock", StringComparison.Ordinal));
+            var powerLast = power.Parent!.Controls.Cast<Control>().OrderBy(c => c.Bottom).Last();
+            for (Control? parent = power.Parent; parent is not null; parent = parent.Parent)
+            {
+                if (parent is ScrollableControl { AutoScroll: true } scrolling)
+                {
+                    scrolling.ScrollControlIntoView(powerLast);
+                    break;
+                }
+            }
+
+            Save(window, Path.Combine(folder!, "4h-settings-media-power.png"));
+            host.PowerPending = new Companion.Host.PowerPending(Companion.Core.Power.PowerAction.Shutdown, DateTimeOffset.UtcNow.AddSeconds(27));
+            window.Navigate(PageKind.Overview);
+            Save(window, Path.Combine(folder!, "1h-overview-shutdown.png"));
+            host.PowerPending = null;
+
+            // M2.5: the offers on the Overview, and Settings' install and update rows.
+            host.CanInstall = true;
+            host.OfferList.Add(new DesktopOffer(OfferKind.Install, "Install Companion on this PC",
+                "It runs from a downloaded folder now. Installed, it has a Start menu entry, shows in Settings › Apps (to uninstall), and updates in one place. Settings and pairings stay.", "Install"));
+            window.Navigate(PageKind.Settings);
+            window.Navigate(PageKind.Overview);
+            Save(window, Path.Combine(folder!, "1i-overview-install.png"));
+            host.OfferList.Clear();
+            host.OfferList.Add(new DesktopOffer(OfferKind.UpdateFromLaunch, "Update to Companion 0.1.0-alpha.9",
+                "You started a newer Companion. This one closes, the new one installs itself in Programs › Companion and starts. Settings and pairings stay.", "Update now"));
+            window.Navigate(PageKind.Settings);
+            window.Navigate(PageKind.Overview);
+            Save(window, Path.Combine(folder!, "1j-overview-update.png"));
+            host.OfferList.Clear();
+            window.Navigate(PageKind.Settings);
+            Save(window, Path.Combine(folder!, "4i-settings-general.png"));
+            using (var confirm = new ThemedDialog("Remove this button?", "“Spotify” goes from your iPhone too.", "Remove", "Cancel", danger: true) { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-20000, -20000) })
+            {
+                confirm.Show();
+                Save(confirm, Path.Combine(folder!, "9-dialog-confirm.png"));
+                confirm.Close();
+            }
+        });
+    }
+
+    internal static IReadOnlyList<ButtonDefinition> SampleButtons() =>
+    [
+        new("b1Xk2pQ7", "Spotify", Companion.Core.Buttons.ButtonKind.App, ButtonsProtocol.Colors.Green, Path: @"C:\Program Files\Spotify\Spotify.exe", Emoji: "🎧"),
+        new("Lm4-Rt_8", "Downloads", Companion.Core.Buttons.ButtonKind.Folder, ButtonsProtocol.Colors.Yellow, Path: @"C:\Users\Public\Downloads", Emoji: "📁"),
+        new("sWc1gJb7", "YouTube", Companion.Core.Buttons.ButtonKind.Website, ButtonsProtocol.Colors.Red, Url: "https://www.youtube.com/", Emoji: "▶️"),
+        new("Kq2Lx9Vn", "Email sign-off", Companion.Core.Buttons.ButtonKind.Text, ButtonsProtocol.Colors.Teal, Text: "Best wishes,\nSam", Emoji: "✍️"),
+        new("4Pz8Wm1R", "Mute mic", Companion.Core.Buttons.ButtonKind.Keys, ButtonsProtocol.Colors.Purple, Chords: [new KeyChord(Modifiers.Win | Modifiers.Alt, Key.KeyK)], Emoji: "🎙️"),
+        new("Zz9-yy_X", "Task Manager", Companion.Core.Buttons.ButtonKind.Keys, ButtonsProtocol.Colors.Orange, Chords: [new KeyChord(Modifiers.Ctrl | Modifiers.Shift, Key.Escape)], Emoji: "📊"),
+    ];
+
+    [Fact]
+    public void The_buttons_page_starts_empty_with_examples_and_shows_the_owners_buttons_as_tiles()
+    {
+        OnSta(() =>
+        {
+            var host = HostWithDevices();
+            using var window = Build(host);
+            window.Navigate(PageKind.Buttons);
+            Assert.Contains("No buttons yet", AllText(window));
+            Click(window, "Add some examples");
+            Assert.Equal(["SaveButtons 4"], host.Calls.Where(c => c.StartsWith("SaveButtons", StringComparison.Ordinal)));
+            Assert.All(host.Buttons, b => Assert.Null(ButtonRules.Problem(b)));
+            Assert.Equal(["Downloads", "Screenshot", "Task Manager", "Emoji"], host.Buttons.Select(b => b.Label));
+
+            host.Buttons = SampleButtons();
+            window.Navigate(PageKind.Overview);
+            window.Navigate(PageKind.Buttons);
+            var tiles = Descendants(window).OfType<ButtonTile>().ToList();
+            Assert.Equal([.. host.Buttons.Select(b => b.Label), "Add a button"], tiles.Select(t => t.Text));
+            Assert.Contains("Presses Win+Alt+K", tiles[4].AccessibleName, StringComparison.Ordinal);
+            Assert.Contains(AllText(window), t => t.StartsWith("6 of 24.", StringComparison.Ordinal));
+        });
+    }
+
+    [Fact]
+    public void The_editor_saves_only_a_button_that_keeps_the_rules_and_names_new_ones_itself()
+    {
+        OnSta(() =>
+        {
+            var host = HostWithDevices();
+            using var editor = new ButtonEditor(host, null, -1, 0);
+            _ = editor.Handle;
+
+            editor.Set(Companion.Core.Buttons.ButtonKind.Website, target: "javascript:alert(1)");
+            Assert.False(editor.TrySave());
+            Assert.Contains("https://", editor.Problem, StringComparison.Ordinal);
+
+            editor.Set(Companion.Core.Buttons.ButtonKind.Website, target: "https://www.youtube.com/watch", color: ButtonsProtocol.Colors.Red);
+            Assert.True(editor.TrySave());
+            Assert.Equal("Youtube", editor.Result!.Label); // Named after the site.
+            Assert.Equal("🌐", editor.Result.Emoji);
+            Assert.Equal(ButtonsProtocol.Colors.Red, editor.Result.Color);
+
+            using var keys = new ButtonEditor(host, null, -1, 0);
+            _ = keys.Handle;
+            keys.Set(Companion.Core.Buttons.ButtonKind.Keys);
+            Assert.False(keys.TrySave()); // No keys yet.
+            keys.Set(Companion.Core.Buttons.ButtonKind.Keys, chords: [new KeyChord(Modifiers.Win | Modifiers.Shift, Key.KeyS)], label: "Snip", emoji: "✂️");
+            Assert.True(keys.TrySave());
+            Assert.Equal(("Snip", "✂️"), (keys.Result!.Label, keys.Result.Emoji));
+
+            using var text = new ButtonEditor(host, null, -1, 0);
+            _ = text.Handle;
+            text.Set(Companion.Core.Buttons.ButtonKind.Text, text: "Best wishes,\r\nSam");
+            Assert.True(text.TrySave());
+            Assert.Equal("Best wishes,\nSam", text.Result!.Text); // Kept with plain line breaks, typed as Enter.
+            Assert.Equal("Best wishes,", text.Result.Label);
+        });
+    }
+
+    [Fact]
+    public void Keys_pressed_in_the_editor_map_to_what_the_phone_presses()
+    {
+        Assert.Equal(Key.KeyK, ButtonEditor.FromWinForms(Keys.K));
+        Assert.Equal(Key.Digit7, ButtonEditor.FromWinForms(Keys.D7));
+        Assert.Equal(Key.F12, ButtonEditor.FromWinForms(Keys.F12));
+        Assert.Equal(Key.Escape, ButtonEditor.FromWinForms(Keys.Escape));
+        Assert.Equal(Key.Period, ButtonEditor.FromWinForms(Keys.OemPeriod));
+        Assert.Equal(Key.PageDown, ButtonEditor.FromWinForms(Keys.PageDown));
+        Assert.Null(ButtonEditor.FromWinForms(Keys.ShiftKey)); // Modifiers are chosen, not recorded as keys.
+        Assert.Null(ButtonEditor.FromWinForms(Keys.LWin));
+    }
+
+    [Fact]
+    public void Settings_turns_now_playing_and_power_off_and_on_and_the_overview_can_stop_a_shutdown()
+    {
+        OnSta(() =>
+        {
+            var host = HostWithDevices();
+            using var window = Build(host);
+            window.Navigate(PageKind.Settings);
+            var nowPlaying = Descendants(window).OfType<CheckBox>().Single(c => c.Text.StartsWith("Show what plays", StringComparison.Ordinal));
+            var power = Descendants(window).OfType<CheckBox>().Single(c => c.Text.StartsWith("Let paired iPhones lock", StringComparison.Ordinal));
+            Assert.True(nowPlaying.Checked);
+            Assert.True(power.Checked);
+            nowPlaying.Checked = false;
+            power.Checked = false;
+            Assert.Equal(["NowPlaying False", "PowerFromPhone False"], host.Calls.Where(c => c.StartsWith("NowPlaying", StringComparison.Ordinal) || c.StartsWith("PowerFromPhone", StringComparison.Ordinal)));
+
+            host.PowerPending = new Companion.Host.PowerPending(Companion.Core.Power.PowerAction.Restart, DateTimeOffset.UtcNow.AddSeconds(20));
+            window.Navigate(PageKind.Overview);
+            Assert.Contains(AllText(window), t => t.StartsWith("Your iPhone is restarting this PC in", StringComparison.Ordinal));
+            Click(window, "Cancel the restart");
+            Assert.Contains("CancelPower", host.Calls);
+            Assert.Contains("Cancelled: this PC stays on.", AllText(window));
         });
     }
 

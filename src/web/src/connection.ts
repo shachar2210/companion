@@ -6,6 +6,9 @@ import { LiveVideoClient, type LiveEnvironment } from './liveVideo'
 import { FileInbox, type InboxEnvironment } from './files'
 import { PhotoClient, type PhotoEnvironment } from './photos'
 import { PushClient, type PushEnvironment } from './push'
+import { ButtonsClient } from './buttons'
+import { MediaClient, type MediaEnvironment } from './nowPlaying'
+import { PowerClient } from './power'
 import { ScreenPreviewClient, type ScreenEnvironment } from './screenPreview'
 import { isAction, isKeyName, isModifier, orderModifiers, planEdit, MAX_CONTEXT, MAX_KEY_REPEAT, type ActionDefinition, type KeyName, type Modifier } from './keys'
 import { TransferClient } from './transfer'
@@ -139,6 +142,8 @@ export interface ConnectionOptions {
   inboxEnvironment?: InboxEnvironment
   /** M2.4: the browser's push support (main.tsx gives the real one; without it, notifications are unsupported). */
   pushEnvironment?: PushEnvironment
+  /** M2.5: timers and artwork URLs for Now Playing (tests: fakes; else the browser's). */
+  mediaEnvironment?: MediaEnvironment
 }
 
 /** No push support: notifications show as unavailable (tests, and pages created without the browser's). */
@@ -235,6 +240,15 @@ export class HostConnection {
   /** M2.4: notifications for this device (only while the host grants the notifications feature). */
   readonly push: PushClient
 
+  /** M2.5: the owner's buttons, made on the PC (only while the host grants the buttons feature). */
+  readonly buttons: ButtonsClient
+
+  /** M2.5: Now Playing, what plays on the PC and its volume (only while the host grants the media feature). */
+  readonly media: MediaClient
+
+  /** M2.5: lock, sleep, restart, shut down (only while the host grants the power feature). */
+  readonly power: PowerClient
+
   private snapshot: ConnectionSnapshot
   private socket: SocketLike | null = null
   private pairing: PendingPairing | null = null
@@ -285,6 +299,9 @@ export class HostConnection {
     )
     this.inbox = new FileInbox({ send: (message) => this.send(message) }, options.inboxEnvironment)
     this.push = new PushClient({ send: (message) => this.send(message) }, options.pushEnvironment ?? noPush)
+    this.buttons = new ButtonsClient({ send: (message) => this.send(message) })
+    this.media = new MediaClient({ send: (message) => this.send(message) }, options.mediaEnvironment)
+    this.power = new PowerClient({ send: (message) => this.send(message) })
     this.transfers = new TransferClient(
       { send: (message) => this.send(message), bufferedAmount: () => this.socket?.bufferedAmount ?? 0 },
       {
@@ -718,6 +735,19 @@ export class HostConnection {
       case 'push.state':
         if (this.ready && this.features.includes('notifications')) this.push.handle(message)
         break
+      case 'buttons.state':
+      case 'buttons.result':
+        // Only a session granted the feature hears these; anything else is ignored.
+        if (this.ready && this.features.includes('buttons')) this.buttons.handle(message)
+        break
+      case 'media.state':
+      case 'media.art':
+        if (this.ready && this.features.includes('media')) this.media.handle(message)
+        break
+      case 'power.state':
+      case 'power.result':
+        if (this.ready && this.features.includes('power')) this.power.handle(message)
+        break
       case 'session.ready': {
         // Signed in with the stored credential: a QR link that came along wasn't needed.
         if (this.pairing?.afterAuth) this.pairing = null
@@ -737,6 +767,9 @@ export class HostConnection {
         this.screen.sessionStarted(message.features)
         this.inbox.sessionStarted(message.features)
         this.push.sessionStarted(message.features)
+        this.buttons.sessionStarted(message.features)
+        this.media.sessionStarted(message.features)
+        this.power.sessionStarted(message.features)
         // Last: photos chosen or dropped while this connection was coming back go out now.
         this.photos.sessionStarted(message.features, message.secure)
         break
@@ -911,6 +944,9 @@ export class HostConnection {
     // What arrives from the PC keeps its whole chunks; the PC offers the rest again next time.
     this.inbox.sessionEnded()
     this.push.sessionEnded()
+    this.buttons.sessionEnded()
+    this.media.sessionEnded()
+    this.power.sessionEnded()
     // A picture on its way belonged to that session; Auto Refresh and Live stop with it.
     this.screen.sessionEnded()
     this.live.sessionEnded()

@@ -1,7 +1,7 @@
 # Companion: notes for Claude Code
 
 Phone-to-PC companion: a Windows host (C#/.NET 10) plus a phone web client (React/TS/Vite) talking over
-one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: `docs/reports/m0-report.md`, `docs/reports/m0.5-report.md`, then `docs/reports/m1.0a-report.md`, `docs/reports/m1.1-report.md`, `docs/m1.2-keyboard.md`, `docs/reports/m1.3-report.md`, `docs/reports/m1.4-report.md`, `docs/reports/m1.5-report.md`, `docs/reports/m1.6-report.md`, `docs/reports/m1.7-report.md`, `docs/reports/m1.8-report.md` (the reliability review: findings, what is still a risk, and a manual checklist) and `docs/reports/m1.9-report.md` (two connection methods, Local HTTPS experimental: `docs/local-https.md`; simpler Settings), then `docs/reports/m2.0-audit.md` (the release-readiness audit: findings, residual risks, what the owner still decides), then `docs/reports/m2.2-report.md` (Screen Preview's tap to click and Live video: completion report, measurements, device checklist), then `docs/reports/m2.3-report.md` (photos from the iPhone to the PC; design and the owner's checklist: `docs/photos.md`), then `docs/reports/m2.4-report.md` (videos to the PC, Send to iPhone and notifications; designs: `docs/photos.md`, `docs/send-to-iphone.md`) (milestone reports and plans live in `docs/reports`; plan: `docs/reports/m1-plan.md`; later phases: `docs/reports/m1.5-profiles-proposal.md`; the desktop app: `docs/desktop.md`; HTTPS for new users: `docs/https-setup.md`; publishing: `docs/release-checklist.md`; what each release contains and what is still unverified:
+one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: `docs/reports/m0-report.md`, `docs/reports/m0.5-report.md`, then `docs/reports/m1.0a-report.md`, `docs/reports/m1.1-report.md`, `docs/m1.2-keyboard.md`, `docs/reports/m1.3-report.md`, `docs/reports/m1.4-report.md`, `docs/reports/m1.5-report.md`, `docs/reports/m1.6-report.md`, `docs/reports/m1.7-report.md`, `docs/reports/m1.8-report.md` (the reliability review: findings, what is still a risk, and a manual checklist) and `docs/reports/m1.9-report.md` (two connection methods, Local HTTPS experimental: `docs/local-https.md`; simpler Settings), then `docs/reports/m2.0-audit.md` (the release-readiness audit: findings, residual risks, what the owner still decides), then `docs/reports/m2.2-report.md` (Screen Preview's tap to click and Live video: completion report, measurements, device checklist), then `docs/reports/m2.3-report.md` (photos from the iPhone to the PC; design and the owner's checklist: `docs/photos.md`), then `docs/reports/m2.4-report.md` (videos to the PC, Send to iPhone and notifications; designs: `docs/photos.md`, `docs/send-to-iphone.md`), then `docs/reports/m2.5-report.md` (the owner's buttons, Now Playing, power, the presentation remote, installing and update checks; design: `docs/buttons.md`) (milestone reports and plans live in `docs/reports`; plan: `docs/reports/m1-plan.md`; later phases: `docs/reports/m1.5-profiles-proposal.md`; the desktop app: `docs/desktop.md`; HTTPS for new users: `docs/https-setup.md`; publishing: `docs/release-checklist.md`; what each release contains and what is still unverified:
 `docs/release-notes.md`; the tester's checklist shipped in the ZIP: `docs/release/ALPHA-TEST-CHECKLIST.txt`).
 
 ## Commands (run from the repo root)
@@ -271,7 +271,7 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
     the certificate, switching methods and expiry are unverified until the owner has run the rest of
     `docs/local-https.md` §9. Trusted HTTPS stays the preselected, recommended choice unless the owner decides
     otherwise. Don't call Local HTTPS safer or easier in general.
-- Settings (M1.9; Screen Preview added in M2.1, Photos in M2.3, Send to your iPhone in M2.4): General, Screen Preview, Photos and videos, Send to your iPhone, Connection, Network, Advanced. Each shows one line when all is well; details, paths and
+- Settings (M1.9; Screen Preview added in M2.1, Photos in M2.3, Send to your iPhone in M2.4, Now Playing and Power in M2.5): General, Screen Preview, Photos and videos, Send to your iPhone, Now Playing, Power, Connection, Network, Advanced. The rail (M2.5): Overview, Pair a phone, Devices, Buttons, Settings, Activity. Each shows one line when all is well; details, paths and
   certificate data only on request (or when something needs the owner). Manage connection and Install on your iPhone
   are pages of Settings (not in the rail). Allowed networks are listed and forgotten one at a time (confirmed).
 - Onboarding order (M1.9 polish, `docs/reports/m1.9-report.md` §12): Safari and the Home Screen app keep separate storage on
@@ -409,12 +409,44 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
     text from the payload, and a tap only focuses or opens Companion's own page. A newer notice closes the older one with
     its tag first (a replacement would arrive silently); the page closes the waiting notice once connected with `files`.
     `pushManager.subscribe` is called straight from the owner's tap.
+- The owner's buttons (M2.5, `docs/buttons.md`): made and kept on the PC only (the plan's tier 2); the phone presses one by id.
+  - **No message names what a button does:** `buttons.run {id, req}` only; `buttons.state` carries labels, kinds, colors,
+    emoji, the shell's icons and a keys button's shortcut, never a path, address, text or chords. Don't add one.
+  - **Rules on save and on read** (`ButtonRules`, `ButtonSetFormat`): full paths, http/https with a host and no user name,
+    text without controls but line breaks and tabs, 1–4 chords; a broken file gives fewer buttons, never another kind.
+    Kept in `buttons.dpapi` (DPAPI). Labels, paths, addresses and texts never reach a log (kinds only).
+  - **Pressing:** keys on the receive loop like `action.run`; text in TypingPlan chunks off it, one at a time (`busy`);
+    opening through the shell (`Win32ShellLauncher`, STA) off it, after checking the path exists. One answer per press.
+    Tests use `FakeShellLauncher`: never open anything on the owner's desktop from a test.
+- Now Playing (M2.5): Windows' media session manager and the default output's volume (`WindowsMedia`), by vtable slots read
+  from `C:\Windows\System32\WinMetadata` (no CsWinRT/SDK projection), on one MTA thread, async waited by `IAsyncInfo`.
+  - **Asked, never pushed:** only `media.get` from an open Media page; no PC timer. The owner's switch (`desktop.json`
+    `nowPlaying`, on when absent) is read per request (`disabled`: nothing read). One request at a time per session, the
+    latest volume only. Artwork once per session (`media.art`), re-encoded ≤ 300 px. Titles never reach a log.
+  - **Tests:** `FakeMediaSource` and `DryRunMedia`. The opt-in `RealMediaTests` (`COMPANION_MEDIA_TESTS=1`) only reads and
+    prints yes or no; never play, pause, skip, seek or change the volume of the owner's PC from a test.
+- Power (M2.5): `Win32PowerControl`: lock, screen off (`SC_MONITORPOWER` posted), sleep only with S1–S3 else hibernate when
+  on (`GetPwrCapabilities`; the dev PC has modern standby: hibernate), restart/shutdown through `InitiateShutdown` with a
+  30 s grace (never forced) and `AbortSystemShutdown`; only Companion's own countdown is cancelled. The owner's switch
+  (`desktop.json` `power`, on when absent); the phone asks before sleep, hibernate, restart and shut down; the Overview
+  shows the countdown with Cancel. **Never call a real power function from a test** (`FakePowerControl`, `DryRunPower`).
+- The presentation remote (M2.5): phone only, keys through the keyboard controller (Page Down/Up, F5, Shift+F5, B, Esc); its
+  timer sends nothing; the Screen Wake Lock while open. iOS web apps can't vibrate: warnings are colors.
+- Installing (M2.5, `AppInstall.cs`): per user in `%LOCALAPPDATA%\Programs\Companion` with a marker file, a Start menu
+  shortcut and an HKCU Apps entry; never administrator. Only the owner's click installs; an older install is replaced whole
+  (`.new`, swap) and only with the marker; uninstall deletes only a marked folder (and the data folder only when ticked
+  and it has `desktop.json`). Start with Windows and Send to follow the installed copy only as part of the owner's install or
+  update. A second launch's `LaunchNote` (path, version) only offers an update; `--uninstall` makes the running copy
+  quit. Test copies (`Overrides`) never offer or do any of it. Tests use temporary folders and their own registry key.
+- Update checks (M2.5): off by default (`desktop.json` `updateCheck`); when on, one GET a day to GitHub's releases list of
+  this project with only `Companion/<version>`; only this project's github.com release pages are offered; never download
+  or run anything. Tests never reach GitHub (a recording handler).
 - Test copies (`--state-dir`, `--port`: `DesktopLaunch.MayChangeStartup` false) use only their own folder's
   certificate files and token, and show Start with Windows as unavailable; they never write or delete the Run entry
   or Explorer's Send to entry.
   Each `--state-dir` is its own single instance (`SingleInstance.NameFor`, M2.0), so a second test copy or a
   verification run never wakes or blocks one that is running; options without `--state-dir` share one name.
-- Release (M1.7, M2.0): the version is `<Version>` in `Directory.Build.props` (0.1.0-alpha.7, published 2026-12-22 from `a109b4f`, the M2.4 one, videos, Send to iPhone and notifications; 0.1.0-alpha.6, published 2026-12-22 from
+- Release (M1.7, M2.0): the version is `<Version>` in `Directory.Build.props` (0.1.0-alpha.8, the M2.5 one, not yet published; 0.1.0-alpha.7, published 2026-12-22 from `a109b4f`, the M2.4 one, videos, Send to iPhone and notifications; 0.1.0-alpha.6, published 2026-12-22 from
   `a75d0e8`, the M2.3 one, photos to the PC; 0.1.0-alpha.5, published 2026-11-23 from `e44d1a0`, the M2.2 one, Screen Preview and Live; 0.1.0-alpha.4, published 2026-11-15 from `f9c8881`, the M2.0 one; 0.1.0-alpha.3 is packaged from `6831dcb`, whose ZIP names its id from before the history rewrite, 0.1.0-alpha.2 is the earlier private Alpha's ZIP;
   never reuse a version for different contents). Packages go to `dist/release`, never `dist/companion`.
   `package-release.mjs` packages only a committed working tree (the ZIP names its commit) and removes the developer

@@ -9,6 +9,7 @@ import { DropOverlay } from './components/DropOverlay'
 import { KeyboardPanel } from './components/KeyboardPanel'
 import { RowSheet } from './components/RowSheet'
 import { ScreenPreview } from './components/ScreenPreview'
+import { Presentation } from './components/Presentation'
 import { SettingsSheet } from './components/SettingsSheet'
 import { StatusBar } from './components/StatusBar'
 import { Touchpad, type TouchpadActions } from './components/Touchpad'
@@ -63,6 +64,8 @@ export function App({ connection, diagnostics, lab }: { connection: HostConnecti
   const [paletteOpen, setPaletteOpen] = useState(false)
   // Screen Preview (M2.1): over the whole app while open; the touchpad and panels stay as they were underneath.
   const [screenOpen, setScreenOpen] = useState(false)
+  // M2.5: the presentation remote, over the whole app like Screen Preview.
+  const [presenting, setPresenting] = useState(false)
   // M2.3: photos dragged over the app (from the Photos app): the drop area shows until they land or leave.
   const [dropping, setDropping] = useState(false)
   // M2.4: something new from the PC opens Transfer › From PC, unless the owner is busy elsewhere (Screen Preview, the
@@ -71,7 +74,7 @@ export function App({ connection, diagnostics, lab }: { connection: HostConnecti
   const [seenOffers, setSeenOffers] = useState(inbox.offers)
   if (inbox.offers !== seenOffers) {
     setSeenOffers(inbox.offers)
-    if (!lab && panel === null && !screenOpen && !settingsOpen && rowSheet === null && !dragLocked) {
+    if (!lab && panel === null && !screenOpen && !presenting && !settingsOpen && rowSheet === null && !dragLocked) {
       setTransferTab('from-pc')
       setPanel('transfer')
     }
@@ -234,6 +237,17 @@ export function App({ connection, diagnostics, lab }: { connection: HostConnecti
     setScreenOpen(false)
   }
 
+  /** M2.5: the presentation remote. Like Screen Preview, nothing stays held under it. */
+  const openPresentation = useCallback(() => {
+    if (dragLockedRef.current) changeDragLock(false)
+    if (keyboardOpenRef.current) {
+      keyboard.close()
+      composeField.current?.blur()
+    }
+    setPanel(null)
+    setPresenting(true)
+  }, [changeDragLock, keyboard])
+
   // M2.3: photos dropped on the app are sent like chosen ones, and the Transfer panel's Photos tab shows them going.
   // Kept in a ref so the window's listeners stay registered once, whatever the panels do.
   const showPhotosRef = useRef<() => void>(() => undefined)
@@ -344,7 +358,7 @@ export function App({ connection, diagnostics, lab }: { connection: HostConnecti
           onClose={closePanel}
         />
       ) : panel === 'actions' ? (
-        <ActionsPanel connection={connection} keyboard={keyboard} padArea={padArea} page={actionsPage} />
+        <ActionsPanel connection={connection} keyboard={keyboard} padArea={padArea} page={actionsPage} onPresent={openPresentation} />
       ) : settings.mouseButtons === 'large' ? (
         <ButtonBar connection={connection} enabled={ready} dragLocked={dragLocked} onDragLockChange={changeDragLock} />
       ) : null}
@@ -388,6 +402,7 @@ export function App({ connection, diagnostics, lab }: { connection: HostConnecti
           touchpadActions={touchpadActions}
         />
       )}
+      {presenting && <Presentation connection={connection} keyboard={keyboard} onClose={() => setPresenting(false)} />}
       {rowSheet && <RowSheet prefs={workspace} foreground={snapshot.foreground} focus={rowSheet.focus} onChange={changeWorkspace} onClose={() => setRowSheet(null)} />}
       {dropping && <DropOverlay />}
     </div>

@@ -116,3 +116,47 @@ public sealed class DpapiPushStore(string directory) : Companion.Core.Notificati
         }
     }
 }
+
+/// <summary>
+/// M2.5: the owner's buttons, DPAPI for this Windows user (<c>buttons.dpapi</c>): a text button may hold something personal.
+/// Read back through <see cref="Companion.Core.Buttons.ButtonSetFormat"/>, which checks every button again.
+/// </summary>
+public sealed class DpapiButtonStore(string directory) : Companion.Core.Buttons.IButtonStore
+{
+    private readonly ProtectedFile _file = new(Path.Combine(directory, "buttons.dpapi"), "buttons/v1");
+
+    public string Location => _file.Path;
+
+    public Companion.Core.Buttons.ButtonStoreRead Load()
+    {
+        var read = _file.Read();
+        if (read.Data is null)
+        {
+            return read.Problem is null ? Companion.Core.Buttons.ButtonStoreRead.Empty : Companion.Core.Buttons.ButtonStoreRead.Empty with { Problem = read.Problem };
+        }
+
+        try
+        {
+            var buttons = Companion.Core.Buttons.ButtonSetFormat.Deserialize(read.Data);
+            return buttons.Problem is { } problem && buttons.Buttons.Count == 0 ? buttons with { Problem = _file.Quarantine(problem) } : buttons;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(read.Data);
+        }
+    }
+
+    public void Save(IReadOnlyList<Companion.Core.Buttons.ButtonDefinition> buttons)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(_file.Path)!);
+        var data = Companion.Core.Buttons.ButtonSetFormat.Serialize(buttons);
+        try
+        {
+            _file.Write(data);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(data);
+        }
+    }
+}

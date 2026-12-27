@@ -22,7 +22,10 @@ internal sealed record HostCommandLine(
     string? PhotosDirectory = null,
     bool NoPhotos = false,
     IReadOnlyList<string>? SendFiles = null,
-    bool NoNotifications = false)
+    bool NoNotifications = false,
+    string? ButtonsFile = null,
+    bool NoMedia = false,
+    bool NoPower = false)
 {
     public const string Usage = """
         Usage: Companion.Host (--tls-cert <file> --tls-key <file> | --local-https | --insecure-dev-http) [options]
@@ -58,6 +61,13 @@ internal sealed record HostCommandLine(
           --send <file>        Console host: a file to send to the paired phone (M2.4) when you press S;
                                repeat it for several. Needs HTTPS.
           --no-notifications   Don't send notifications (Web Push) to phones in this run (M2.4).
+          --buttons <file>     Console host: the owner's buttons for this run (M2.5), a JSON file in the
+                               format Companion.exe keeps them in (docs/buttons.md). Needs HTTPS; with
+                               --dry-run pressing one opens nothing on this PC.
+          --no-media           Don't show what plays on this PC, or change its volume, in this run (M2.5).
+                               With --dry-run the phone sees sample tracks, never this PC's.
+          --no-power           Don't let phones lock, sleep, restart or shut down this PC in this run
+                               (M2.5). With --dry-run nothing happens to this PC's power either way.
           -h, --help           Show this help.
         """;
 
@@ -83,11 +93,11 @@ internal sealed record HostCommandLine(
 
     public static bool TryParse(IReadOnlyList<string> args, out HostCommandLine result, out string? error)
     {
-        bool insecure = false, dryRun = false, help = false, diagnostics = false, noDnsUpdate = false, localHttps = false, screenPreview = false, noPhotos = false, noNotifications = false;
+        bool insecure = false, dryRun = false, help = false, diagnostics = false, noDnsUpdate = false, localHttps = false, screenPreview = false, noPhotos = false, noNotifications = false, noMedia = false, noPower = false;
         var sendFiles = new List<string>();
         IPAddress? address = null;
         var port = CompanionServerOptions.DefaultPort;
-        string? webRoot = null, tlsCertificate = null, tlsKey = null, stateDirectory = null, keyboardLab = null, photosDirectory = null;
+        string? webRoot = null, tlsCertificate = null, tlsKey = null, stateDirectory = null, keyboardLab = null, photosDirectory = null, buttonsFile = null;
         result = new HostCommandLine(false, false, false, null, port, null);
         error = null;
 
@@ -118,6 +128,21 @@ internal sealed record HostCommandLine(
                     break;
                 case "--no-notifications":
                     noNotifications = true;
+                    break;
+                case "--no-media":
+                    noMedia = true;
+                    break;
+                case "--no-power":
+                    noPower = true;
+                    break;
+                case "--buttons":
+                    if (!TryTakeValue(args, ref i, out var buttonsText))
+                    {
+                        error = "--buttons needs a JSON file of buttons";
+                        return false;
+                    }
+
+                    buttonsFile = buttonsText;
                     break;
                 case "--send":
                     if (!TryTakeValue(args, ref i, out var sendText))
@@ -228,7 +253,7 @@ internal sealed record HostCommandLine(
             return false;
         }
 
-        result = new HostCommandLine(insecure, dryRun, help, address, port, webRoot, diagnostics, tlsCertificate, tlsKey, stateDirectory, keyboardLab, noDnsUpdate, localHttps, screenPreview, photosDirectory, noPhotos, sendFiles.Count > 0 ? sendFiles : null, noNotifications);
+        result = new HostCommandLine(insecure, dryRun, help, address, port, webRoot, diagnostics, tlsCertificate, tlsKey, stateDirectory, keyboardLab, noDnsUpdate, localHttps, screenPreview, photosDirectory, noPhotos, sendFiles.Count > 0 ? sendFiles : null, noNotifications, buttonsFile, noMedia, noPower);
         return true;
     }
 

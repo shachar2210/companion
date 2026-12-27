@@ -60,6 +60,7 @@ internal sealed class MainWindow : Form, INavigator, IDialogs
             (PageKind.Overview, "Overview"),
             (PageKind.Pair, "Pair a phone"),
             (PageKind.Devices, "Devices"),
+            (PageKind.Buttons, "Buttons"),
             (PageKind.Settings, "Settings"),
             (PageKind.Activity, "Activity"),
         };
@@ -297,6 +298,7 @@ internal sealed class MainWindow : Form, INavigator, IDialogs
             PageKind.Overview => new OverviewPage(_host, this),
             PageKind.Pair => new PairPage(_host),
             PageKind.Devices => new DevicesPage(_host, this),
+            PageKind.Buttons => new ButtonsPage(_host, this, this),
             PageKind.Settings => new SettingsPage(_host, this, this, this),
             PageKind.Connection => new ConnectionPage(_host, this, this),
             PageKind.InstallCertificate => new InstallCertificatePage(_host, this, this, this),

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -68,6 +69,24 @@ internal sealed record DesktopSettings
     /// them. (The Send to entry in Explorer is a shortcut in the user's SendTo folder, not a setting here.)
     /// </summary>
     public DesktopSend? Send { get; init; }
+
+    /// <summary>
+    /// M2.5: Now Playing, whether paired iPhones see what plays on this PC and may change its volume. Absent: on. No phone can
+    /// change it.
+    /// </summary>
+    public bool? NowPlaying { get; init; }
+
+    /// <summary>
+    /// M2.5: power from the iPhone (lock, screen off, sleep or hibernate, restart and shut down with a countdown). Absent: on
+    /// (a paired iPhone can already press the keys that do it). No phone can change it.
+    /// </summary>
+    public bool? Power { get; init; }
+
+    /// <summary>
+    /// M2.5: ask GitHub once a day whether a newer Companion is out, and say so on the Overview. Absent: off (Companion makes
+    /// no request of its own until the owner turns it on).
+    /// </summary>
+    public bool? UpdateCheck { get; init; }
 
     public const string ManagedHttps = "managed";
 
@@ -232,6 +251,24 @@ internal sealed record DesktopLaunch(bool Background, HostCommandLine? Overrides
 {
     public const string BackgroundFlag = "--background";
 
+    /// <summary>M2.5: Windows' Settings › Apps › Uninstall starts the installed Companion with this.</summary>
+    public const string UninstallFlag = "--uninstall";
+
+    /// <summary>M2.5: a newer Companion the owner chose to update to installs itself, once the older one has quit.</summary>
+    public const string InstallFlag = "--install";
+
+    /// <summary>M2.5: start only once the process with this id has ended (the copy that installed or updated this one).</summary>
+    public const string WaitForFlag = "--wait-for";
+
+    /// <summary>M2.5: <see cref="UninstallFlag"/> was given.</summary>
+    public bool Uninstall { get; init; }
+
+    /// <summary>M2.5: <see cref="InstallFlag"/> was given.</summary>
+    public bool Install { get; init; }
+
+    /// <summary>M2.5: the process to wait for before starting (<see cref="WaitForFlag"/>).</summary>
+    public int? WaitFor { get; init; }
+
     /// <summary>
     /// M2.4: how Explorer's Send to entry starts Companion; every argument after it is a file to send to the iPhone. A copy
     /// already running gets them handed over (<see cref="SendToHandoff"/>).
@@ -258,10 +295,26 @@ internal sealed record DesktopLaunch(bool Background, HostCommandLine? Overrides
             args = [.. args.Take(send)];
         }
 
+        // M2.5: installing, uninstalling and waiting for the copy that started this one.
+        int? waitFor = null;
+        var waitAt = args.ToList().FindIndex(a => a.Equals(WaitForFlag, StringComparison.OrdinalIgnoreCase));
+        if (waitAt >= 0)
+        {
+            if (waitAt + 1 < args.Count && int.TryParse(args[waitAt + 1], NumberStyles.None, CultureInfo.InvariantCulture, out var pid) && pid > 0)
+            {
+                waitFor = pid;
+            }
+
+            args = [.. args.Where((_, i) => i != waitAt && i != waitAt + 1)];
+        }
+
+        var uninstall = args.Contains(UninstallFlag, StringComparer.OrdinalIgnoreCase);
+        var install = args.Contains(InstallFlag, StringComparer.OrdinalIgnoreCase);
         var background = sendPaths is not null || args.Contains(BackgroundFlag, StringComparer.OrdinalIgnoreCase);
         var staging = args.Contains(StagingFlag, StringComparer.OrdinalIgnoreCase);
-        var rest = args.Where(a => !a.Equals(BackgroundFlag, StringComparison.OrdinalIgnoreCase) && !a.Equals(StagingFlag, StringComparison.OrdinalIgnoreCase)).ToList();
-        launch = new DesktopLaunch(background, null, staging, sendPaths);
+        string[] own = [BackgroundFlag, StagingFlag, UninstallFlag, InstallFlag];
+        var rest = args.Where(a => !own.Contains(a, StringComparer.OrdinalIgnoreCase)).ToList();
+        launch = new DesktopLaunch(background, null, staging, sendPaths) { Uninstall = uninstall, Install = install, WaitFor = waitFor };
         error = null;
         if (rest.Count == 0)
         {

@@ -2,12 +2,15 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using Companion.Core;
+using Companion.Core.Buttons;
 using Companion.Core.Clipboard;
 using Companion.Core.Context;
 using Companion.Core.Input;
+using Companion.Core.Media;
 using Companion.Core.Networking;
 using Companion.Core.Pairing;
 using Companion.Core.Photos;
+using Companion.Core.Power;
 using Companion.Core.Screen;
 using Companion.Core.Transfers;
 using Companion.Host.Https;
@@ -17,6 +20,8 @@ using Companion.Windows.Context;
 using Companion.Windows.Input;
 using Companion.Windows.Networking;
 using Companion.Windows.Live;
+using Companion.Windows.Media;
+using Companion.Windows.Power;
 using Companion.Windows.Screen;
 using Companion.Windows.Shell;
 using Companion.Windows.Storage;
@@ -91,6 +96,18 @@ internal sealed record HostRuntimeOptions
     /// <summary>M2.4, console host: the files <c>--send</c> names, queued when S is pressed.</summary>
     public IReadOnlyList<string> SendFiles { get; init; } = [];
 
+    /// <summary>
+    /// M2.5: the owner's buttons. The desktop app keeps one board for its lifetime (changed only in its window); the console
+    /// host's comes from <c>--buttons</c>. Null: no buttons. HTTPS only.
+    /// </summary>
+    public ButtonBoard? Buttons { get; init; }
+
+    /// <summary>M2.5: the owner's Now Playing switch (the desktop app's, from its settings); null: no Now Playing (<c>--no-media</c>).</summary>
+    public OwnerSwitch? MediaAccess { get; init; }
+
+    /// <summary>M2.5: the owner's switch for power from the phone; null: none (<c>--no-power</c>).</summary>
+    public OwnerSwitch? PowerAccess { get; init; }
+
     public bool UsesTls => CertificatePath is not null || Managed is not null || Local is not null;
 
     public static HostRuntimeOptions From(HostCommandLine commandLine) => new()
@@ -112,7 +129,23 @@ internal sealed record HostRuntimeOptions
         Outbox = new Outbox(),
         Notifications = !commandLine.NoNotifications,
         SendFiles = commandLine.SendFiles ?? [],
+        Buttons = commandLine.ButtonsFile is { } file ? new ButtonBoard(new MemoryButtonStore(ReadButtonsFile(file))) : null,
+        MediaAccess = commandLine.NoMedia ? null : new OwnerSwitch(true),
+        PowerAccess = commandLine.NoPower ? null : new OwnerSwitch(true),
     };
+
+    /// <summary>The console host's <c>--buttons</c> file: the buttons that meet the rules (a broken file gives none).</summary>
+    private static IReadOnlyList<ButtonDefinition> ReadButtonsFile(string path)
+    {
+        try
+        {
+            return ButtonSetFormat.Deserialize(File.ReadAllBytes(path)).Buttons;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
 }
 
 /// <summary>
@@ -161,6 +194,18 @@ internal sealed record HostPlatform
 
     /// <summary>M2.4: how notifications reach push services. Null: HTTPS, or the dry run's stand-in (tests: a fake; never a real service).</summary>
     public Func<IPushTransport>? PushTransport { get; init; }
+
+    /// <summary>M2.5: how buttons open things. Null: Windows' shell, or the dry run's stand-in (tests: a fake; never opens anything).</summary>
+    public Func<IShellLauncher>? ButtonShell { get; init; }
+
+    /// <summary>M2.5: the shell's icons for buttons. Null: Windows' shell, or none in the dry run.</summary>
+    public Func<IButtonIcons>? ButtonIcons { get; init; }
+
+    /// <summary>M2.5: what plays and the volume. Null: Windows, or the dry run's sample tracks (tests: a fake; never the owner's media).</summary>
+    public Func<IMediaSource>? Media { get; init; }
+
+    /// <summary>M2.5: the PC's power. Null: Windows, or the dry run's stand-in (tests: a fake; never the real power).</summary>
+    public Func<IPowerControl>? Power { get; init; }
 
     public Action<ILoggingBuilder>? ConfigureLogging { get; init; }
 
@@ -376,6 +421,15 @@ internal sealed class HostRuntime : IAsyncDisposable
     /// <summary>Text or keys are about to be injected into the focused window, which may be the console.</summary>
     public event Action? TextInjecting;
 
+    /// <summary>M2.5: a restart or shutdown a phone asked for started or ended its countdown, or the power switch changed. Any thread.</summary>
+    public event Action? PowerChanged;
+
+    /// <summary>M2.5: the restart or shutdown Windows is counting down for a phone, if any.</summary>
+    public PowerPending? PowerPending => _server?.Power?.Pending;
+
+    /// <summary>M2.5: the owner stops that countdown on the PC; null when it stopped, else why not.</summary>
+    public string? CancelPower() => _server?.Power is { } power ? power.Cancel("You, on this PC") : PowerProtocol.Errors.NotPending;
+
     /// <summary>The running server (null before a successful start). For the console's own wiring and tests.</summary>
     public CompanionServer? Server => _server;
 
@@ -564,6 +618,29 @@ internal sealed class HostRuntime : IAsyncDisposable
                 ?? (_options.DryRun ? new DryRunPushTransport(text => Raise(NoticeLevel.Info, text)) : new HttpPushTransport(Own(HttpPushTransport.CreateClient())));
         }
 
+        // M2.5: buttons, Now Playing and power, HTTPS only like every feature. The dry run opens nothing, plays sample tracks
+        // and never touches this PC's power; each Windows request also needs the owner's switch.
+        var buttons = _tls is not null ? _options.Buttons : null;
+        IShellLauncher? buttonShell = null;
+        IButtonIcons? buttonIcons = null;
+        if (buttons is not null)
+        {
+            buttonShell = _platform.ButtonShell?.Invoke() ?? (_options.DryRun ? new DryRunShellLauncher(text => Raise(NoticeLevel.Info, text)) : new Win32ShellLauncher());
+            buttonIcons = _platform.ButtonIcons?.Invoke() ?? (_options.DryRun ? NoButtonIcons.Instance : new ShellIcons());
+        }
+
+        IMediaSource? media = null;
+        if (_tls is not null && _options.MediaAccess is not null)
+        {
+            media = _platform.Media?.Invoke() ?? (_options.DryRun ? new DryRunMedia(_platform.Time, text => Raise(NoticeLevel.Info, text)) : Own(new WindowsMedia()));
+        }
+
+        IPowerControl? power = null;
+        if (_tls is not null && _options.PowerAccess is not null)
+        {
+            power = _platform.Power?.Invoke() ?? (_options.DryRun ? new DryRunPower(text => Raise(NoticeLevel.Info, text)) : new Win32PowerControl());
+        }
+
         var options = new CompanionServerOptions
         {
             Endpoint = endpoint.IsLoopback ? endpoint : _platform.Listen?.Invoke(endpoint) ?? endpoint,
@@ -583,6 +660,13 @@ internal sealed class HostRuntime : IAsyncDisposable
             Outbox = outbox,
             PushStore = pushStore,
             PushTransport = pushTransport,
+            Buttons = buttons,
+            ButtonShell = buttonShell,
+            ButtonIcons = buttonIcons,
+            Media = media,
+            MediaAccess = _options.MediaAccess,
+            Power = power,
+            PowerAccess = _options.PowerAccess,
         };
 
         var server = CompanionServer.Create(options, input, configureLogging: _platform.ConfigureLogging);
@@ -1115,6 +1199,25 @@ internal sealed class HostRuntime : IAsyncDisposable
             {
                 Raise(report.Delivered > 0 ? NoticeLevel.Success : NoticeLevel.Warning, SendWords.Describe(report));
                 SentToPhone?.Invoke(report);
+            };
+        }
+
+        if (server.Buttons is { } buttonService)
+        {
+            buttonService.Pressed += report => Raise(report.Error is null ? NoticeLevel.Info : NoticeLevel.Warning, ButtonWords.Describe(report));
+            if (buttonService.Board.LoadProblem is { } problem)
+            {
+                Raise(NoticeLevel.Warning, $"Buttons: some of your buttons couldn't be read ({problem}).");
+            }
+        }
+
+        if (server.Power is { } powerService)
+        {
+            powerService.Requested += report => Raise(report.Cancel && report.Error is null ? NoticeLevel.Info : NoticeLevel.Warning, PowerWords.Describe(report));
+            powerService.Changed += () =>
+            {
+                PowerChanged?.Invoke();
+                RaiseStatus();
             };
         }
 

@@ -15,12 +15,15 @@
     "screen": { "burst": 20, "perSecond": 8, "whenExceeded": "close" },
     "live": { "burst": 90, "perSecond": 60, "whenExceeded": "close" },
     "photo": { "burst": 64, "perSecond": 32, "whenExceeded": "close" },
-    "file": { "burst": 256, "perSecond": 256, "whenExceeded": "close" }
+    "file": { "burst": 256, "perSecond": 256, "whenExceeded": "close" },
+    "buttons": { "burst": 20, "perSecond": 5, "whenExceeded": "close" },
+    "media": { "burst": 30, "perSecond": 12, "whenExceeded": "close" },
+    "power": { "burst": 6, "perSecond": 1, "whenExceeded": "close" }
   },
   "features": {
-    "$comment": "Feature names that session.ready may grant. The host grants them only over TLS, to a device paired over TLS, from this PC or an approved network. 'clipboard' (M1.1) covers text transfer both ways. 'keyboard' (M1.2) covers input.text, input.key, input.key_hold and action.run. 'context' (M1.5) covers context.app and action.run with 'app'; only a host that can tell which app is in front offers it. 'photos' (M2.3; videos too since M2.4) covers photo.offer, photo.cancel, photo.end and the binary parts of an accepted photo or video; only a host that keeps received photos offers it. 'files' (M2.4) covers file.accept, file.decline and file.ack: things the owner sends from the PC to the phone; only a host with a place to send from offers it. 'notifications' (M2.4) covers push.subscribe, push.unsubscribe and push.test; only a host that can send Web Push offers it.",
-    "known": ["keyboard", "clipboard", "context", "screen", "photos", "files", "notifications"],
-    "implemented": ["keyboard", "clipboard", "context", "screen", "photos", "files", "notifications"]
+    "$comment": "Feature names that session.ready may grant. The host grants them only over TLS, to a device paired over TLS, from this PC or an approved network. 'clipboard' (M1.1) covers text transfer both ways. 'keyboard' (M1.2) covers input.text, input.key, input.key_hold and action.run. 'context' (M1.5) covers context.app and action.run with 'app'; only a host that can tell which app is in front offers it. 'photos' (M2.3; videos too since M2.4) covers photo.offer, photo.cancel, photo.end and the binary parts of an accepted photo or video; only a host that keeps received photos offers it. 'files' (M2.4) covers file.accept, file.decline and file.ack: things the owner sends from the PC to the phone; only a host with a place to send from offers it. 'notifications' (M2.4) covers push.subscribe, push.unsubscribe and push.test; only a host that can send Web Push offers it. 'buttons' (M2.5) covers buttons.run: the owner's own buttons, made on the PC; only a host that keeps them offers it. 'media' (M2.5) covers media.get, media.control and media.volume: what plays on the PC and its volume; only a host that can tell offers it. 'power' (M2.5) covers power.run and power.cancel: lock, screen off, sleep, restart, shut down; only a host that can do them offers it.",
+    "known": ["keyboard", "clipboard", "context", "screen", "photos", "files", "notifications", "buttons", "media", "power"],
+    "implemented": ["keyboard", "clipboard", "context", "screen", "photos", "files", "notifications", "buttons", "media", "power"]
   },
   "clientMessageTypes": {
     "$comment": "Every client-to-host type: its rate budget, largest size in UTF-8 bytes, and the feature a session needs to send it (null = always allowed once authenticated). Messages needing a feature the session lacks close it with 4009.",
@@ -57,7 +60,13 @@
     "file.ack": { "budget": "file", "maxBytes": 1024, "feature": "files" },
     "push.subscribe": { "budget": "control", "maxBytes": 2048, "feature": "notifications" },
     "push.unsubscribe": { "budget": "control", "maxBytes": 1024, "feature": "notifications" },
-    "push.test": { "budget": "control", "maxBytes": 1024, "feature": "notifications" }
+    "push.test": { "budget": "control", "maxBytes": 1024, "feature": "notifications" },
+    "buttons.run": { "budget": "buttons", "maxBytes": 1024, "feature": "buttons" },
+    "media.get": { "budget": "media", "maxBytes": 1024, "feature": "media" },
+    "media.control": { "budget": "media", "maxBytes": 1024, "feature": "media" },
+    "media.volume": { "budget": "media", "maxBytes": 1024, "feature": "media" },
+    "power.run": { "budget": "power", "maxBytes": 1024, "feature": "power" },
+    "power.cancel": { "budget": "power", "maxBytes": 1024, "feature": "power" }
   },
   "screen": {
     "$comment": "Screen Preview (M2.1). The 'screen' feature is granted like 'keyboard' (TLS, a device paired over TLS, an approved network), and only by hosts that can capture the screen. On top of it, the owner's Screen Preview switch on the PC decides every capture; no message can change it. The phone sends screen.open when the preview opens: the host answers screen.state {enabled, displays} (displays only while enabled) and shows on the PC that this phone is viewing its screen; it sends screen.state again whenever the owner turns the switch on or off while the preview is open, and never to a phone that didn't open it. screen.capture {id, display?, quality?} asks for one picture (display: an index into displays, default 0, the primary; a display that is gone falls back to 0; quality: 'preview' (the default, Auto Refresh: at most 1920 px on the long side, JPEG 80) or 'full' (a picture the owner asked for: native resolution up to 3840 px, JPEG 90; a full picture over maxImageBytes falls back to the preview settings). The answer carries the id: screen.refused {id, error}, or screen.frame {id, display, width, height, format, bytes, parts, displays} followed by exactly 'parts' binary WebSocket messages of at most partBytes bytes each, in order, together 'bytes' bytes of a JPEG. Text messages may arrive between the parts; a screen.refused with the frame's id ('stopped' or 'disabled') ends it early, and its parts are discarded. One capture at a time per session ('busy' otherwise); the phone asks for the next one only after the previous answer, and gives up after captureTimeoutMs. Auto Refresh asks for 'preview' pictures at one of autoRefreshRates a second (the owner's choice on the phone; autoRefreshMs, once a second, by default), only after the previous picture arrived and showed, and slows down by itself when pictures take long (the connection stays idle at least as long as a picture takes); the 'screen' budget allows twice the fastest rate. screen.close, the end of the session or the owner's switch stops a picture on its way. Pictures are never written to disk, logged or cached; binary messages are host-to-phone only (a phone's binary message still closes the session).",
@@ -163,6 +172,35 @@
       { "endpoint": "https://push.apple.com/QGuQ", "allowed": false },
       { "endpoint": "not a url", "allowed": false }
     ]
+  },
+  "buttons": {
+    "$comment": "The owner's own buttons (M2.5), made and kept only on the PC: open an app or a file, open a folder, open a website, type a saved text, or press keys. The 'buttons' feature is granted like 'keyboard', only by hosts that keep buttons. The phone can only press one by its id: it never sends a path, a URL, text or keys for a button, and it never learns them (the plan's tier 2: entries created on the PC, referenced by id). After session.ready, and whenever the owner changes them, the PC sends buttons.state {buttons}: at most maxButtons, in the owner's order, each {id, label, kind, color, emoji?, image?, hint?}. id: idChars base64url characters, made by the PC. label: 1 to maxLabelLength UTF-16 units, the owner's words. kind: one of 'kinds' (a phone treats any other word as 'app'). color: one of 'colors' (any other: 'gray'). emoji: what the owner chose to show (at most maxEmojiLength UTF-16 units). image: the app's, file's or folder's own icon, a PNG of imagePixels square in base64 (at most maxImageChars characters), shown when there is no emoji. hint: for 'keys' only, the shortcut as Windows writes it (Win+Alt+K). The phone presses one with buttons.run {id, req} (req: 1 to 2^31-1, the phone's number for the press) and the PC answers buttons.result {req, id, ok, error?} once it opened, typed or pressed it (error from 'errors'). 'unknown': no such button any more (the phone's list was older); 'missing': the app, file or folder isn't where it was; 'failed': Windows couldn't open it; 'busy': a text button is still typing; the others are the keyboard's (input.refused). A button that types or presses keys acts like the keyboard: on the app in front, never while a modifier is held.",
+    "maxButtons": 24,
+    "maxLabelLength": 32,
+    "maxEmojiLength": 16,
+    "maxHintLength": 40,
+    "idChars": 8,
+    "imagePixels": 96,
+    "maxImageChars": 16384,
+    "kinds": ["app", "folder", "website", "text", "keys"],
+    "colors": ["blue", "purple", "pink", "red", "orange", "yellow", "green", "teal", "gray"],
+    "errors": ["unknown", "missing", "failed", "busy", "modifier_held", "elevated_target", "no_target", "input_failed"]
+  },
+  "media": {
+    "$comment": "Now Playing (M2.5): what plays on the PC (the media session Windows shows in its own volume flyout) and the PC's volume. The 'media' feature is granted like 'keyboard', only by hosts that can tell; on top of it the owner's switch on the PC decides (on by default). The phone asks only while its Media page is open: media.get, at most about once a second; the PC answers media.state {session, volume, error?}. session is null when nothing plays, else {title, artist?, album?, status, positionMs?, durationMs?, canPlay, canPause, canNext, canPrevious, canSeek, art?}: title, artist and album at most maxTextLength UTF-16 units each; status one of 'statuses' (any other: 'stopped'); positionMs where playback is now (the PC adds the time since the app last said, while playing) and durationMs, both at most maxPositionMs; art: an id for the artwork, which the PC sends once per session before the state that first names it, as media.art {id, mime, data} (a JPEG of at most artPixels on its longer side, base64 of at most maxArtChars characters). volume is null when the PC has no output to control, else {level 0 to 100, muted}. error 'disabled' (the owner's switch is off) comes with session and volume null; 'unavailable': Windows can't say right now. media.control {action, positionMs?} (action from 'actions'; 'seek' needs positionMs) and media.volume {level?, muted?} (at least one) change it; the PC answers each with a fresh media.state. Titles never reach a log.",
+    "maxTextLength": 200,
+    "maxPositionMs": 86400000,
+    "artPixels": 300,
+    "maxArtChars": 65536,
+    "statuses": ["playing", "paused", "stopped", "changing"],
+    "actions": ["play", "pause", "toggle", "next", "previous", "seek"],
+    "errors": ["disabled", "unavailable"]
+  },
+  "power": {
+    "$comment": "Power (M2.5): lock, turn off the screen, sleep or hibernate, restart and shut down the PC from the phone. The 'power' feature is granted like 'keyboard', only by hosts that can do them; on top of it the owner's switch on the PC decides (on by default: a paired phone can already press the keys that do it). After session.ready, and whenever it changes, the PC sends power.state {enabled, actions, pending?}: actions are the ones this PC offers right now, from 'actions' ('sleep' only where Windows can sleep on request, 'hibernate' where hibernation is on and sleep isn't offered). The phone asks with power.run {action} and the PC answers power.result {action, ok, error?} (error from 'errors'); power.cancel is answered with action 'cancel'. 'restart' and 'shutdown' don't happen at once: Windows counts down graceSeconds and shows it on the PC, power.state says pending {action, remainingMs}, and power.cancel (or the owner on the PC) stops it; apps with unsaved work may still ask first. 'not_pending': nothing to cancel. The phone asks the owner before sleep, hibernate, restart and shut down.",
+    "actions": ["lock", "screen_off", "sleep", "hibernate", "restart", "shutdown"],
+    "graceSeconds": 30,
+    "errors": ["disabled", "unsupported", "failed", "not_pending"]
   },
   "transfers": {
     "$comment": "Text transfer (M1.1). Senders split text so that each part's JSON-escaped text (escaped as JSON.stringify does) is at most partTextBytes UTF-8 bytes, and send the next part only after transfer.ack for the previous one. maxTextBytes is the UTF-8 size of the whole text; maxTypeChars counts UTF-16 units. A transfer that sees no part or acknowledgement for idleTimeoutMs is abandoned. Results carry error and warning codes, never text. The 'lab' delivery saves a keyboard-lab recording (development only, S2) on the PC when the host runs with --keyboard-lab; otherwise it fails with not_available. A warning on a successful Paste in PC app means the text is on the PC clipboard but Ctrl+V was not pressed.",
@@ -310,7 +348,21 @@
       { "name": "give the PC this phone's push subscription", "message": { "v": 1, "type": "push.subscribe", "endpoint": "https://web.push.apple.com/QGuQyavXutnMH-qfa3SIGrNAlbyyyiZXQoyFZ2jL", "p256dh": "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4", "auth": "BTBZMqHH6r4Tts7J_aSIgg" } },
       { "name": "a subscription on a service the PC doesn't send to (it answers unsupported_service)", "message": { "v": 1, "type": "push.subscribe", "endpoint": "https://push.example.net/abc", "p256dh": "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4", "auth": "BTBZMqHH6r4Tts7J_aSIgg" } },
       { "name": "no more notifications", "message": { "v": 1, "type": "push.unsubscribe" } },
-      { "name": "a test notification, please", "message": { "v": 1, "type": "push.test" } }
+      { "name": "a test notification, please", "message": { "v": 1, "type": "push.test" } },
+      { "name": "press one of the owner's buttons", "message": { "v": 1, "type": "buttons.run", "id": "b1Xk2pQ7", "req": 1 } },
+      { "name": "press a button again, a later press", "message": { "v": 1, "type": "buttons.run", "id": "Lm4-Rt_8", "req": 2147483647 } },
+      { "name": "what plays on the PC, please", "message": { "v": 1, "type": "media.get" } },
+      { "name": "play or pause", "message": { "v": 1, "type": "media.control", "action": "toggle" } },
+      { "name": "next track", "message": { "v": 1, "type": "media.control", "action": "next" } },
+      { "name": "jump to 1:01", "message": { "v": 1, "type": "media.control", "action": "seek", "positionMs": 61000 } },
+      { "name": "back to the start", "message": { "v": 1, "type": "media.control", "action": "seek", "positionMs": 0 } },
+      { "name": "set the volume", "message": { "v": 1, "type": "media.volume", "level": 42 } },
+      { "name": "mute", "message": { "v": 1, "type": "media.volume", "muted": true } },
+      { "name": "set the volume and unmute", "message": { "v": 1, "type": "media.volume", "level": 0, "muted": false } },
+      { "name": "lock the PC", "message": { "v": 1, "type": "power.run", "action": "lock" } },
+      { "name": "turn off the screen", "message": { "v": 1, "type": "power.run", "action": "screen_off" } },
+      { "name": "shut down", "message": { "v": 1, "type": "power.run", "action": "shutdown" } },
+      { "name": "stop the shutdown", "message": { "v": 1, "type": "power.cancel" } }
     ],
     "invalid": [
       { "name": "malformed JSON", "raw": "{\"v\":1,\"type\":", "error": "malformed" },
@@ -466,7 +518,22 @@
       { "name": "a photo offer in a negative batch", "raw": "{\"v\":1,\"type\":\"photo.offer\",\"id\":1,\"batch\":-1,\"bytes\":1000}", "error": "invalid_field" },
       { "name": "a photo cancel without an id", "raw": "{\"v\":1,\"type\":\"photo.cancel\"}", "error": "invalid_field" },
       { "name": "the end of a send without its batch", "raw": "{\"v\":1,\"type\":\"photo.end\"}", "error": "invalid_field" },
-      { "name": "the end of batch 0", "raw": "{\"v\":1,\"type\":\"photo.end\",\"batch\":0}", "error": "invalid_field" }
+      { "name": "the end of batch 0", "raw": "{\"v\":1,\"type\":\"photo.end\",\"batch\":0}", "error": "invalid_field" },
+      { "name": "a button press without its id", "raw": "{\"v\":1,\"type\":\"buttons.run\",\"req\":1}", "error": "invalid_field" },
+      { "name": "a button id of the wrong length", "raw": "{\"v\":1,\"type\":\"buttons.run\",\"id\":\"b1Xk2pQ\",\"req\":1}", "error": "invalid_field" },
+      { "name": "a button id with a path in it", "raw": "{\"v\":1,\"type\":\"buttons.run\",\"id\":\"..\\\\cmd.e\",\"req\":1}", "error": "invalid_field" },
+      { "name": "a button press without its number", "raw": "{\"v\":1,\"type\":\"buttons.run\",\"id\":\"b1Xk2pQ7\"}", "error": "invalid_field" },
+      { "name": "a button press numbered 0", "raw": "{\"v\":1,\"type\":\"buttons.run\",\"id\":\"b1Xk2pQ7\",\"req\":0}", "error": "invalid_field" },
+      { "name": "a media action the PC doesn't know", "raw": "{\"v\":1,\"type\":\"media.control\",\"action\":\"eject\"}", "error": "invalid_field" },
+      { "name": "a jump without a position", "raw": "{\"v\":1,\"type\":\"media.control\",\"action\":\"seek\"}", "error": "invalid_field" },
+      { "name": "a jump before the start", "raw": "{\"v\":1,\"type\":\"media.control\",\"action\":\"seek\",\"positionMs\":-1}", "error": "invalid_field" },
+      { "name": "a jump past a day", "raw": "{\"v\":1,\"type\":\"media.control\",\"action\":\"seek\",\"positionMs\":86400001}", "error": "invalid_field" },
+      { "name": "a volume above 100", "raw": "{\"v\":1,\"type\":\"media.volume\",\"level\":101}", "error": "invalid_field" },
+      { "name": "a volume as a fraction", "raw": "{\"v\":1,\"type\":\"media.volume\",\"level\":0.5}", "error": "invalid_field" },
+      { "name": "a volume change that changes nothing", "raw": "{\"v\":1,\"type\":\"media.volume\"}", "error": "invalid_field" },
+      { "name": "mute as a word", "raw": "{\"v\":1,\"type\":\"media.volume\",\"muted\":\"yes\"}", "error": "invalid_field" },
+      { "name": "a power action the PC doesn't know", "raw": "{\"v\":1,\"type\":\"power.run\",\"action\":\"format\"}", "error": "invalid_field" },
+      { "name": "a power request without an action", "raw": "{\"v\":1,\"type\":\"power.run\"}", "error": "invalid_field" }
     ]
   },
   "hostToClient": {
@@ -523,7 +590,29 @@
       { "name": "item 2 changed on the PC since the owner chose it", "message": { "v": 1, "type": "file.cancel", "id": 2, "error": "changed" } },
       { "name": "the PC's push key, no subscription yet", "message": { "v": 1, "type": "push.state", "key": "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8", "subscribed": false } },
       { "name": "notifications on for this phone", "message": { "v": 1, "type": "push.state", "key": "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8", "subscribed": true } },
-      { "name": "a subscription on a service the PC doesn't send to", "message": { "v": 1, "type": "push.state", "key": "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8", "subscribed": false, "error": "unsupported_service" } }
+      { "name": "a subscription on a service the PC doesn't send to", "message": { "v": 1, "type": "push.state", "key": "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8", "subscribed": false, "error": "unsupported_service" } },
+      { "name": "the owner's buttons", "message": { "v": 1, "type": "buttons.state", "buttons": [
+        { "id": "b1Xk2pQ7", "label": "Music", "kind": "app", "color": "green", "image": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==" },
+        { "id": "Lm4-Rt_8", "label": "Downloads", "kind": "folder", "color": "yellow", "emoji": "📁" },
+        { "id": "sWc1gJb7", "label": "News", "kind": "website", "color": "red", "emoji": "📰" },
+        { "id": "Kq2Lx9Vn", "label": "Sign-off", "kind": "text", "color": "teal", "emoji": "✍️" },
+        { "id": "4Pz8Wm1R", "label": "Mute mic", "kind": "keys", "color": "purple", "emoji": "🎙️", "hint": "Win+Alt+K" }
+      ] } },
+      { "name": "no buttons yet", "message": { "v": 1, "type": "buttons.state", "buttons": [] } },
+      { "name": "a button opened", "message": { "v": 1, "type": "buttons.result", "req": 1, "id": "b1Xk2pQ7", "ok": true } },
+      { "name": "a button's folder is gone", "message": { "v": 1, "type": "buttons.result", "req": 2, "id": "Lm4-Rt_8", "ok": false, "error": "missing" } },
+      { "name": "something plays", "message": { "v": 1, "type": "media.state", "session": { "title": "Night Drive", "artist": "The Example Band", "album": "Late Hours", "status": "playing", "positionMs": 61234, "durationMs": 200040, "canPlay": true, "canPause": true, "canNext": true, "canPrevious": true, "canSeek": true, "art": "a3f9c2d1" }, "volume": { "level": 42, "muted": false } } },
+      { "name": "a video in a browser, paused, without a timeline", "message": { "v": 1, "type": "media.state", "session": { "title": "How to fold a paper plane", "status": "paused", "canPlay": true, "canPause": false, "canNext": false, "canPrevious": false, "canSeek": false }, "volume": { "level": 100, "muted": true } } },
+      { "name": "nothing plays", "message": { "v": 1, "type": "media.state", "session": null, "volume": { "level": 0, "muted": false } } },
+      { "name": "Now Playing turned off on the PC", "message": { "v": 1, "type": "media.state", "session": null, "volume": null, "error": "disabled" } },
+      { "name": "the artwork, once", "message": { "v": 1, "type": "media.art", "id": "a3f9c2d1", "mime": "image/jpeg", "data": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBD" } },
+      { "name": "what this PC can do", "message": { "v": 1, "type": "power.state", "enabled": true, "actions": ["lock", "screen_off", "hibernate", "restart", "shutdown"] } },
+      { "name": "a shutdown on its way", "message": { "v": 1, "type": "power.state", "enabled": true, "actions": ["lock", "screen_off", "sleep", "restart", "shutdown"], "pending": { "action": "shutdown", "remainingMs": 27000 } } },
+      { "name": "power turned off on the PC", "message": { "v": 1, "type": "power.state", "enabled": false, "actions": [] } },
+      { "name": "locked", "message": { "v": 1, "type": "power.result", "action": "lock", "ok": true } },
+      { "name": "this PC can't sleep on request", "message": { "v": 1, "type": "power.result", "action": "sleep", "ok": false, "error": "unsupported" } },
+      { "name": "the countdown is stopped", "message": { "v": 1, "type": "power.result", "action": "cancel", "ok": true } },
+      { "name": "nothing to stop", "message": { "v": 1, "type": "power.result", "action": "cancel", "ok": false, "error": "not_pending" } }
     ],
     "invalid": [
       { "name": "malformed JSON", "raw": "{", "error": "malformed" },
@@ -584,7 +673,17 @@
       { "name": "a chunk larger than eight parts", "raw": "{\"v\":1,\"type\":\"file.data\",\"id\":1,\"offset\":0,\"bytes\":294912,\"parts\":9}", "error": "invalid_field" },
       { "name": "a cancel without a reason", "raw": "{\"v\":1,\"type\":\"file.cancel\",\"id\":1}", "error": "invalid_field" },
       { "name": "a push key of the wrong length", "raw": "{\"v\":1,\"type\":\"push.state\",\"key\":\"BP4z9KsN6nGRTbVY\",\"subscribed\":false}", "error": "invalid_field" },
-      { "name": "a push state without subscribed", "raw": "{\"v\":1,\"type\":\"push.state\",\"key\":\"BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8\"}", "error": "invalid_field" }
+      { "name": "a push state without subscribed", "raw": "{\"v\":1,\"type\":\"push.state\",\"key\":\"BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8\"}", "error": "invalid_field" },
+      { "name": "buttons that aren't a list", "raw": "{\"v\":1,\"type\":\"buttons.state\",\"buttons\":{}}", "error": "invalid_field" },
+      { "name": "a button without an id", "raw": "{\"v\":1,\"type\":\"buttons.state\",\"buttons\":[{\"label\":\"Music\",\"kind\":\"app\",\"color\":\"green\"}]}", "error": "invalid_field" },
+      { "name": "a button without a label", "raw": "{\"v\":1,\"type\":\"buttons.state\",\"buttons\":[{\"id\":\"b1Xk2pQ7\",\"label\":\"\",\"kind\":\"app\",\"color\":\"green\"}]}", "error": "invalid_field" },
+      { "name": "a button result without ok", "raw": "{\"v\":1,\"type\":\"buttons.result\",\"req\":1,\"id\":\"b1Xk2pQ7\"}", "error": "invalid_field" },
+      { "name": "a volume above 100", "raw": "{\"v\":1,\"type\":\"media.state\",\"session\":null,\"volume\":{\"level\":101,\"muted\":false}}", "error": "invalid_field" },
+      { "name": "something plays without a title", "raw": "{\"v\":1,\"type\":\"media.state\",\"session\":{\"status\":\"playing\",\"canPlay\":true,\"canPause\":true,\"canNext\":true,\"canPrevious\":true,\"canSeek\":false},\"volume\":null}", "error": "invalid_field" },
+      { "name": "artwork that isn't a JPEG", "raw": "{\"v\":1,\"type\":\"media.art\",\"id\":\"a3f9c2d1\",\"mime\":\"text/html\",\"data\":\"PGgxPg==\"}", "error": "invalid_field" },
+      { "name": "power actions that aren't a list", "raw": "{\"v\":1,\"type\":\"power.state\",\"enabled\":true,\"actions\":\"lock\"}", "error": "invalid_field" },
+      { "name": "a pending power action that can't wait", "raw": "{\"v\":1,\"type\":\"power.state\",\"enabled\":true,\"actions\":[],\"pending\":{\"action\":\"lock\",\"remainingMs\":1000}}", "error": "invalid_field" },
+      { "name": "a power result without ok", "raw": "{\"v\":1,\"type\":\"power.result\",\"action\":\"lock\"}", "error": "invalid_field" }
     ]
   }
 }

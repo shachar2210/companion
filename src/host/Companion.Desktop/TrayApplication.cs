@@ -3,15 +3,19 @@ using System.Drawing;
 using System.Net.NetworkInformation;
 using System.Reflection;
 using System.Windows.Forms;
+using Companion.Core;
+using Companion.Core.Buttons;
 using Companion.Core.Networking;
 using Companion.Core.Pairing;
 using Companion.Core.Photos;
+using Companion.Core.Power;
 using Companion.Core.Screen;
 using Companion.Host;
 using Companion.Host.Https;
 using Companion.Host.LocalHttps;
 using Companion.Windows.Networking;
 using Companion.Windows.Shell;
+using Companion.Windows.Storage;
 using Microsoft.Win32;
 
 namespace Companion.Desktop;
@@ -38,6 +42,13 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
     // M2.4: what the owner sends to the iPhone, one outbox for the app's lifetime (a host restart keeps what waits); the
     // Send to entry in Explorer; and the hand-over from a Companion.exe that Send to started while this one runs.
     private readonly Outbox _outbox = new();
+
+    // M2.5: the owner's buttons (encrypted in the state folder), the Now Playing and power switches, one each for the app's
+    // lifetime, so a host restart keeps them; and the shell's icons for the Buttons page.
+    private readonly ButtonBoard _buttons;
+    private readonly OwnerSwitch _nowPlaying;
+    private readonly OwnerSwitch _power;
+    private readonly ShellIcons _shellIcons = new();
     private readonly SendToShortcut _sendTo = new(SendToShortcut.DefaultFolder);
     private readonly SendToHandoff? _handoff;
     private readonly Control _ui = new();
@@ -78,6 +89,9 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
         _photoAccess = new PhotoAccess(DesktopPhotos.ToSettings(_settings.Photos, _defaultPhotoFolder));
         _outbox.NotifyPhone = _settings.Send?.Notify ?? true;
         _outbox.Changed += () => Post(() => _window?.OnOutboxChanged());
+        _buttons = new ButtonBoard(new DpapiButtonStore(_stateDirectory));
+        _nowPlaying = new OwnerSwitch(_settings.NowPlaying ?? true);
+        _power = new OwnerSwitch(_settings.Power ?? true);
         _windowIcon = TrayIcons.LoadMark(new Size(32, 32));
         _http = new Lazy<HttpClient>(() =>
         {
@@ -142,9 +156,10 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
         }
 
         Post(() => _ = LaunchAsync());
+        Post(ScheduleUpdateChecks);
 
         // M2.4: files from Explorer's Send to: those this launch came with, and those later launches hand over.
-        _handoff = SendToHandoff.Listen(instanceName, paths => Post(() => SendFromElsewhere(paths)));
+        _handoff = SendToHandoff.Listen(instanceName, paths => Post(() => SendFromElsewhere(paths)), note => Post(() => OnOtherLaunch(note)));
         if (launch.SendPaths is { Count: > 0 } sendPaths)
         {
             Post(() => SendFromElsewhere(sendPaths));
@@ -153,6 +168,179 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
 
     /// <summary>A second launch of Companion asked this one to show itself (any thread).</summary>
     public void ShowFromOtherLaunch() => Post(() => OpenWindow(PageKind.Overview));
+
+    // ---- Installing and updates (M2.5)
+
+    private readonly AppInstaller _installer = AppInstaller.ForUser;
+    private LaunchNote? _newerCopy;
+    private UpdateOffer? _onlineUpdate;
+    private readonly HashSet<OfferKind> _dismissed = [];
+    private System.Windows.Forms.Timer? _updateTimer;
+
+    /// <summary>A copy that isn't installed (and isn't a test copy) offers to install itself.</summary>
+    private bool InstallOffered => _launch.Overrides is null && !_installer.IsInstalledCopy(_exePath);
+
+    /// <summary>Another Companion.exe was started: a newer one is offered as an update; Windows' uninstall makes this one quit.</summary>
+    private void OnOtherLaunch(LaunchNote note)
+    {
+        if (note.Uninstalling)
+        {
+            Log(Tone.Warning, "Companion is being uninstalled: this copy quits.");
+            ExitThread();
+            return;
+        }
+
+        if (_launch.Overrides is null && VersionOrder.Compare(note.Version, Version) > 0
+            && !string.Equals(Path.GetFullPath(note.Executable), Path.GetFullPath(_exePath), StringComparison.OrdinalIgnoreCase))
+        {
+            _newerCopy = note;
+            _dismissed.Remove(OfferKind.UpdateFromLaunch);
+            Log(Tone.Neutral, $"Companion {note.Version} was started. Update to it on the Overview.");
+            _window?.ShowStatus();
+        }
+    }
+
+    public IReadOnlyList<DesktopOffer> Offers
+    {
+        get
+        {
+            var offers = new List<DesktopOffer>();
+            if (_newerCopy is { } newer && !_dismissed.Contains(OfferKind.UpdateFromLaunch))
+            {
+                offers.Add(new(OfferKind.UpdateFromLaunch, $"Update to Companion {newer.Version}",
+                    "You started a newer Companion. This one closes, the new one installs itself in Programs › Companion and starts. Settings and pairings stay.",
+                    "Update now"));
+            }
+            else if (_onlineUpdate is { } online && !_dismissed.Contains(OfferKind.UpdateOnline))
+            {
+                offers.Add(new(OfferKind.UpdateOnline, $"Companion {online.Version} is out",
+                    "Download it from GitHub, then start the new Companion.exe: it offers to update this one.",
+                    "See what's new"));
+            }
+            else if (InstallOffered && !_dismissed.Contains(OfferKind.Install))
+            {
+                offers.Add(new(OfferKind.Install, "Install Companion on this PC",
+                    "It runs from a downloaded folder now. Installed, it has a Start menu entry, shows in Settings › Apps (to uninstall), and updates in one place. Settings and pairings stay.",
+                    "Install"));
+            }
+
+            return offers;
+        }
+    }
+
+    public void DismissOffer(DesktopOffer offer)
+    {
+        _dismissed.Add(offer.Kind);
+        _window?.ShowStatus();
+    }
+
+    public string? AcceptOffer(DesktopOffer offer)
+    {
+        switch (offer.Kind)
+        {
+            case OfferKind.UpdateFromLaunch when _newerCopy is { } newer:
+                // The newer copy installs itself once this one has quit; Start with Windows and Send to follow it.
+                Process.Start(new ProcessStartInfo(newer.Executable, $"{DesktopLaunch.InstallFlag} {DesktopLaunch.WaitForFlag} {Environment.ProcessId}") { UseShellExecute = false })?.Dispose();
+                Log(Tone.Neutral, $"Updating to Companion {newer.Version}.");
+                ExitThread();
+                return null;
+            case OfferKind.UpdateOnline when _onlineUpdate is { } online:
+                OpenWebPage(online.Page);
+                return null;
+            case OfferKind.Install:
+                return InstallNow();
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>Installs this copy, moves Start with Windows and Send to over, and starts the installed one in its place.</summary>
+    private string? InstallNow()
+    {
+        if (_installer.Install(AppContext.BaseDirectory, Version) is { } problem)
+        {
+            Log(Tone.Warning, $"Install: {problem}");
+            return problem;
+        }
+
+        Installing.FollowInstalledCopy(_installer.Paths.Executable);
+        Log(Tone.Good, $"Installed in {_installer.Paths.Folder}, with a Start menu entry. Starting the installed Companion.");
+        Process.Start(new ProcessStartInfo(_installer.Paths.Executable, $"{DesktopLaunch.WaitForFlag} {Environment.ProcessId}") { UseShellExecute = false })?.Dispose();
+        ExitThread();
+        return null;
+    }
+
+    public string? InstalledFolder => _installer.IsInstalledCopy(_exePath) ? _installer.Paths.Folder : null;
+
+    public bool CanInstall => InstallOffered;
+
+    public string? InstallHere() => InstallNow();
+
+    /// <summary>Settings › Advanced › Uninstall: the same as Windows' Settings › Apps (it asks first).</summary>
+    public void Uninstall()
+    {
+        if (InstalledFolder is null)
+        {
+            return;
+        }
+
+        Process.Start(new ProcessStartInfo(_exePath, DesktopLaunch.UninstallFlag) { UseShellExecute = false })?.Dispose();
+    }
+
+    public bool UpdateChecks => _settings.UpdateCheck == true;
+
+    public void SetUpdateChecks(bool on)
+    {
+        if (on == UpdateChecks)
+        {
+            return;
+        }
+
+        _settings = _settings with { UpdateCheck = on };
+        if (_settings.Save(_stateDirectory) is { } problem)
+        {
+            Log(Tone.Warning, $"Updates: {problem}; the choice holds until Companion quits.");
+        }
+
+        Log(Tone.Neutral, on
+            ? "Updates: Companion asks GitHub once a day whether a newer version is out."
+            : "Updates: off. Companion doesn't ask GitHub about new versions.");
+        ScheduleUpdateChecks();
+    }
+
+    /// <summary>While the owner wants them: a check a minute after start, then once a day; none at all otherwise.</summary>
+    private void ScheduleUpdateChecks()
+    {
+        _updateTimer?.Dispose();
+        _updateTimer = null;
+        if (!UpdateChecks || _launch.Overrides is not null)
+        {
+            _onlineUpdate = null;
+            return;
+        }
+
+        _updateTimer = new System.Windows.Forms.Timer { Interval = 60_000 };
+        _updateTimer.Tick += async (_, _) =>
+        {
+            _updateTimer!.Interval = (int)UpdateCheck.Every.TotalMilliseconds;
+            try
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                if (await UpdateCheck.CheckAsync(_http.Value, Version, timeout.Token) is { } offer && offer.Version != _onlineUpdate?.Version)
+                {
+                    _onlineUpdate = offer;
+                    _dismissed.Remove(OfferKind.UpdateOnline);
+                    Log(Tone.Neutral, $"Updates: Companion {offer.Version} is out.");
+                    _window?.ShowStatus();
+                }
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
+            {
+                // Offline or GitHub didn't answer: the next check is in a day.
+            }
+        };
+        _updateTimer.Start();
+    }
 
     // ---- Launch and the host lifecycle
 
@@ -282,6 +470,7 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
         runtime.CertificateDownloaded += () => Post(() => _window?.OnCertificateDownloaded()); // Activity has the runtime's own line.
         runtime.PhotosReceived += report => Post(() => OnPhotosReceived(report));
         runtime.SentToPhone += report => Post(() => OnSentToPhone(report));
+        runtime.PowerChanged += () => Post(OnPowerChanged);
         runtime.LanChanged += change => Post(() => Log(change.State == LanAccessState.Open ? Tone.Good : Tone.Warning, change.State switch
         {
             LanAccessState.Open => "Network verified again: phones on the LAN can connect.",
@@ -833,7 +1022,129 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
         ScreenAccess = _screenAccess,
         Photos = _launch.Overrides?.NoPhotos == true ? null : _photoAccess,
         Outbox = _outbox,
+        Buttons = _buttons,
+        MediaAccess = _launch.Overrides?.NoMedia == true ? null : _nowPlaying,
+        PowerAccess = _launch.Overrides?.NoPower == true ? null : _power,
     };
+
+    // ---- IDesktopHost: the owner's buttons, Now Playing and power (M2.5)
+
+    public IReadOnlyList<ButtonDefinition> Buttons => _buttons.Buttons;
+
+    public string? SaveButtons(IReadOnlyList<ButtonDefinition> buttons)
+    {
+        var before = _buttons.Buttons.Count;
+        if (_buttons.Save(buttons) is { } problem)
+        {
+            return problem;
+        }
+
+        Log(Tone.Neutral, buttons.Count == before
+            ? "Buttons: saved. Your iPhone shows them in Actions › Buttons."
+            : $"Buttons: {(buttons.Count == 1 ? "1 button" : $"{buttons.Count} buttons")} for your iPhone, in Actions › Buttons.");
+        return null;
+    }
+
+    public Image? ButtonIcon(Companion.Core.Buttons.ButtonKind kind, string path)
+    {
+        if (_shellIcons.PngBase64(kind, path) is not { } png)
+        {
+            return null;
+        }
+
+        using var stream = new MemoryStream(Convert.FromBase64String(png));
+        return new Bitmap(stream); // A copy: the stream can go.
+    }
+
+    public string? ChooseButtonTarget(IWin32Window owner, Companion.Core.Buttons.ButtonKind kind)
+    {
+        if (kind == Companion.Core.Buttons.ButtonKind.Folder)
+        {
+            using var folders = new FolderBrowserDialog { Description = "The folder the button opens", UseDescriptionForTitle = true };
+            return folders.ShowDialog(owner) == DialogResult.OK ? folders.SelectedPath : null;
+        }
+
+        using var files = new OpenFileDialog
+        {
+            Title = "The app or file the button opens",
+            Filter = "Apps and shortcuts (*.exe;*.lnk)|*.exe;*.lnk|All files (*.*)|*.*",
+            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu) is { Length: > 0 } start ? Path.Combine(start, "Programs") : string.Empty,
+            DereferenceLinks = false, // A shortcut stays a shortcut: its own arguments and icon come with it.
+        };
+        return files.ShowDialog(owner) == DialogResult.OK ? files.FileName : null;
+    }
+
+    public bool NowPlaying => _nowPlaying.Enabled;
+
+    public void SetNowPlaying(bool on)
+    {
+        if (on == _nowPlaying.Enabled)
+        {
+            return;
+        }
+
+        _settings = _settings with { NowPlaying = on };
+        if (_settings.Save(_stateDirectory) is { } problem)
+        {
+            Log(Tone.Warning, $"Now Playing: {problem}; the choice holds until Companion quits.");
+        }
+
+        _nowPlaying.Enabled = on;
+        Log(Tone.Neutral, on
+            ? "Now Playing: on. Your iPhone shows what plays on this PC and can change its volume."
+            : "Now Playing: off. iPhones can't see what plays here or change the volume (the media keys still work).");
+    }
+
+    public bool PowerFromPhone => _power.Enabled;
+
+    public void SetPowerFromPhone(bool on)
+    {
+        if (on == _power.Enabled)
+        {
+            return;
+        }
+
+        _settings = _settings with { Power = on };
+        if (_settings.Save(_stateDirectory) is { } problem)
+        {
+            Log(Tone.Warning, $"Power: {problem}; the choice holds until Companion quits.");
+        }
+
+        _power.Enabled = on;
+        Log(Tone.Neutral, on
+            ? "Power: on. Your iPhone can lock this PC, turn off the screen, put it to sleep, and restart or shut it down after a countdown."
+            : "Power: off. iPhones can't lock, sleep, restart or shut down this PC.");
+    }
+
+    public PowerPending? PowerPending => _controller.Runtime?.PowerPending;
+
+    public string CancelPower()
+    {
+        var error = _controller.Runtime?.CancelPower() ?? PowerProtocol.Errors.NotPending;
+        return error switch
+        {
+            null => "Cancelled: this PC stays on.",
+            PowerProtocol.Errors.NotPending => "Nothing to cancel any more.",
+            _ => "Windows didn't cancel it. Save your work: it may still shut down.",
+        };
+    }
+
+    /// <summary>M2.5: a phone's restart or shutdown started or ended: the window's card, and a balloon when it starts.</summary>
+    private void OnPowerChanged()
+    {
+        if (PowerPending is { } pending && pending != _announcedPower)
+        {
+            _announcedPower = pending;
+            Balloon(
+                pending.Action == PowerAction.Restart ? "Restarting in 30 seconds" : "Shutting down in 30 seconds",
+                "Your iPhone asked for it. Click to open Companion and cancel.",
+                ToolTipIcon.Warning);
+        }
+
+        _window?.ShowStatus();
+    }
+
+    private PowerPending? _announcedPower;
 
     private ManagedHttpsOptions ManagedOptions(string hostName) =>
         new(ManagedHttpsOptions.DefaultDirectory(_stateDirectory), hostName)
