@@ -10,7 +10,7 @@ The source of every commit is otherwise the same. ZIPs built before that date na
 | 0.1.0-alpha.3 | `c684646` | `6831dcb` |
 | 0.1.0-alpha.4, first candidate (replaced, never shared) | `50e3aa2` | `a0fdf29` |
 
-## 0.1.0-alpha.8: Your own buttons, Now Playing, power, the presentation remote, installing (candidate from `6d40c18`, not yet published)
+## 0.1.0-alpha.8: Your own buttons, Now Playing, power, the presentation remote, installing (published 2026-12-27 from `6d40c18`)
 
 Four new things in Actions on the iPhone, an installer, and an opt-in check for new versions. Design and the owner's
 checklist: [buttons.md](buttons.md); the milestone: [M2.5 report](reports/m2.5-report.md).
@@ -87,7 +87,10 @@ checklist: [buttons.md](buttons.md); the milestone: [M2.5 report](reports/m2.5-r
   sleep (modern standby).
 - From the owner's second look (2026-12-27): Screen off and installing over the unzipped copy work. The third look the
   same day: notifications arrive on the iPhone (the test, and a photo sent with Companion swiped away), and the window
-  fits. Opening the window after an install and its coming to the front are newer than that: checked by tests only.
+  fits. The fourth look, on `6d40c18`: the window opens when Companion starts, comes back in front after Install with
+  *Companion … is installed*, opens from the Start menu, and comes to the front when opened again while it runs.
+- Not reported item by item: the buttons, Now Playing, the power actions other than Screen off, the presentation remote,
+  updating from a newer copy, uninstalling, and the quiet start with Windows.
 
 ## 0.1.0-alpha.7: Videos, Send to iPhone and notifications (published 2026-12-22 from `a109b4f`)
 

@@ -194,11 +194,11 @@ More: [SECURITY.md](SECURITY.md) · [threat model](docs/security.md).
   its kind of address.
 - **Send to iPhone:** up to 256 MB a file; Companion must be open on the iPhone to receive (a notification can tell
   you), and it keeps what arrived in memory until you save it. On Windows 11, Send to is under *Show more options*.
-- **Notifications** need the Home Screen app on iOS 16.4 or later, and the PC online. On the developer's iPhone the
-  test notification arrives; the alpha.7 fix for a notice while Companion is in the background isn't re-checked yet.
+- **Notifications** need the Home Screen app on iOS 16.4 or later (18.4 or later shows them without Companion's own
+  script), and the PC online. On the developer's iPhone they arrive, also with Companion closed.
 - **Sleep on request** isn't possible on PCs with *modern standby* only (most new laptops): Companion offers Hibernate
-  there instead. Not yet tried on the developer's PC: the buttons, Now Playing, power and the presentation remote are
-  checked by machine only so far.
+  there instead. On the developer's PC, Screen off, installing and the window were tried; the buttons, Now Playing,
+  the other power actions and the presentation remote weren't reported item by item yet.
 - **Now Playing** shows what Windows shows in its own volume flyout; an app that doesn't tell Windows shows nothing (its
   media keys still work).
 - **Live video uses the PC's CPU:** Windows' own software encoder (hardware encoding is off: it failed on the developer's

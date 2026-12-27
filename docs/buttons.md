@@ -213,6 +213,9 @@ swiped away on the iPhone), and the window fits. One wish: after the install, on
 running. Now starting Companion yourself always opens its window, and an install or update confirms itself on the
 Overview (see *Installing and updates*).
 
+The fourth look, on `6d40c18` (published as alpha.8): the window opens at start, comes back in front after *Install*
+with the card, opens from the Start menu, and comes to the front when Companion is opened again while it runs.
+
 ## What to try (the owner)
 
 1. **Buttons:** on the PC, *Add some examples*, then make an app button (choose Spotify or another app from the Start
