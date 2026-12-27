@@ -10,7 +10,7 @@ The source of every commit is otherwise the same. ZIPs built before that date na
 | 0.1.0-alpha.3 | `c684646` | `6831dcb` |
 | 0.1.0-alpha.4, first candidate (replaced, never shared) | `50e3aa2` | `a0fdf29` |
 
-## 0.1.0-alpha.8: Your own buttons, Now Playing, power, the presentation remote, installing (not yet published)
+## 0.1.0-alpha.8: Your own buttons, Now Playing, power, the presentation remote, installing (candidate from `0a22821`, not yet published)
 
 Four new things in Actions on the iPhone, an installer, and an opt-in check for new versions. Design and the owner's
 checklist: [buttons.md](buttons.md); the milestone: [M2.5 report](reports/m2.5-report.md).
