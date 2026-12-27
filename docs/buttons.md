@@ -171,11 +171,15 @@ reliable budget).
   administrator), adds a Start menu entry and an entry in Windows' Settings › Apps, moves Start with Windows and Explorer's
   Send to over when they started another copy, then starts the installed copy and quits. Settings, pairings and
   certificates stay in `%LOCALAPPDATA%\Companion`.
+- **Right after:** the installed copy's window opens (in front: the copy the owner clicked passes Windows' right to come
+  to the front on, `AllowSetForegroundWindow`), its Overview headed by *Companion … is installed*: open it from the Start
+  menu from now on, Settings › Apps uninstalls it, the folder it came from can go; *OK* puts the card away. The owner,
+  2026-12-27: after installing, only a notification said Companion was running (`--installed` tells the new copy).
 - **An older installation** is replaced whole and only once the new copy is complete (`Companion.new`, then a swap); a
   folder without Companion's marker is never touched; a running installation can't be replaced (it says so).
 - **Updating:** start the newer Companion.exe while the older one runs: the older one hears of it (its version and where it
   runs, over the same per-user pipe as Send to) and offers *Update to Companion …* on its Overview. *Update now* quits it;
-  the newer one installs itself once it has gone and starts installed.
+  the newer one installs itself once it has gone and starts installed, with the same card.
 - **Uninstall:** Windows' Settings › Apps › Companion › Uninstall (or Settings › Advanced › Uninstall…) asks the running copy
   to quit, asks the owner (with *Also remove my settings, pairings and certificates*), removes the entries, Start with
   Windows and Send to when they start it, and deletes the install folder (only one with the marker) a moment after it exits.
@@ -204,6 +208,11 @@ The owner, 2026-12-27, with the alpha.8 candidate (first look):
 - **The PC window** (second look): Settings › Advanced's buttons touched when they wrapped; fixed with the rest of a layout
   review of every page (`docs/release-notes.md`).
 
+The third look the same day, with the rebuilt candidate: notifications arrive (the test, and a photo sent with Companion
+swiped away on the iPhone), and the window fits. One wish: after the install, only a notification said Companion was
+running. Now starting Companion yourself always opens its window, and an install or update confirms itself on the
+Overview (see *Installing and updates*).
+
 ## What to try (the owner)
 
 1. **Buttons:** on the PC, *Add some examples*, then make an app button (choose Spotify or another app from the Start
@@ -216,6 +225,9 @@ The owner, 2026-12-27, with the alpha.8 candidate (first look):
    Hibernate (wake the PC with its power button; the iPhone reconnects).
 4. **Presentation:** a PowerPoint (or Google Slides) deck: Start, Next and Back, Black, End; a 5-minute timer turning amber
    and red; does the iPhone's screen stay on?
-5. **Install:** quit Companion, start the new one from its folder: *Install* on the Overview; Start menu entry; Settings ›
-   Apps shows Companion; Start with Windows still on (now for the installed copy).
+5. **Install:** quit Companion, start the new one from its folder: its window opens. *Install* on the Overview: does the
+   installed copy's window come to the front with *Companion … is installed*? Start menu entry; Settings › Apps shows
+   Companion; Start with Windows still on (now for the installed copy).
+   **Opening:** quit, then open Companion from the Start menu: the window opens. Open it from the Start menu again while
+   it runs: does its window come to the front? After a restart of the PC (Start with Windows): only the icon, no window.
 6. **Update check:** turn it on in Settings › General (nothing shows while there's no newer release).

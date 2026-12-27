@@ -41,6 +41,14 @@ checklist: [buttons.md](buttons.md); the milestone: [M2.5 report](reports/m2.5-r
 ### Changed
 
 - Actions on the iPhone: Quick, Buttons, Media, PC, Shortcuts, Keys, F1–F12 (the row scrolls when it doesn't fit).
+- **Opening Companion opens its window:** from the Start menu, its file, or right after an install or update, the window
+  opens at once and comes to the front; started again while it runs, its window comes to the front. Until now a start
+  with a phone paired showed only a "Companion is running" notification. After an install or update the Overview says
+  *Companion … is installed*. Started with Windows, still only the icon.
+- **The ZIP's README and tester checklist** said to extract Companion into Programs › Companion, the folder it now
+  installs itself into (a copy unzipped there looks installed but has no Start menu entry). They say Downloads now, then
+  *Install* on the Overview; updating and removing follow M2.5 too. The checklist also expected the window to open when
+  Companion starts again, which it now does.
 - The PC window's dialogs (confirmations, notices) have their margins again: their text touched the left and top edges.
 
 ### Fixed after the owner's first look (2026-12-27)
@@ -77,8 +85,9 @@ checklist: [buttons.md](buttons.md); the milestone: [M2.5 report](reports/m2.5-r
 - Everything new, on the owner's iPhone and PC: the checklist is in [buttons.md](buttons.md#what-to-try-the-owner). On
   this PC, read only, Windows' media session and volume were read without trouble, and hibernate is offered rather than
   sleep (modern standby).
-- From the owner's second look (2026-12-27): Screen off and installing over the unzipped copy work. The new notifications
-  are checked by tests and in Chrome only, not yet on the iPhone.
+- From the owner's second look (2026-12-27): Screen off and installing over the unzipped copy work. The third look the
+  same day: notifications arrive on the iPhone (the test, and a photo sent with Companion swiped away), and the window
+  fits. Opening the window after an install and its coming to the front are newer than that: checked by tests only.
 
 ## 0.1.0-alpha.7: Videos, Send to iPhone and notifications (published 2026-12-22 from `a109b4f`)
 

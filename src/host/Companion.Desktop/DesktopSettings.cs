@@ -260,11 +260,17 @@ internal sealed record DesktopLaunch(bool Background, HostCommandLine? Overrides
     /// <summary>M2.5: start only once the process with this id has ended (the copy that installed or updated this one).</summary>
     public const string WaitForFlag = "--wait-for";
 
+    /// <summary>M2.5: the copy that installed or updated this one started it, so its Overview confirms the install.</summary>
+    public const string InstalledFlag = "--installed";
+
     /// <summary>M2.5: <see cref="UninstallFlag"/> was given.</summary>
     public bool Uninstall { get; init; }
 
     /// <summary>M2.5: <see cref="InstallFlag"/> was given.</summary>
     public bool Install { get; init; }
+
+    /// <summary>M2.5: <see cref="InstalledFlag"/> was given.</summary>
+    public bool Installed { get; init; }
 
     /// <summary>M2.5: the process to wait for before starting (<see cref="WaitForFlag"/>).</summary>
     public int? WaitFor { get; init; }
@@ -310,11 +316,12 @@ internal sealed record DesktopLaunch(bool Background, HostCommandLine? Overrides
 
         var uninstall = args.Contains(UninstallFlag, StringComparer.OrdinalIgnoreCase);
         var install = args.Contains(InstallFlag, StringComparer.OrdinalIgnoreCase);
+        var installed = args.Contains(InstalledFlag, StringComparer.OrdinalIgnoreCase);
         var background = sendPaths is not null || args.Contains(BackgroundFlag, StringComparer.OrdinalIgnoreCase);
         var staging = args.Contains(StagingFlag, StringComparer.OrdinalIgnoreCase);
-        string[] own = [BackgroundFlag, StagingFlag, UninstallFlag, InstallFlag];
+        string[] own = [BackgroundFlag, StagingFlag, UninstallFlag, InstallFlag, InstalledFlag];
         var rest = args.Where(a => !own.Contains(a, StringComparer.OrdinalIgnoreCase)).ToList();
-        launch = new DesktopLaunch(background, null, staging, sendPaths) { Uninstall = uninstall, Install = install, WaitFor = waitFor };
+        launch = new DesktopLaunch(background, null, staging, sendPaths) { Uninstall = uninstall, Install = install, Installed = installed, WaitFor = waitFor };
         error = null;
         if (rest.Count == 0)
         {

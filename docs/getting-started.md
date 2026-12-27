@@ -84,6 +84,7 @@ Safari isn't known to the Home Screen app, so pairing there first would mean pai
 ## 4. Every day
 
 - **Where it is:** Companion runs in the notification area (^ next to the clock).
+  - **Open it from the Start menu:** the window (Companion starts first if it isn't running).
   - **Double-click its icon:** the window.
   - **Right-click:** the menu (Pair a new phone, Quit).
 - **The icon:**

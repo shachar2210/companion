@@ -88,6 +88,10 @@ They start as before. The design is in [https-setup.md](https-setup.md).
 - **Accessibility:** under a high-contrast theme, Windows' colors are used instead.
 - **Scaling:** text follows Windows' text size and DPI.
 - **Size:** the window resizes down to 660 × 480, and text wraps.
+- **Opening it** (2026-12-27): starting Companion yourself (the Start menu, `Companion.exe`, an install or an update)
+  opens its window at once, "Starting…" until it's ready, on Pair a phone while nothing is paired. Started again while it
+  runs, it brings the running copy's window to the front. Started with Windows (`--background`), only the icon shows.
+  Until then, a start with a phone paired showed only a "Companion is running" notification.
 - **Closing it:** Companion keeps running; **Quit Companion** in the tray menu stops it.
 
 **The tray icon:**
@@ -226,7 +230,9 @@ give the console host its own `--port` and `--state-dir`.
 - **`--background`:** starts without the window.
 - **`--uninstall`** (M2.5): what Windows' Settings › Apps › Uninstall runs: quits the running copy, asks, removes
   Companion. **`--install`** and **`--wait-for <process id>`**: an update hand-over (the older copy quits, the newer one
-  waits for it, installs itself and starts installed).
+  waits for it, installs itself and starts installed). **`--installed`**: the copy an install or update started; its
+  Overview confirms the install. A copy Companion starts this way, or wakes by a second launch, may bring its window to
+  the front: the copy the owner used passes that right on (`Foreground`, `AllowSetForegroundWindow`).
 - **`--insecure-dev-http`:** must be passed explicitly; it is never a fallback.
 - **Tests:**
   - The UI tests build the window over a fake host and never show it.

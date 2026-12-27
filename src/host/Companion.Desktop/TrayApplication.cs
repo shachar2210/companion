@@ -205,6 +205,11 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
         get
         {
             var offers = new List<DesktopOffer>();
+            if (JustInstalled && !_dismissed.Contains(OfferKind.Installed))
+            {
+                offers.Add(InstalledNote(Version));
+            }
+
             if (_newerCopy is { } newer && !_dismissed.Contains(OfferKind.UpdateFromLaunch))
             {
                 offers.Add(new(OfferKind.UpdateFromLaunch, $"Update to Companion {newer.Version}",
@@ -229,6 +234,14 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
         }
     }
 
+    /// <summary>The copy that installed or updated this one started it (<c>--installed</c>), and this is the installed copy.</summary>
+    private bool JustInstalled => _launch.Installed && _launch.Overrides is null && InstalledFolder is not null;
+
+    /// <summary>The card after an install or update (the owner, 2026-12-27: a notification said only that Companion runs).</summary>
+    internal static DesktopOffer InstalledNote(string version) => new(OfferKind.Installed, $"Companion {version.Split(' ')[0]} is installed",
+        "From now on, open it from the Start menu; Windows' Settings\u00A0› Apps can uninstall it. Your settings and pairings came along, and you can delete the folder you installed it from.",
+        "OK");
+
     /// <summary>What the install folder holds, read once (the Overview asks often) and again after an install attempt.</summary>
     private (InstallFolderKind Kind, string? Version) InstallFolder => _installFolder ??= _installer.Existing();
 
@@ -251,7 +264,7 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
         {
             case OfferKind.UpdateFromLaunch when _newerCopy is { } newer:
                 // The newer copy installs itself once this one has quit; Start with Windows and Send to follow it.
-                Process.Start(new ProcessStartInfo(newer.Executable, $"{DesktopLaunch.InstallFlag} {DesktopLaunch.WaitForFlag} {Environment.ProcessId}") { UseShellExecute = false })?.Dispose();
+                Foreground.Start(new ProcessStartInfo(newer.Executable, $"{DesktopLaunch.InstallFlag} {DesktopLaunch.WaitForFlag} {Environment.ProcessId}") { UseShellExecute = false });
                 Log(Tone.Neutral, $"Updating to Companion {newer.Version}.");
                 ExitThread();
                 return null;
@@ -277,7 +290,7 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
 
         Installing.FollowInstalledCopy(_installer.Paths.Executable);
         Log(Tone.Good, $"Installed in {_installer.Paths.Folder}, with a Start menu entry. Starting the installed Companion.");
-        Process.Start(new ProcessStartInfo(_installer.Paths.Executable, $"{DesktopLaunch.WaitForFlag} {Environment.ProcessId}") { UseShellExecute = false })?.Dispose();
+        Foreground.Start(new ProcessStartInfo(_installer.Paths.Executable, $"{DesktopLaunch.InstalledFlag} {DesktopLaunch.WaitForFlag} {Environment.ProcessId}") { UseShellExecute = false });
         ExitThread();
         return null;
     }
@@ -358,6 +371,11 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
 
     private async Task LaunchAsync()
     {
+        if (JustInstalled)
+        {
+            Log(Tone.Good, $"Installed: Companion {Version.Split(' ')[0]} runs from Programs › Companion now, with a Start menu entry.");
+        }
+
         if (Install != InstallState.Ready)
         {
             // A new PC (or a setup that was interrupted): the setup decides when the host starts. With a certificate
@@ -379,34 +397,42 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
             return;
         }
 
+        // The owner started Companion (the Start menu, its file, an install or an update): its window opens at once and says
+        // "Starting…" until the host is up (the owner, 2026-12-27: only a notification said it was running). Started with
+        // Windows (--background) it waits in the notification area.
+        if (!_launch.Background)
+        {
+            OpenWindow(PageKind.Overview);
+        }
+
         await StartAsync(mayAsk: !_launch.Background, firstStart: true);
     }
 
     private async Task StartAsync(bool mayAsk, bool firstStart = false)
     {
         var result = await _controller.StartAsync(mayAsk);
+
+        // The window the owner's own start opened says what happened; a notification would only repeat it.
+        var windowSays = firstStart && !_launch.Background && _window is { Visible: true };
         if (!result.IsStarted)
         {
             // An unexpected error was reported already (the controller's Faulted: the log file, Activity, a balloon).
             if (result.Error is null)
             {
                 Log(Tone.Bad, result.Message ?? "Companion couldn't start.");
-                Balloon(TrayPresenter.FailureLine(result.Failure), TrayPresenter.Recovery(result.Failure), ToolTipIcon.Error);
+                if (!windowSays)
+                {
+                    Balloon(TrayPresenter.FailureLine(result.Failure), TrayPresenter.Recovery(result.Failure), ToolTipIcon.Error);
+                }
             }
 
             return;
         }
 
-        if (firstStart && !_launch.Background)
+        // Nothing paired yet: the one thing to do is pair (unless the owner went to another page meanwhile).
+        if (windowSays && Devices.Count == 0 && _window is { InSetup: false, CurrentPage: PageKind.Overview })
         {
-            if (_controller.Runtime?.ListDevices().Count == 0)
-            {
-                OpenWindow(PageKind.Pair); // Nothing paired yet: the one thing to do is pair.
-            }
-            else
-            {
-                Balloon("Companion is running", "It's in the notification area. Double-click its icon to open it.", ToolTipIcon.Info);
-            }
+            OpenWindow(PageKind.Pair);
         }
     }
 

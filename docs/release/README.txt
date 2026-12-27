@@ -22,11 +22,8 @@ INSTALL
 1. Right-click the downloaded ZIP > Properties. If you see "This file came from
    another computer...", tick Unblock and choose OK. (This only stops Windows from
    asking about every file inside; it doesn't change any security setting.)
-2. Right-click the ZIP > Extract All, to a folder of your own, for example
-   C:\Users\<your Windows user name>\AppData\Local\Programs\Companion
-   Type the full path: the Extract All box doesn't understand %LOCALAPPDATA%. (To see
-   yours, paste %LOCALAPPDATA% into Explorer's address bar.)
-   Companion doesn't need administrator rights and doesn't write into this folder.
+2. Right-click the ZIP > Extract All, for example to your Downloads folder. Not into
+   AppData\Local\Programs\Companion: Companion installs itself there (step 5).
 3. Double-click Companion.exe.
 
    Windows SmartScreen may say "Windows protected your PC", because this Alpha isn't
@@ -41,9 +38,14 @@ INSTALL
    - when Windows Firewall asks, choose Allow;
    - put Companion on your iPhone's Home Screen, then pair from there and approve
      the iPhone on the PC.
+5. On the Overview, choose Install (Install Companion on this PC). Companion copies
+   itself to AppData\Local\Programs\Companion, for your Windows account only (no
+   administrator rights), adds a Start menu entry and an entry in Windows Settings >
+   Apps, and opens again from there. The folder you extracted can go afterwards.
 
-Companion then lives in the notification area, next to the clock. Closing its window
-keeps it running; right-click the icon > Quit Companion stops it.
+Companion then lives in the notification area, next to the clock. Open it from the
+Start menu (or double-click the icon); closing its window keeps it running;
+right-click the icon > Quit Companion stops it.
 
 
 TWO WAYS TO CONNECT SECURELY
@@ -95,11 +97,13 @@ requests to dynv6 and Let's Encrypt. No telemetry, no update checks.
 
 UPDATE OR REMOVE
 ----------------
-Update: quit Companion, replace the folder with the new version, start it again.
-Your settings and paired phones stay.
+Update: extract the new version and start its Companion.exe while Companion runs: the
+Overview offers Update now. Your settings and paired phones stay.
 
-Remove: in Companion's Settings, untick Start with Windows; quit Companion; delete
-the folder. To remove your data too, delete %LOCALAPPDATA%\Companion.
+Remove: Windows Settings > Apps > Companion > Uninstall (it asks whether your settings
+and pairings go too). If you never chose Install: in Companion's Settings, untick
+Start with Windows; quit Companion; delete the folder. To remove your data too,
+delete %LOCALAPPDATA%\Companion.
 Trusted HTTPS: you can also delete the dynv6 name (and account) on dynv6.com.
 Local HTTPS: on the iPhone, remove the profile under Settings > General > VPN &
 Device Management.

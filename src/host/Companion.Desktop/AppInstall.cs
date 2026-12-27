@@ -535,12 +535,18 @@ internal static class UpdateCheck
     }
 }
 
-/// <summary>What the Overview offers the owner (M2.5): install, update to a newer copy that was started, a newer release.</summary>
+/// <summary>
+/// What the Overview offers the owner (M2.5): install, update to a newer copy that was started, a newer release; and, right
+/// after an install or update, the card that confirms it.
+/// </summary>
 internal enum OfferKind
 {
     Install,
     UpdateFromLaunch,
     UpdateOnline,
+
+    /// <summary>Not an offer: this copy was just installed (or updated); the card says so until the owner puts it away.</summary>
+    Installed,
 }
 
 internal sealed record DesktopOffer(OfferKind Kind, string Title, string Text, string Action);
@@ -587,7 +593,7 @@ internal static class Installing
         }
 
         FollowInstalledCopy(installer.Paths.Executable);
-        Process.Start(new ProcessStartInfo(installer.Paths.Executable) { UseShellExecute = false })?.Dispose();
+        Foreground.Start(new ProcessStartInfo(installer.Paths.Executable, DesktopLaunch.InstalledFlag) { UseShellExecute = false });
         return true;
     }
 

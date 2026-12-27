@@ -175,6 +175,9 @@ browser check delivers a declarative message to the service worker through DevTo
 iPhone. (A first guess that day, that iOS kept the app running in the background, was wrong: the page disconnects when
 hidden. The message added for it, `file.away`, was taken out again.)
 
+The owner's third look the same day, with the rebuilt candidate: the test notification and the waiting one both arrive,
+the waiting one with Companion swiped away.
+
 ## What is not verified yet (the owner's iPhone)
 
 The automated checks cover the protocol from both sides, the PC's sessions over real WSS (offers, chunks, the window,
@@ -192,9 +195,10 @@ sheet and to a download). They can't show what iOS, Apple's push service and Exp
    to* › *iPhone (Companion)*, with Companion running in the notification area, and once with Companion not running.
 4. **Waiting:** close Companion on the iPhone (swipe it away), then send a photo from the PC. Turn notifications on
    first (Settings › Notifications on the iPhone, in the Home Screen app; *Send a test* and lock the iPhone). Does the
-   notification arrive? Does a tap open Companion and bring the photo?
-5. **Away for a while:** lock the iPhone, send three things from the PC, wait a minute, unlock. One notification, not
-   three?
+   notification arrive? Does a tap open Companion and bring the photo? (It arrives with alpha.8: the owner's third look.)
+5. **Away for a while:** lock the iPhone, send three things from the PC a minute apart, then unlock. Each brings a
+   notification of its own (iOS doesn't let one replace another), the newest counting all three. Opening Companion: do
+   they go?
 6. **A lost connection:** send a large video (200 MB) from the PC and switch the iPhone to another app halfway. Back in
    Companion, does it go on (not start over)?
 7. **The test copy and the folder:** none needed; but say if anything looks wrong in Settings › Send to your iPhone.

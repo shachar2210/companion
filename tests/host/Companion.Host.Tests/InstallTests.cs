@@ -280,6 +280,21 @@ public sealed class InstallTests : IDisposable
     }
 
     [Fact]
+    public async Task A_second_launch_finds_the_copy_running_at_the_other_end_of_its_pipe()
+    {
+        // The same pipe options as the launch note's: the second launch writes only, and the pipe is this user's own.
+        var name = $"Companion.Tests.Foreground.{Guid.NewGuid():N}";
+        using var server = new System.IO.Pipes.NamedPipeServerStream(name, System.IO.Pipes.PipeDirection.In, 1,
+            System.IO.Pipes.PipeTransmissionMode.Byte, System.IO.Pipes.PipeOptions.CurrentUserOnly | System.IO.Pipes.PipeOptions.Asynchronous);
+        var connected = server.WaitForConnectionAsync(TestContext.Current.CancellationToken);
+        using var client = new System.IO.Pipes.NamedPipeClientStream(".", name, System.IO.Pipes.PipeDirection.Out, System.IO.Pipes.PipeOptions.CurrentUserOnly);
+        await client.ConnectAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        await connected.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.Equal((uint)Environment.ProcessId, Foreground.ServerProcessId(client));
+    }
+
+    [Fact]
     public void Install_uninstall_and_waiting_are_flags_of_their_own()
     {
         Assert.True(DesktopLaunch.TryParse(["--uninstall"], out var uninstall, out _));
@@ -291,6 +306,15 @@ public sealed class InstallTests : IDisposable
         Assert.Null(install.Overrides);
         Assert.True(DesktopLaunch.TryParse(["--wait-for", "nope"], out var bad, out _));
         Assert.Null(bad.WaitFor);
+
+        // The copy an install or update started: its window opens and confirms it; it doesn't install itself again.
+        Assert.True(DesktopLaunch.TryParse(["--installed", "--wait-for", "77"], out var installed, out _));
+        Assert.True(installed.Installed);
+        Assert.False(installed.Install);
+        Assert.False(installed.Background);
+        Assert.Equal(77, installed.WaitFor);
+        Assert.Null(installed.Overrides);
+        Assert.False(install.Installed);
     }
 
     private sealed class RecordingHandler(string body) : HttpMessageHandler

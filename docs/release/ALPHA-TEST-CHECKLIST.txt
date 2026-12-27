@@ -20,11 +20,9 @@ If either fails, that's exactly what we need to hear.
 [ ] (YOU) Check the ZIP: in PowerShell run  Get-FileHash <path to the ZIP>  and compare
     the result with the .sha256 you received. If it differs, stop and tell me.
 [ ] (YOU) Right-click the ZIP > Properties > tick Unblock (if shown) > OK.
-[ ] (YOU) Right-click the ZIP > Extract All, to a folder of your own, for example
-    C:\Users\<your Windows user name>\AppData\Local\Programs\Companion
-    Type the full path: the Extract All box doesn't understand %LOCALAPPDATA%. (To see
-    yours, paste %LOCALAPPDATA% into Explorer's address bar.) Not inside a Git repository
-    or a folder that OneDrive syncs.
+[ ] (YOU) Right-click the ZIP > Extract All, for example to your Downloads folder. Not
+    into AppData\Local\Programs\Companion (Companion installs itself there in step 11),
+    not inside a Git repository or a folder that OneDrive syncs.
 
 2. START COMPANION
 [ ] (YOU) Double-click Companion.exe.
@@ -171,14 +169,20 @@ If either fails, that's exactly what we need to hear.
 [ ] (YOU) Put the PC to sleep for a minute, then wake it: the iPhone reconnects by itself
     once the PC's Wi-Fi is back.
 
-11. QUIT AND REOPEN
+11. INSTALL, QUIT AND REOPEN
+[ ] (YOU) On the Overview: Install Companion on this PC > Install. Within a few seconds
+    the window opens again, in front, saying "Companion ... is installed". Companion is
+    in the Start menu and in Windows Settings > Apps. (Tell me if the window only
+    flashed on the taskbar.)
 [ ] Closing the window keeps Companion running (icon next to the clock).
 [ ] (YOU) Right-click the icon > Quit Companion. The iPhone shows it can't reach the PC.
-[ ] (YOU) Start Companion.exe again: its window opens, no setup this time, and the iPhone
-    reconnects. (If nothing opens, tell me: look for Companion.exe in Task Manager.)
+[ ] (YOU) Open Companion from the Start menu: its window opens, no setup this time, and
+    the iPhone reconnects. (If nothing opens, tell me: look for Companion.exe in Task
+    Manager.) Open it from the Start menu again while it runs: its window comes to the
+    front.
 [ ] Optional: Settings > General > tick "Start Companion when I sign in to Windows"
-    (it's off unless you tick it). Sign out and in again: Companion starts by itself.
-    Untick it afterwards if you like.
+    (it's off unless you tick it). Sign out and in again: Companion starts by itself,
+    with only its icon (no window). Untick it afterwards if you like.
 
 
 IF SOMETHING DOESN'T WORK

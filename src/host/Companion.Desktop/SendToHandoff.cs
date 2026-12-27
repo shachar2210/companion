@@ -41,6 +41,12 @@ internal sealed class SendToHandoff : IDisposable
         {
             using var pipe = new NamedPipeClientStream(".", PipeName(instanceName), PipeDirection.Out, PipeOptions.CurrentUserOnly);
             pipe.Connect(timeout);
+            if (!note.Uninstalling)
+            {
+                // The running copy shows its window for this launch: it may come to the front, as this launch would have.
+                Foreground.AllowServer(pipe);
+            }
+
             pipe.Write(JsonSerializer.SerializeToUtf8Bytes(note, SendToJson.Default.LaunchNote));
             pipe.Flush();
             return true;

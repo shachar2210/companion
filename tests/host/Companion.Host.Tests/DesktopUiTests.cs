@@ -465,6 +465,31 @@ public sealed class DesktopUiTests
     }
 
     [Fact]
+    public void After_an_install_the_Overview_confirms_it_until_the_owner_puts_it_away()
+    {
+        OnSta(() =>
+        {
+            var host = HostWithDevices();
+            host.OfferList.Add(TrayApplication.InstalledNote("0.1.0-alpha.8 (47481bd)"));
+            using var window = Build(host);
+            window.Navigate(PageKind.Settings);
+            window.Navigate(PageKind.Overview); // A page refreshes when it shows.
+
+            var title = Descendants(window).OfType<Label>().Single(l => l.Text == "Companion 0.1.0-alpha.8 is installed");
+            var card = Assert.IsType<Card>(title.Parent?.Parent);
+            Assert.Equal(Theme.Good, card.Edge);
+            Assert.Contains(AllText(card), t => t.StartsWith("From now on, open it from the Start menu;", StringComparison.Ordinal));
+            Assert.Equal(["OK"], Descendants(card).OfType<FlatButton>().Select(b => b.Text)); // A confirmation: no Install, no Not now.
+
+            Descendants(card).OfType<FlatButton>().Single().Press();
+            Assert.Equal(["DismissOffer Installed"], host.Calls.Where(c => c.Contains("Offer", StringComparison.Ordinal)));
+            window.Navigate(PageKind.Settings);
+            window.Navigate(PageKind.Overview);
+            Assert.DoesNotContain("Companion 0.1.0-alpha.8 is installed", AllText(window));
+        });
+    }
+
+    [Fact]
     public void Screen_preview_is_off_until_the_owner_ticks_it_and_says_who_is_viewing()
     {
         OnSta(() =>
@@ -870,6 +895,13 @@ public sealed class DesktopUiTests
                 host.OfferList.Clear();
                 host.PowerPending = null;
                 host.CanInstall = false;
+
+                // Right after an install: the card that confirms it.
+                host.OfferList.Add(TrayApplication.InstalledNote("0.1.0-alpha.8 (47481bd)"));
+                window.Navigate(PageKind.Settings);
+                window.Navigate(PageKind.Overview);
+                Shoot("1z-overview-installed", size);
+                host.OfferList.Clear();
             }
 
             // The first run's setup, every step, as a new user meets it.

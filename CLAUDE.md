@@ -412,8 +412,9 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
     `Urgency: high` (Apple may hold `normal` for the phone's power considerations). No `Topic`.
   - **Declarative Web Push** (alpha.8, the owner's iPhone: tests showed, waiting notices never did though Apple took them):
     `{"web_push": 8030, "notification": {title, body, navigate, tag}}`, "navigate" the host's own `BaseUri`, a tag of its
-    own per notification (`companion-waiting-<n>`, `companion-test-<time>`): iOS 18.4+ shows it by itself. The test
-    notification goes exactly the way the real ones do; keep it so.
+    own per notification (`companion-waiting-<n>`, `companion-test-<time>`): iOS 18.4+ shows it by itself, and the owner's
+    iPhone did (2026-12-27, a photo sent with Companion swiped away). The test notification goes exactly the way the real
+    ones do; keep it so.
   - **Tests:** `FakePushTransport` (decrypts what it gets) and loopback stand-ins; the dry run uses
     `DryRunPushTransport`. No test or check reaches a real push service, and the browser check never subscribes.
   - **The service worker** leaves a declarative message to the browser (`event.notification`); otherwise it shows a
@@ -455,11 +456,16 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   timer sends nothing; the Screen Wake Lock while open. iOS web apps can't vibrate: warnings are colors.
 - Installing (M2.5, `AppInstall.cs`): per user in `%LOCALAPPDATA%\Programs\Companion` with a marker file, a Start menu
   shortcut and an HKCU Apps entry; never administrator. Only the owner's click installs; an older install is replaced whole
-  (`.new`, swap) and only with the marker; a folder of nothing but hand-unzipped releases is moved aside whole and sent to
+  (`.new`, swap) and only with the marker; the installed copy starts with `--installed` and its Overview confirms the install; a folder of nothing but hand-unzipped releases is moved aside whole and sent to
   the Recycle Bin (the card says so first), anything else is never touched; uninstall deletes only a marked folder (and the data folder only when ticked
   and it has `desktop.json`). Start with Windows and Send to follow the installed copy only as part of the owner's install or
   update. A second launch's `LaunchNote` (path, version) only offers an update; `--uninstall` makes the running copy
   quit. Test copies (`Overrides`) never offer or do any of it. Tests use temporary folders and their own registry key.
+  - **Opening** (the owner, 2026-12-27: after an install only a notification said it ran): a start by the owner (no
+    `--background`) opens the window at once, before the host is up; Start with Windows shows only the icon. A copy
+    Companion starts for the owner (install, update) or wakes (a second launch, through the pipe's server process id) gets
+    Windows' right to come to the front from the copy the owner used (`Foreground`, `AllowSetForegroundWindow`): that
+    hand-over only, never for photos, and no input tricks. Checks start Companion with `--background`: keep it so.
 - Update checks (M2.5): off by default (`desktop.json` `updateCheck`); when on, one GET a day to GitHub's releases list of
   this project with only `Companion/<version>`; only this project's github.com release pages are offered; never download
   or run anything. Tests never reach GitHub (a recording handler).

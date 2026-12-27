@@ -236,6 +236,20 @@ internal sealed class OverviewPage : Page
         {
             var title = Ui.Text(offer.Title, Theme.Heading);
             title.Margin = new Padding(0, 0, 0, 4);
+            if (offer.Kind == OfferKind.Installed)
+            {
+                // Not an offer: the install or update is done, and the card says what changes for the owner.
+                var ok = new FlatButton(offer.Action);
+                var done = offer;
+                ok.Click += (_, _) => host.DismissOffer(done);
+                var confirmation = Ui.CardOf(title, Ui.Text(offer.Text, color: Theme.Muted), Ui.Row(ok));
+                confirmation.Edge = Theme.Good;
+                confirmation.Dock = DockStyle.None;
+                confirmation.Margin = new Padding(0, 0, 0, 10);
+                _offers.Controls.Add(confirmation);
+                continue;
+            }
+
             var problem = Ui.Text(string.Empty, color: Theme.Bad);
             problem.Visible = false;
             var accept = new FlatButton(offer.Action, ButtonKind.Primary);
