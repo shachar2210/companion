@@ -400,17 +400,28 @@ public sealed class TransferTests : IDisposable
     [Fact]
     public async Task Pointer_input_keeps_flowing_while_a_large_transfer_runs()
     {
+        // Built before pairing: the PC's idle limit counts from the pairing request, and this client sends no heartbeats.
+        var parts = TransferText.Split(LargeText(ProtocolConstants.MaxTransferTextBytes));
+        var clock = Stopwatch.StartNew();
         await using var host = await StartAsync();
+        string? endReason = null;
+        var endedAt = TimeSpan.Zero;
+        host.Server.Sessions.Ended += c =>
+        {
+            endedAt = clock.Elapsed;
+            endReason = c.EndReason;
+        };
+
+        var pairing = clock.Elapsed;
         var (phone, _, _) = await host.PairAsync();
         await using var _ = phone;
-        var parts = TransferText.Split(LargeText(ProtocolConstants.MaxTransferTextBytes));
-        string? endReason = null;
-        host.Server.Sessions.Ended += c => endReason = c.EndReason;
+        var paired = clock.Elapsed;
 
         // A client that ignores flow control: every part at once, with pointer input in between.
+        var sent = 0;
         try
         {
-            for (var part = 0; part < parts.Count; part++)
+            for (var part = 0; part < parts.Count; part++, sent = part)
             {
                 await phone.SendPartAsync("load", "clipboard", part, parts.Count, parts[part]);
                 await phone.MoveAsync(1, 0);
@@ -423,13 +434,18 @@ public sealed class TransferTests : IDisposable
         }
         catch (Exception e) when (e is WebSocketException or IOException)
         {
-            // Say why the host ended the session, rather than only that the socket broke.
-            for (var i = 0; i < 40 && endReason is null; i++)
+            // Say why and when the host ended the session, rather than only that the socket broke.
+            var brokeAt = clock.Elapsed;
+            while (endReason is null && clock.Elapsed - brokeAt < TimeSpan.FromSeconds(15))
             {
                 await Task.Delay(50, TestContext.Current.CancellationToken);
             }
 
-            Assert.Fail($"the host ended the session mid-transfer ({endReason ?? "no reason reported"}): {e.Message}");
+            Assert.Fail(
+                $"the host ended the session mid-transfer ({endReason ?? "no reason reported"}; pairing from {pairing.TotalMilliseconds:0} ms " +
+                $"to {paired.TotalMilliseconds:0} ms, ended at {endedAt.TotalMilliseconds:0} ms, the socket broke at {brokeAt.TotalMilliseconds:0} ms " +
+                $"after {sent} of {parts.Count} parts; thread pool: " +
+                $"{ThreadPool.ThreadCount} threads, {ThreadPool.PendingWorkItemCount} waiting): {e.Message}");
         }
 
         // Still connected (no budget was exceeded). The receive loop handles messages in order, so once
@@ -551,25 +567,29 @@ public sealed class TransferTests : IDisposable
     }
 
     /// <summary>Mixed Hebrew, ASCII, emoji and line breaks, exactly <paramref name="utf8Bytes"/> bytes of UTF-8.</summary>
+    /// <summary>
+    /// Text of <paramref name="utf8Bytes"/> UTF-8 bytes (a few more when the last line goes past), counted as it grows:
+    /// measuring the whole text again for every line took several seconds under load, long enough for the PC's idle
+    /// limit to end a session meanwhile (M2.5).
+    /// </summary>
     private static string LargeText(int utf8Bytes)
     {
         var builder = new StringBuilder();
+        var bytes = 0;
         var line = 0;
-        while (Encoding.UTF8.GetByteCount(builder.ToString()) < utf8Bytes - 64)
+        while (bytes < utf8Bytes - 64)
         {
-            builder.Append((line++ % 3) switch
+            var next = (line++ % 3) switch
             {
                 0 => "שורה בעברית עם טקסט ארוך למדי 👋\n",
                 1 => "An English line with \"quotes\", a tab\tand a URL https://example.com/x\n",
                 _ => "Mixed: abc אבג 123 🎉 \\ end\n",
-            });
+            };
+            builder.Append(next);
+            bytes += Encoding.UTF8.GetByteCount(next);
         }
 
-        while (Encoding.UTF8.GetByteCount(builder.ToString()) < utf8Bytes)
-        {
-            builder.Append('x');
-        }
-
+        builder.Append('x', Math.Max(0, utf8Bytes - bytes));
         return builder.ToString();
     }
 }
