@@ -13,10 +13,12 @@ an opt-in check for new versions (at the end).
   - **What it does:** open an app or a file (a program, a shortcut from the Start menu, a document), open a folder, open
     a website (http or https, in the default browser), type a saved text into the app in front (like Type it), or press
     keys (up to four shortcuts one after another, e.g. Win+Alt+K).
-  - **Name, icon and color:** the name follows what it does until the owner types one; the icon is an emoji (twenty
-    suggestions, or any other) or the app's or folder's own icon; nine colors.
+  - **Name, icon and color:** the name follows what it does until the owner types one; the icon is one of 48 line icons
+    drawn for Companion (`src/shared/buttons/icons-v1.json`, the same file the iPhone draws from), or an app's own icon
+    (an app button starts with it); nine colors.
   - Click a tile on the page to change it, move it left or right, or remove it (asked first). Up to 24.
-- **On the iPhone:** Actions › **Buttons**: big colored tiles, three to a row, like the iPhone's own Shortcuts. A tap
+- **On the iPhone:** Actions › **Buttons**: cards three to a row, each with its icon in white on a chip of its color (or
+  the app's own icon) and its name, like the PC page's cards. A tap
   presses it on the PC; the tile shows a turning ring, then a tick, or a mark and a line saying why not (the app isn't there
   any more, an administrator app is in front, …). Scrolling the grid never presses anything (a tap, not a touch-down).
 - **No buttons yet:** the page says where to make them.
@@ -67,8 +69,9 @@ an opt-in check for new versions (at the end).
   network; each only by a host that has it (a button board, a media source, power control).
 - **Buttons are the plan's tier 2** ([m1-plan.md §6.2](reports/m1-plan.md)): entries made on the PC, referenced by id. The
   phone sends `buttons.run {id, req}`; it never sends a path, address, text or keys for a button, and never learns them:
-  `buttons.state` carries only the label, kind, color, the emoji or the shell's icon (a PNG), and for keys the shortcut as
-  Windows writes it. Text a button types is never sent to the phone.
+  `buttons.state` carries only the label, kind, color, an icon's id from the shared set or the shell's icon (a PNG), and
+  for keys the shortcut as Windows writes it. Text a button types is never sent to the phone. The phone draws only icons
+  from its own copy of the set: an id it doesn't have is refused, and no outline or markup comes from the PC.
 - **The owner's switches** (`desktop.json` `nowPlaying` and `power`, on when absent) are read for every request; no message
   changes them. Off: Now Playing answers `disabled` and reads nothing; power answers `disabled` and does nothing.
 
@@ -141,7 +144,7 @@ reliable budget).
 
 ## Limits
 
-- 24 buttons; a label of 32 characters; an emoji or up to three letters; a text of 2,000 characters; up to 4 shortcuts.
+- 24 buttons; a label of 32 characters; one of 48 icons (or an app's own); a text of 2,000 characters; up to 4 shortcuts.
 - An app a button opens comes to the front like a photo does: by itself, except after Win+D (it then flashes on the
   taskbar), as the owner chose to keep it (2026-12-22).
 - Now Playing shows the session Windows shows; an app that doesn't tell Windows (some players) shows nothing, but the media

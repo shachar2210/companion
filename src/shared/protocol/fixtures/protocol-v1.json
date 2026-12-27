@@ -174,15 +174,15 @@
     ]
   },
   "buttons": {
-    "$comment": "The owner's own buttons (M2.5), made and kept only on the PC: open an app or a file, open a folder, open a website, type a saved text, or press keys. The 'buttons' feature is granted like 'keyboard', only by hosts that keep buttons. The phone can only press one by its id: it never sends a path, a URL, text or keys for a button, and it never learns them (the plan's tier 2: entries created on the PC, referenced by id). After session.ready, and whenever the owner changes them, the PC sends buttons.state {buttons}: at most maxButtons, in the owner's order, each {id, label, kind, color, emoji?, image?, hint?}. id: idChars base64url characters, made by the PC. label: 1 to maxLabelLength UTF-16 units, the owner's words. kind: one of 'kinds' (a phone treats any other word as 'app'). color: one of 'colors' (any other: 'gray'). emoji: what the owner chose to show (at most maxEmojiLength UTF-16 units). image: the app's, file's or folder's own icon, a PNG of imagePixels square in base64 (at most maxImageChars characters), shown when there is no emoji. hint: for 'keys' only, the shortcut as Windows writes it (Win+Alt+K). The phone presses one with buttons.run {id, req} (req: 1 to 2^31-1, the phone's number for the press) and the PC answers buttons.result {req, id, ok, error?} once it opened, typed or pressed it (error from 'errors'). 'unknown': no such button any more (the phone's list was older); 'missing': the app, file or folder isn't where it was; 'failed': Windows couldn't open it; 'busy': a text button is still typing; the others are the keyboard's (input.refused). A button that types or presses keys acts like the keyboard: on the app in front, never while a modifier is held.",
+    "$comment": "The owner's own buttons (M2.5), made and kept only on the PC: open an app or a file, open a folder, open a website, type a saved text, or press keys. The 'buttons' feature is granted like 'keyboard', only by hosts that keep buttons. The phone can only press one by its id: it never sends a path, a URL, text or keys for a button, and it never learns them (the plan's tier 2: entries created on the PC, referenced by id). After session.ready, and whenever the owner changes them, the PC sends buttons.state {buttons}: at most maxButtons, in the owner's order, each {id, label, kind, color, icon?, image?, hint?}. id: idChars base64url characters, made by the PC. label: 1 to maxLabelLength UTF-16 units, the owner's words. kind: one of 'kinds' (a phone treats any other word as 'app'). color: one of 'colors' (any other: 'gray'). icon: the id of one of the icons in src/shared/buttons/icons-v1.json (line icons the phone draws in white on the color; 'iconDefaults' for a kind without one). image: an app's or file's own icon, a PNG of imagePixels square in base64 (at most maxImageChars characters), sent instead of an icon for an app button whose owner chose none. hint: for 'keys' only, the shortcut as Windows writes it (Win+Alt+K). The phone presses one with buttons.run {id, req} (req: 1 to 2^31-1, the phone's number for the press) and the PC answers buttons.result {req, id, ok, error?} once it opened, typed or pressed it (error from 'errors'). 'unknown': no such button any more (the phone's list was older); 'missing': the app, file or folder isn't where it was; 'failed': Windows couldn't open it; 'busy': a text button is still typing; the others are the keyboard's (input.refused). A button that types or presses keys acts like the keyboard: on the app in front, never while a modifier is held.",
     "maxButtons": 24,
     "maxLabelLength": 32,
-    "maxEmojiLength": 16,
     "maxHintLength": 40,
     "idChars": 8,
     "imagePixels": 96,
     "maxImageChars": 16384,
     "kinds": ["app", "folder", "website", "text", "keys"],
+    "iconDefaults": { "app": "app", "folder": "folder", "website": "globe", "text": "pen", "keys": "keyboard" },
     "colors": ["blue", "purple", "pink", "red", "orange", "yellow", "green", "teal", "gray"],
     "errors": ["unknown", "missing", "failed", "busy", "modifier_held", "elevated_target", "no_target", "input_failed"]
   },
@@ -593,10 +593,10 @@
       { "name": "a subscription on a service the PC doesn't send to", "message": { "v": 1, "type": "push.state", "key": "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8", "subscribed": false, "error": "unsupported_service" } },
       { "name": "the owner's buttons", "message": { "v": 1, "type": "buttons.state", "buttons": [
         { "id": "b1Xk2pQ7", "label": "Music", "kind": "app", "color": "green", "image": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAwS2OUAAAAABJRU5ErkJggg==" },
-        { "id": "Lm4-Rt_8", "label": "Downloads", "kind": "folder", "color": "yellow", "emoji": "📁" },
-        { "id": "sWc1gJb7", "label": "News", "kind": "website", "color": "red", "emoji": "📰" },
-        { "id": "Kq2Lx9Vn", "label": "Sign-off", "kind": "text", "color": "teal", "emoji": "✍️" },
-        { "id": "4Pz8Wm1R", "label": "Mute mic", "kind": "keys", "color": "purple", "emoji": "🎙️", "hint": "Win+Alt+K" }
+        { "id": "Lm4-Rt_8", "label": "Downloads", "kind": "folder", "color": "yellow", "icon": "download" },
+        { "id": "sWc1gJb7", "label": "News", "kind": "website", "color": "red", "icon": "news" },
+        { "id": "Kq2Lx9Vn", "label": "Sign-off", "kind": "text", "color": "teal", "icon": "pen" },
+        { "id": "4Pz8Wm1R", "label": "Mute mic", "kind": "keys", "color": "purple", "icon": "mic-off", "hint": "Win+Alt+K" }
       ] } },
       { "name": "no buttons yet", "message": { "v": 1, "type": "buttons.state", "buttons": [] } },
       { "name": "a button opened", "message": { "v": 1, "type": "buttons.result", "req": 1, "id": "b1Xk2pQ7", "ok": true } },
@@ -677,6 +677,7 @@
       { "name": "buttons that aren't a list", "raw": "{\"v\":1,\"type\":\"buttons.state\",\"buttons\":{}}", "error": "invalid_field" },
       { "name": "a button without an id", "raw": "{\"v\":1,\"type\":\"buttons.state\",\"buttons\":[{\"label\":\"Music\",\"kind\":\"app\",\"color\":\"green\"}]}", "error": "invalid_field" },
       { "name": "a button without a label", "raw": "{\"v\":1,\"type\":\"buttons.state\",\"buttons\":[{\"id\":\"b1Xk2pQ7\",\"label\":\"\",\"kind\":\"app\",\"color\":\"green\"}]}", "error": "invalid_field" },
+      { "name": "a button with an icon the phone doesn't have", "raw": "{\"v\":1,\"type\":\"buttons.state\",\"buttons\":[{\"id\":\"b1Xk2pQ7\",\"label\":\"Music\",\"kind\":\"app\",\"color\":\"green\",\"icon\":\"<svg>\"}]}", "error": "invalid_field" },
       { "name": "a button result without ok", "raw": "{\"v\":1,\"type\":\"buttons.result\",\"req\":1,\"id\":\"b1Xk2pQ7\"}", "error": "invalid_field" },
       { "name": "a volume above 100", "raw": "{\"v\":1,\"type\":\"media.state\",\"session\":null,\"volume\":{\"level\":101,\"muted\":false}}", "error": "invalid_field" },
       { "name": "something plays without a title", "raw": "{\"v\":1,\"type\":\"media.state\",\"session\":{\"status\":\"playing\",\"canPlay\":true,\"canPause\":true,\"canNext\":true,\"canPrevious\":true,\"canSeek\":false},\"volume\":null}", "error": "invalid_field" },

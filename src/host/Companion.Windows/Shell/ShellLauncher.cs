@@ -100,7 +100,7 @@ public sealed unsafe class ShellIcons : IButtonIcons
 
         if (changed == default)
         {
-            return null; // Gone: the button shows its emoji, and pressing it says so.
+            return null; // Gone: the button shows its kind's icon, and pressing it says so.
         }
 
         return _cache.GetOrAdd((path, changed), key => OnSta(() => Render(key.Path)));

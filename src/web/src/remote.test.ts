@@ -41,8 +41,8 @@ function fakeTime() {
 
 const BUTTONS = [
   { id: 'b1Xk2pQ7', label: 'Music', kind: 'app', color: 'green', image: 'iVBORw0KGgo=' },
-  { id: 'Lm4-Rt_8', label: 'Downloads', kind: 'folder', color: 'yellow', emoji: '📁' },
-  { id: '4Pz8Wm1R', label: 'Mute mic', kind: 'keys', color: 'purple', emoji: '🎙️', hint: 'Win+Alt+K' },
+  { id: 'Lm4-Rt_8', label: 'Downloads', kind: 'folder', color: 'yellow', icon: 'download' },
+  { id: '4Pz8Wm1R', label: 'Mute mic', kind: 'keys', color: 'purple', icon: 'mic-off', hint: 'Win+Alt+K' },
 ]
 
 describe('the owner\'s buttons (M2.5)', () => {

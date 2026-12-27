@@ -319,7 +319,8 @@ key, so the bar is: nothing here may do more than the owner set up, or be steere
 
 - **Made on the PC, pressed by id** (the plan's tier 2): the protocol has no message that names a program, path, address,
   text or keys; `buttons.run` carries an 8-character id that must be one of the owner's buttons (else `unknown`). The phone
-  learns only labels, kinds, colors, emoji, the shell's icons and a keys button's shortcut.
+  learns only labels, kinds, colors, icon ids (drawn from the phone's own copy of the icon set), the shell's icons and a
+  keys button's shortcut.
 - **Kept encrypted** (DPAPI, `buttons.dpapi`): a text button may hold an address or a phrase. Checked again when read: a full
   path, an http or https address with a host and no user name (no `file:`, `javascript:` or `ms-settings:`), text without
   control characters, 1–4 chords; a damaged or edited file gives fewer buttons, never another kind. Labels, paths,

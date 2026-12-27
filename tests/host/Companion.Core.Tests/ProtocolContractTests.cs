@@ -288,7 +288,6 @@ public sealed class ProtocolContractTests
 
         Assert.Equal(ButtonsProtocol.MaxButtons, buttons.GetProperty("maxButtons").GetInt32());
         Assert.Equal(ButtonsProtocol.MaxLabelLength, buttons.GetProperty("maxLabelLength").GetInt32());
-        Assert.Equal(ButtonsProtocol.MaxEmojiLength, buttons.GetProperty("maxEmojiLength").GetInt32());
         Assert.Equal(ButtonsProtocol.MaxHintLength, buttons.GetProperty("maxHintLength").GetInt32());
         Assert.Equal(ButtonsProtocol.IdChars, buttons.GetProperty("idChars").GetInt32());
         Assert.Equal(ButtonsProtocol.ImagePixels, buttons.GetProperty("imagePixels").GetInt32());
@@ -297,6 +296,10 @@ public sealed class ProtocolContractTests
         Assert.Equal(ButtonsProtocol.Colors.All, buttons.GetProperty("colors").EnumerateArray().Select(e => e.GetString()));
         Assert.Equal(ButtonsProtocol.Errors.All, buttons.GetProperty("errors").EnumerateArray().Select(e => e.GetString()));
         Assert.Equal(Enum.GetValues<ButtonKind>().Select(ButtonRules.WireKind), ButtonsProtocol.Kinds.All);
+        foreach (var entry in buttons.GetProperty("iconDefaults").EnumerateObject())
+        {
+            Assert.Equal(ButtonIconSet.DefaultFor(ButtonRules.KindOf(entry.Name)!.Value), entry.Value.GetString());
+        }
     }
 
     [Fact]

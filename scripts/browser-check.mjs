@@ -91,9 +91,9 @@ const buttonsFile = join(sendDir, 'buttons.json')
 writeFileSync(buttonsFile, JSON.stringify({
   version: 1,
   buttons: [
-    { id: 'mutemic1', label: 'Mute mic', kind: 'keys', color: 'purple', chords: [['win', 'alt', 'KeyK']], emoji: '🎙️' },
-    { id: 'news0001', label: 'News', kind: 'website', color: 'red', url: 'https://news.example/today', emoji: '📰' },
-    { id: 'signoff1', label: 'Sign-off', kind: 'text', color: 'teal', text: 'CANARY-button Best wishes', emoji: '✍️' },
+    { id: 'mutemic1', label: 'Mute mic', kind: 'keys', color: 'purple', chords: [['win', 'alt', 'KeyK']], icon: 'mic-off' },
+    { id: 'news0001', label: 'News', kind: 'website', color: 'red', url: 'https://news.example/today', icon: 'news' },
+    { id: 'signoff1', label: 'Sign-off', kind: 'text', color: 'teal', text: 'CANARY-button Best wishes', icon: 'pen' },
     { id: 'download', label: 'Downloads', kind: 'folder', color: 'yellow', path: 'C:\\Users\\Public\\Downloads' },
   ],
 }))
@@ -1033,8 +1033,11 @@ try {
       let mark = host.output().length
       await tab('Buttons')
       await until("document.querySelectorAll('.deck-tile:not(.deck-skeleton)').length === 4", 'the owner\'s four buttons')
-      const tiles = await evaluate("[...document.querySelectorAll('.deck-tile')].map((t) => t.getAttribute('aria-label') + '|' + t.dataset.color + '|' + (t.querySelector('.deck-emoji')?.textContent ?? ''))")
-      if (tiles.join(';') !== 'Mute mic, Win+Alt+K|purple|🎙️;News|red|📰;Sign-off|teal|✍️;Downloads|yellow|📁') throw new Error(`unexpected tiles: ${tiles.join('; ')}`)
+      // Each tile draws its icon from the shared set (by its outline), the folder its kind's own.
+      const iconIds = new Map(JSON.parse(readFileSync(new URL('../src/shared/buttons/icons-v1.json', import.meta.url), 'utf8')).icons.map((i) => [i.path, i.id]))
+      const drawn = await evaluate("[...document.querySelectorAll('.deck-tile')].map((t) => [t.getAttribute('aria-label') + '|' + t.dataset.color, t.querySelector('.deck-chip path')?.getAttribute('d') ?? ''])")
+      const tiles = drawn.map(([tile, d]) => `${tile}|${iconIds.get(d) ?? 'none'}`)
+      if (tiles.join(';') !== 'Mute mic, Win+Alt+K|purple|mic-off;News|red|news;Sign-off|teal|pen;Downloads|yellow|folder') throw new Error(`unexpected tiles: ${tiles.join('; ')}`)
       await screenshot('25-buttons.png')
       await tap("document.querySelector('.deck-tile[aria-label^=\"Mute mic\"]')")
       await host.waitFor((o) => o.slice(mark).includes('[dry-run] keyboard: 1 shortcut(s)'), 'the keys on the PC')
@@ -1045,7 +1048,7 @@ try {
       await host.waitFor((o) => /Buttons: .* typed a text\./.test(o.slice(mark)), 'the text typed')
       const said = host.output().slice(mark)
       if (said.includes('CANARY-button') || said.includes('news.example') || said.includes('Sign-off') || said.includes('Mute mic')) throw new Error('a press must never log the label, address or text')
-      pass('Buttons: the owner\'s four tiles in their colors and emoji; keys, a website and a text press on the PC and each tile shows a tick; the PC logs kinds only')
+      pass('Buttons: the owner\'s four tiles in their colors and icons; keys, a website and a text press on the PC and each tile shows a tick; the PC logs kinds only')
 
       mark = host.output().length
       await tab('Media')

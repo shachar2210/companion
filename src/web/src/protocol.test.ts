@@ -7,7 +7,6 @@ import {
   BUTTON_ID_CHARS,
   BUTTON_IMAGE_PIXELS,
   BUTTON_KINDS,
-  BUTTON_MAX_EMOJI_LENGTH,
   BUTTON_MAX_HINT_LENGTH,
   BUTTON_MAX_IMAGE_CHARS,
   BUTTON_MAX_LABEL_LENGTH,
@@ -152,7 +151,6 @@ describe('protocol v1 contract (src/shared/protocol/fixtures/protocol-v1.json)',
   it('agrees on the owner\'s buttons, Now Playing and power (M2.5)', () => {
     expect(BUTTONS_MAX).toBe(fixtures.buttons.maxButtons)
     expect(BUTTON_MAX_LABEL_LENGTH).toBe(fixtures.buttons.maxLabelLength)
-    expect(BUTTON_MAX_EMOJI_LENGTH).toBe(fixtures.buttons.maxEmojiLength)
     expect(BUTTON_MAX_HINT_LENGTH).toBe(fixtures.buttons.maxHintLength)
     expect(BUTTON_ID_CHARS).toBe(fixtures.buttons.idChars)
     expect(BUTTON_IMAGE_PIXELS).toBe(fixtures.buttons.imagePixels)

@@ -22,9 +22,6 @@ public static class ButtonsProtocol
     /// <summary>The longest label, in UTF-16 units: two lines under a tile.</summary>
     public const int MaxLabelLength = 32;
 
-    /// <summary>The longest emoji (or short badge text), in UTF-16 units: family and flag sequences fit.</summary>
-    public const int MaxEmojiLength = 16;
-
     /// <summary>The longest shortcut hint for a keys button ("Ctrl+Shift+Esc, Win+D").</summary>
     public const int MaxHintLength = 40;
 
@@ -121,8 +118,9 @@ public enum ButtonKind
 }
 
 /// <summary>
-/// One of the owner's buttons, as the PC keeps it. Only the label, kind, color, emoji, icon and (for keys) the shortcut ever
-/// reach a phone; the path, address and text never do, and none of them reach a log (<see cref="ToString"/>).
+/// One of the owner's buttons, as the PC keeps it. Only the label, kind, color, icon (or an app's own icon) and (for keys) the
+/// shortcut ever reach a phone; the path, address and text never do, and none of them reach a log (<see cref="ToString"/>).
+/// <paramref name="Icon"/> is one of <see cref="ButtonIconSet"/>'s ids; null means the kind's own (an app's icon for an app).
 /// </summary>
 public sealed record ButtonDefinition(
     string Id,
@@ -133,14 +131,14 @@ public sealed record ButtonDefinition(
     string? Url = null,
     string? Text = null,
     IReadOnlyList<KeyChord>? Chords = null,
-    string? Emoji = null)
+    string? Icon = null)
 {
     public bool Equals(ButtonDefinition? other) =>
         other is not null && Id == other.Id && Label == other.Label && Kind == other.Kind && Color == other.Color && Path == other.Path
-        && Url == other.Url && Text == other.Text && Emoji == other.Emoji
+        && Url == other.Url && Text == other.Text && Icon == other.Icon
         && (Chords ?? []).SequenceEqual(other.Chords ?? []);
 
-    public override int GetHashCode() => HashCode.Combine(Id, Label, Kind, Color, Path, Url, Text, Emoji);
+    public override int GetHashCode() => HashCode.Combine(Id, Label, Kind, Color, Path, Url, Text, Icon);
 
     public override string ToString() => $"Button {{ Id = {Id}, Kind = {Kind} }}"; // The owner's words and targets stay out of logs.
 }
@@ -159,15 +157,11 @@ public static class ButtonRules
 
     /// <summary>
     /// 1 to <paramref name="maxLength"/> UTF-16 units without surrounding spaces, of displayable characters; joiners and
-    /// tags are allowed so emoji sequences (a family, a flag) stay whole.
+    /// tags are allowed so an emoji the owner types in a name (a family, a flag) stays whole.
     /// </summary>
     public static bool IsText(string? text, int maxLength) =>
         text is { Length: >= 1 } && text.Length <= maxLength && text.Trim().Length == text.Length
         && text.EnumerateRunes().All(r => DisplayText.IsDisplayable(r) || r.Value == 0x200D || r.Value is >= 0xE0020 and <= 0xE007F);
-
-    /// <summary>An emoji or a short badge (at most three characters as people see them, e.g. "PS" or "👩‍💻").</summary>
-    public static bool IsEmoji(string? emoji) =>
-        IsText(emoji, ButtonsProtocol.MaxEmojiLength) && !emoji!.Any(char.IsWhiteSpace) && new StringInfo(emoji!).LengthInTextElements <= 3;
 
     /// <summary>A full path on this PC (or a network share), without control characters.</summary>
     public static bool IsPath(string? path) =>
@@ -223,7 +217,7 @@ public static class ButtonRules
             return "Choose a color for the button.";
         }
 
-        return button.Emoji is not null && !IsEmoji(button.Emoji) ? "The icon can be one emoji or up to three letters." : null;
+        return button.Icon is not null && !ButtonIconSet.IsIcon(button.Icon) ? "Choose one of the icons for the button." : null;
     }
 
     /// <summary>The kind's wire name.</summary>
@@ -255,16 +249,6 @@ public static class ButtonRules
         ButtonKind.Website => ButtonsProtocol.Colors.Teal,
         ButtonKind.Text => ButtonsProtocol.Colors.Green,
         _ => ButtonsProtocol.Colors.Purple,
-    };
-
-    /// <summary>The emoji a button of <paramref name="kind"/> shows when the owner chose none and it has no icon of its own.</summary>
-    public static string DefaultEmoji(ButtonKind kind) => kind switch
-    {
-        ButtonKind.App => "🚀",
-        ButtonKind.Folder => "📁",
-        ButtonKind.Website => "🌐",
-        ButtonKind.Text => "💬",
-        _ => "⌨️",
     };
 }
 
@@ -398,7 +382,7 @@ public static class ButtonSetFormat
 
     private static StoredButton Store(ButtonDefinition button) => new(
         button.Id, button.Label, ButtonRules.WireKind(button.Kind), button.Color, button.Path, button.Url, button.Text,
-        button.Chords?.Select(ChordWords).ToList(), button.Emoji);
+        button.Chords?.Select(ChordWords).ToList(), button.Icon);
 
     private static List<string> ChordWords(KeyChord chord)
     {
@@ -446,7 +430,9 @@ public static class ButtonSetFormat
             chords = list;
         }
 
-        return new ButtonDefinition(item.Id, item.Label, kind, item.Color, item.Path, item.Url, item.Text, chords, item.Emoji);
+        // An icon this version doesn't have is only a look: the button keeps working with its kind's own.
+        var icon = ButtonIconSet.IsIcon(item.Icon) ? item.Icon : null;
+        return new ButtonDefinition(item.Id, item.Label, kind, item.Color, item.Path, item.Url, item.Text, chords, icon);
     }
 
     /// <summary>Distinct modifiers followed by at most one key, as in <c>action.run</c>.</summary>
@@ -499,7 +485,7 @@ public static class ButtonSetFormat
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Url,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Text,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<List<string>>? Chords,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Emoji);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Icon);
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, WriteIndented = true)]
@@ -531,7 +517,7 @@ public interface IButtonIcons
     string? PngBase64(ButtonKind kind, string path);
 }
 
-/// <summary>No icons: the phone shows each button's emoji.</summary>
+/// <summary>No icons of their own: every button shows one from <see cref="ButtonIconSet"/>.</summary>
 public sealed class NoButtonIcons : IButtonIcons
 {
     public static NoButtonIcons Instance { get; } = new();

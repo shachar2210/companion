@@ -18,9 +18,10 @@ checklist: [buttons.md](buttons.md); the milestone: [M2.5 report](reports/m2.5-r
 ### New
 
 - **Your own buttons:** Companion › **Buttons** on the PC makes big buttons for the iPhone: open an app or a file, open a
-  folder, open a website, type a text you use often, or press keys (up to four shortcuts in a row), each with a name, an
-  emoji or the app's own icon, and a color; *Add some examples* to start. On the iPhone they are colored tiles in
-  **Actions › Buttons**: a tap does it on the PC, with a tick or a word on why not. Up to 24.
+  folder, open a website, type a text you use often, or press keys (up to four shortcuts in a row), each with a name, one
+  of 48 icons (or the app's own) and a color; *Add some examples* to start. On the iPhone they are cards in
+  **Actions › Buttons**, each icon on a chip of its color: a tap does it on the PC, with a tick or a word on why not. Up
+  to 24.
 - **Now Playing:** **Actions › Media** shows what plays on the PC (the session Windows shows in its volume flyout:
   Spotify, YouTube in a browser, most players) with its title, artist, artwork and timeline, previous, play/pause, next, a
   jump on the timeline, and the PC's own volume and mute. Settings › Now Playing turns it off.

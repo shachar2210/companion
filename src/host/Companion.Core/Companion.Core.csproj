@@ -8,4 +8,9 @@
     <InternalsVisibleTo Include="Companion.Core.Tests" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- M2.5: the buttons' icons, shared with the phone (src/shared/buttons/icons-v1.json). -->
+    <EmbeddedResource Include="..\..\shared\buttons\icons-v1.json" LogicalName="Companion.ButtonIcons.json" />
+  </ItemGroup>
+
 </Project>

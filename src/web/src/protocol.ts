@@ -1,6 +1,7 @@
 // Protocol v1 wire format. The contract lives in src/shared/protocol/fixtures/protocol-v1.json and is
 // checked from both sides by contract tests; see docs/protocol.md.
 
+import { isButtonIcon } from './buttonIcons'
 import type { ActionDefinition, KeyName, Modifier } from './keys'
 
 export const PROTOCOL_VERSION = 1
@@ -116,7 +117,6 @@ export const PUSH_ERRORS = ['unsupported_service', 'failed'] as const
 /** The owner's buttons (M2.5, fixtures `buttons`): made and kept on the PC; this phone presses one by its id. */
 export const BUTTONS_MAX = 24
 export const BUTTON_MAX_LABEL_LENGTH = 32
-export const BUTTON_MAX_EMOJI_LENGTH = 16
 export const BUTTON_MAX_HINT_LENGTH = 40
 export const BUTTON_ID_CHARS = 8
 export const BUTTON_IMAGE_PIXELS = 96
@@ -358,8 +358,9 @@ export interface ButtonInfo {
   label: string
   kind: string
   color: string
-  emoji?: string
-  /** The app's, file's or folder's own icon: a PNG in base64. */
+  /** One of the shared icons, by its id (buttonIcons.ts). */
+  icon?: string
+  /** An app's or file's own icon, instead of one from the set: a PNG in base64. */
   image?: string
   /** For keys: the shortcut, as Windows writes it. */
   hint?: string
@@ -619,12 +620,12 @@ export function parseHostMessage(raw: string): ParseResult {
       const list: ButtonInfo[] = []
       for (const b of buttons) {
         if (!isRecord(b)) return fail('invalid_field')
-        const { id, label, kind, color, emoji, image, hint } = b
+        const { id, label, kind, color, icon, image, hint } = b
         if (!isButtonId(id) || !isShownText(label, BUTTON_MAX_LABEL_LENGTH) || !isShortText(kind) || !isShortText(color)) return fail('invalid_field')
-        if (emoji !== undefined && !isShownText(emoji, BUTTON_MAX_EMOJI_LENGTH)) return fail('invalid_field')
+        if (icon !== undefined && !isButtonIcon(icon)) return fail('invalid_field')
         if (image !== undefined && !isBase64(image, BUTTON_MAX_IMAGE_CHARS)) return fail('invalid_field')
         if (hint !== undefined && !isShownText(hint, BUTTON_MAX_HINT_LENGTH)) return fail('invalid_field')
-        list.push({ id, label, kind, color, ...(emoji !== undefined && { emoji }), ...(image !== undefined && { image }), ...(hint !== undefined && { hint }) })
+        list.push({ id, label, kind, color, ...(icon !== undefined && { icon }), ...(image !== undefined && { image }), ...(hint !== undefined && { hint }) })
       }
       return ok({ type: 'buttons.state', buttons: list })
     }

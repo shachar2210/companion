@@ -140,7 +140,7 @@ public sealed record CompanionServerOptions
     /// <summary>M2.5: how buttons open files, apps, folders and sites (Windows' shell; the dry run and tests: stand-ins).</summary>
     public Companion.Core.Buttons.IShellLauncher? ButtonShell { get; init; }
 
-    /// <summary>M2.5: the shell's icons for buttons that open an app, a file or a folder; null: emoji only.</summary>
+    /// <summary>M2.5: the shell's icons for buttons that open an app or a file; null: icons from the shared set only.</summary>
     public Companion.Core.Buttons.IButtonIcons? ButtonIcons { get; init; }
 
     /// <summary>M2.5: what plays and the volume (Windows; the dry run: sample tracks). Null: no <c>media</c> feature.</summary>

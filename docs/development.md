@@ -56,7 +56,7 @@ In PowerShell with the default execution policy, type `npm.cmd` instead of `npm`
 | `--web-root <dir>` | auto-detect | Built web client directory. |
 | `--state-dir <dir>` | `%LOCALAPPDATA%\Companion` | Where trusted devices (HTTPS only) and approved networks are kept, encrypted with DPAPI for this Windows user. The smoke and browser checks use a throwaway directory. |
 | `--keyboard-lab <dir>` | off | Development only (S2): save keyboard-lab recordings from the phone's `?lab` page as files in `<dir>`. Needs HTTPS; never touches the clipboard or the keyboard ([s2-keyboard-lab.md](s2-keyboard-lab.md)). |
-| `--buttons <file>` | none | M2.5: the owner's buttons for this run, a JSON file in Companion's own format (`{"version": 1, "buttons": [{"id", "label", "kind", "color", "path"\|"url"\|"text"\|"chords", "emoji"}]}`, checked like `buttons.dpapi`). With `--dry-run`, pressing one opens and types nothing real ([buttons.md](buttons.md)). |
+| `--buttons <file>` | none | M2.5: the owner's buttons for this run, a JSON file in Companion's own format (`{"version": 1, "buttons": [{"id", "label", "kind", "color", "path"\|"url"\|"text"\|"chords", "icon"}]}`, checked like `buttons.dpapi`). With `--dry-run`, pressing one opens and types nothing real ([buttons.md](buttons.md)). |
 | `--no-media`, `--no-power` | on | M2.5: no Now Playing, no power from the phone in this run. With `--dry-run` the phone sees sample tracks and a stand-in power, never this PC's. |
 
 Console keys: **Y/N** approve or deny a pairing request · **P** new pairing QR · **D** list devices

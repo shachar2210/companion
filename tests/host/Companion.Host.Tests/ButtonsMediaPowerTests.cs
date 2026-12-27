@@ -110,10 +110,10 @@ public sealed class ButtonsMediaPowerTests : IDisposable
         _store = new MemoryButtonStore(
         [
             new ButtonDefinition("b1Xk2pQ7", "Music", ButtonKind.App, ButtonsProtocol.Colors.Green, Path: app),
-            new ButtonDefinition("Lm4-Rt_8", "Downloads", ButtonKind.Folder, ButtonsProtocol.Colors.Yellow, Path: _root.FullName, Emoji: "📁"),
+            new ButtonDefinition("Lm4-Rt_8", "Downloads", ButtonKind.Folder, ButtonsProtocol.Colors.Yellow, Path: _root.FullName, Icon: "download"),
             new ButtonDefinition("sWc1gJb7", "News", ButtonKind.Website, ButtonsProtocol.Colors.Red, Url: "https://news.example/today"),
             new ButtonDefinition("Kq2Lx9Vn", "Sign-off", ButtonKind.Text, ButtonsProtocol.Colors.Teal, Text: "Best wishes,\nSam"),
-            new ButtonDefinition("4Pz8Wm1R", "Mute mic", ButtonKind.Keys, ButtonsProtocol.Colors.Purple, Emoji: "🎙️",
+            new ButtonDefinition("4Pz8Wm1R", "Mute mic", ButtonKind.Keys, ButtonsProtocol.Colors.Purple, Icon: "mic-off",
                 Chords: [new KeyChord(Modifiers.Win | Modifiers.Alt, Key.KeyK)]),
         ]);
         _board = new ButtonBoard(_store);
@@ -160,7 +160,7 @@ public sealed class ButtonsMediaPowerTests : IDisposable
     }
 
     [Fact]
-    public async Task The_phone_sees_labels_colors_emoji_icons_and_hints_never_paths_addresses_or_text()
+    public async Task The_phone_sees_labels_colors_icons_and_hints_never_paths_addresses_or_text()
     {
         await using var host = await StartAsync();
         var (phone, _, _) = await host.PairAsync();
@@ -170,10 +170,13 @@ public sealed class ButtonsMediaPowerTests : IDisposable
         var buttons = state.GetProperty("buttons").EnumerateArray().ToList();
         Assert.Equal(["Music", "Downloads", "News", "Sign-off", "Mute mic"], buttons.Select(b => b.GetProperty("label").GetString()));
         Assert.Equal(["app", "folder", "website", "text", "keys"], buttons.Select(b => b.GetProperty("kind").GetString()));
-        Assert.Equal(Png, buttons[0].GetProperty("image").GetString()); // The app's own icon, as the owner chose no emoji.
-        Assert.False(buttons[0].TryGetProperty("emoji", out _));
-        Assert.Equal("📁", buttons[1].GetProperty("emoji").GetString());
-        Assert.Equal("🌐", buttons[2].GetProperty("emoji").GetString()); // A website without an emoji shows the globe.
+        Assert.Equal(Png, buttons[0].GetProperty("image").GetString()); // The app's own icon, as the owner chose none.
+        Assert.False(buttons[0].TryGetProperty("icon", out _));
+        Assert.Equal("download", buttons[1].GetProperty("icon").GetString());
+        Assert.False(buttons[1].TryGetProperty("image", out _)); // A folder shows its icon from the set, never Windows' own.
+        Assert.Equal("globe", buttons[2].GetProperty("icon").GetString()); // A website without one shows the globe.
+        Assert.Equal("pen", buttons[3].GetProperty("icon").GetString());
+        Assert.Equal("mic-off", buttons[4].GetProperty("icon").GetString());
         Assert.Equal("Win+Alt+K", buttons[4].GetProperty("hint").GetString());
         Assert.False(buttons[3].TryGetProperty("hint", out _)); // A text button's words stay on the PC.
 
@@ -429,6 +432,13 @@ public sealed class ButtonsMediaPowerTests : IDisposable
         var checkedAgain = ButtonSetFormat.Deserialize(System.Text.Encoding.UTF8.GetBytes(edited));
         Assert.DoesNotContain(checkedAgain.Buttons, b => b.Kind == ButtonKind.Website);
         Assert.NotNull(checkedAgain.Problem);
+
+        // An icon this version doesn't know is only a look: the button stays, with its kind's own.
+        var unknownIcon = System.Text.Encoding.UTF8.GetString(data).Replace("\"download\"", "\"<svg onload=x>\"", StringComparison.Ordinal);
+        var kept = ButtonSetFormat.Deserialize(System.Text.Encoding.UTF8.GetBytes(unknownIcon));
+        Assert.Equal(5, kept.Buttons.Count);
+        Assert.Null(kept.Buttons[1].Icon);
+        Assert.Null(kept.Problem);
         Assert.DoesNotContain("Music", _board.Buttons[0].ToString(), StringComparison.Ordinal); // Labels and targets stay out of logs.
     }
 

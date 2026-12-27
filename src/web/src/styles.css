@@ -3019,31 +3019,29 @@ button {
   gap: 8px;
 }
 
+/* A card like the PC page's, with the button's icon on a chip of its color (an app's own icon stands alone). The content
+   starts at the top, so chips and names line up across a row whether or not a card has a shortcut under its name. */
 .deck-tile {
   --deck-a: #8a93a6;
   --deck-b: #5d6577;
   position: relative;
-  display: grid;
-  justify-items: center;
-  align-content: center;
-  gap: 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   min-width: 0;
-  min-height: 94px;
-  padding: 10px 6px 9px;
-  border: 0;
+  min-height: 92px;
+  padding: 11px 6px 9px;
+  border: 1px solid var(--border);
   border-radius: 18px;
-  background: linear-gradient(150deg, var(--deck-a), var(--deck-b));
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.2),
-    0 1px 3px rgb(0 0 0 / 0.22);
-  color: #fff;
+  background: var(--surface);
+  color: var(--text);
   font: inherit;
-  transition: transform 120ms ease, filter 120ms ease;
+  transition: transform 120ms ease, background-color 120ms ease;
 }
 
 .deck-tile:active:not(:disabled) {
-  transform: scale(0.95);
-  filter: brightness(1.08);
+  transform: scale(0.96);
+  background: var(--surface-pressed);
 }
 
 .deck-tile:disabled {
@@ -3059,36 +3057,41 @@ button {
 .deck-tile[data-color='green'] { --deck-a: #4fd68b; --deck-b: #1fa35c; }
 .deck-tile[data-color='teal'] { --deck-a: #45d1d1; --deck-b: #1597a8; }
 
-.deck-icon {
+.deck-chip {
   display: grid;
+  flex: none;
   place-items: center;
   width: 40px;
   height: 40px;
+  border-radius: 12px;
+  background: linear-gradient(145deg, var(--deck-a), var(--deck-b));
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.22),
+    0 1px 2px rgb(0 0 0 / 0.16);
+  color: #fff;
 }
 
-.deck-icon img {
+.deck-chip[data-image] {
+  background: none;
+  box-shadow: none;
+}
+
+.deck-chip img {
   width: 40px;
   height: 40px;
   object-fit: contain;
-  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.3));
   pointer-events: none;
-}
-
-.deck-emoji {
-  font-size: 30px;
-  line-height: 1;
-  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.25));
 }
 
 .deck-label {
   display: -webkit-box;
   max-width: 100%;
+  margin-top: 7px;
   overflow: hidden;
   font-size: 13px;
   font-weight: 650;
   line-height: 1.2;
   text-align: center;
-  text-shadow: 0 1px 1px rgb(0 0 0 / 0.18);
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -3096,10 +3099,11 @@ button {
 
 .deck-hint {
   max-width: 100%;
+  margin-top: 2px;
   overflow: hidden;
+  color: var(--muted);
   font-size: 10.5px;
   font-weight: 500;
-  opacity: 0.82;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -3115,13 +3119,13 @@ button {
 }
 
 .deck-badge[data-state='pending'] {
-  border: 2px solid rgb(255 255 255 / 0.35);
-  border-top-color: #fff;
+  border: 2px solid color-mix(in srgb, var(--muted) 35%, transparent);
+  border-top-color: var(--accent);
   animation: overlay-spin 0.8s linear infinite;
 }
 
 .deck-badge[data-state='done'] {
-  background: #fff;
+  background: var(--ok);
   animation: deck-pop 220ms ease-out;
 }
 
@@ -3132,14 +3136,13 @@ button {
   top: 3.5px;
   width: 5px;
   height: 10px;
-  border: solid #1fa35c;
+  border: solid #fff;
   border-width: 0 2.4px 2.4px 0;
   transform: rotate(45deg);
 }
 
 .deck-badge[data-state='failed'] {
   background: var(--bad);
-  box-shadow: 0 0 0 2px #fff;
   animation: deck-pop 220ms ease-out;
 }
 

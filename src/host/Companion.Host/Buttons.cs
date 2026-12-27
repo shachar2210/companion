@@ -108,19 +108,22 @@ public sealed class ButtonsService(ButtonBoard board, IShellLauncher shell, IBut
 
     internal void Report(ButtonPressReport report) => Pressed?.Invoke(report);
 
-    /// <summary>The buttons as the phone shows them: the owner's emoji, or the app's or folder's own icon, or the kind's emoji.</summary>
+    /// <summary>
+    /// The buttons as the phone shows them: the icon the owner chose, or an app's own icon (an app button with none chosen),
+    /// or the kind's icon. Exactly one of icon and image.
+    /// </summary>
     internal IReadOnlyList<ButtonInfo> Describe() =>
         [.. Board.Buttons.Select(button =>
         {
             string? image = null;
-            if (button.Emoji is null && button.Kind is ButtonKind.App or ButtonKind.Folder && button.Path is { } path)
+            if (button.Icon is null && button.Kind == ButtonKind.App && button.Path is { } path)
             {
                 image = SafeIcon(button.Kind, path);
             }
 
-            var emoji = button.Emoji ?? (image is null ? ButtonRules.DefaultEmoji(button.Kind) : null);
+            var icon = image is null ? button.Icon ?? ButtonIconSet.DefaultFor(button.Kind) : null;
             var hint = button.Kind == ButtonKind.Keys && button.Chords is { Count: > 0 } chords ? KeyNames.Of(chords) : null;
-            return new ButtonInfo(button.Id, button.Label, ButtonRules.WireKind(button.Kind), button.Color, emoji, image, hint);
+            return new ButtonInfo(button.Id, button.Label, ButtonRules.WireKind(button.Kind), button.Color, icon, image, hint);
         })];
 
     private string? SafeIcon(ButtonKind kind, string path)
@@ -132,7 +135,7 @@ public sealed class ButtonsService(ButtonBoard board, IShellLauncher shell, IBut
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            return null; // An icon is a nicety: the button shows its emoji instead.
+            return null; // An app's own icon is a nicety: the button shows the kind's icon instead.
         }
     }
 }

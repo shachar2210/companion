@@ -18,7 +18,7 @@ service.)
 files the PC sent.
 
 <p>
-  <img src="docs/images/phone-buttons.png" alt="Actions › Buttons: nine colored tiles, Spotify, VS Code, Downloads, YouTube, Email sign-off, Mute mic, Screenshot, Task Manager and Calendar" width="250">
+  <img src="docs/images/phone-buttons.png" alt="Actions › Buttons: nine cards, each with a line icon on a colored chip: Spotify, VS Code, Downloads, YouTube, Email sign-off, Mute mic, Screenshot, Task Manager and Calendar" width="250">
   <img src="docs/images/phone-media.png" alt="Actions › Media: Night Drive by The Example Band with its artwork, the timeline, previous, pause and next, and the PC's volume" width="250">
   <img src="docs/images/phone-pc.png" alt="Actions › PC: the presentation remote, then Lock, Screen off, Sleep, Restart and Shut down" width="250">
 </p>
@@ -63,7 +63,7 @@ iPhone, with sample photos; the PC's name is shown as "My PC".*
   click there, double-tap to double-click, press and hold to move the pointer; pinch and pan to zoom; the touchpad sits
   beside it. View only turns taps off. Save or share a full screenshot to the phone's Photos.
 - **Your own buttons:** make big buttons on the PC (open an app, a folder or a website, type a text you use often, or
-  press a shortcut), with an emoji or the app's own icon and a color; tap them on the iPhone in Actions › Buttons. The
+  press a shortcut), with an icon (or the app's own) and a color; tap them on the iPhone in Actions › Buttons. The
   iPhone only presses them: what they do stays on the PC.
 - **Now Playing:** Actions › Media shows what plays on the PC (Spotify, YouTube in a browser, most players) with its
   artwork and timeline, play, pause, skip and the PC's own volume.

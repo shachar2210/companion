@@ -216,15 +216,15 @@ public sealed record PushStateMessage(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Error = null) : HostMessage("push.state");
 
 /// <summary>
-/// M2.5: one of the owner's buttons as the phone shows it: its label, kind and color, the emoji or the app's own icon (a PNG in
-/// base64) and, for keys, the shortcut it presses. Never the path, web address or text it uses.
+/// M2.5: one of the owner's buttons as the phone shows it: its label, kind and color, its icon (an id from the shared icon set)
+/// or an app's own icon (a PNG in base64) and, for keys, the shortcut it presses. Never the path, web address or text it uses.
 /// </summary>
 public sealed record ButtonInfo(
     string Id,
     string Label,
     string Kind,
     string Color,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Emoji = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Icon = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Image = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Hint = null)
 {

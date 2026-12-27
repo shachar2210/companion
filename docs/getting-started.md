@@ -145,8 +145,8 @@ Details: [send-to-iphone.md](send-to-iphone.md).
 
 1. **On the PC:** Companion › **Buttons** › *Add a button* (or *Add some examples*). Choose what it does: open an app or a
    file, open a folder, open a website, type a text you use often, or press keys (up to four shortcuts in a row). Give it
-   a name, an emoji (or the app's own icon) and a color.
-2. **On the iPhone:** Actions › **Buttons**. A tap does it on the PC; the tile shows a tick, or says why not.
+   a name, an icon (or the app's own) and a color.
+2. **On the iPhone:** Actions › **Buttons**. A tap does it on the PC; the card shows a tick, or says why not.
 
 Up to 24. Only the PC knows what a button does: the iPhone only presses it. Details: [buttons.md](buttons.md).
 

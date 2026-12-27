@@ -8,7 +8,7 @@ using DeckKind = Companion.Core.Buttons.ButtonKind;
 
 namespace Companion.Desktop;
 
-/// <summary>The colors a button can have, as the iPhone draws them (a gradient from light to deep).</summary>
+/// <summary>The colors a button's icon chip can have, as the iPhone draws them (a gradient from light to deep).</summary>
 internal static class DeckColors
 {
     public static (Color Light, Color Deep) Of(string color) => color switch
@@ -80,27 +80,97 @@ internal static class DeckWords
         return main.Length == 0 ? host : char.ToUpperInvariant(main[0]) + main[1..];
     }
 
-    /// <summary>Emoji that suit buttons, offered in the editor (any other can be typed or pasted, Win+.).</summary>
-    public static IReadOnlyList<string> Suggestions { get; } =
-        ["🚀", "💻", "📁", "🌐", "🎵", "🎧", "🎮", "📧", "💬", "📅", "📝", "✍️", "🎙️", "📷", "✂️", "📊", "🔒", "⚡", "⭐", "🏠"];
-
-    /// <summary>Buttons to start with: a folder, the snipping tool, Task Manager, and a website.</summary>
+    /// <summary>Buttons to start with: the Downloads folder, the snipping tool, Task Manager and the emoji panel.</summary>
     public static IReadOnlyList<ButtonDefinition> Examples()
     {
         var downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
         return
         [
-            new(ButtonRules.NewId(), "Downloads", DeckKind.Folder, ButtonsProtocol.Colors.Yellow, Path: downloads, Emoji: "📁"),
-            new(ButtonRules.NewId(), "Screenshot", DeckKind.Keys, ButtonsProtocol.Colors.Pink, Chords: [new KeyChord(Modifiers.Win | Modifiers.Shift, Key.KeyS)], Emoji: "✂️"),
-            new(ButtonRules.NewId(), "Task Manager", DeckKind.Keys, ButtonsProtocol.Colors.Orange, Chords: [new KeyChord(Modifiers.Ctrl | Modifiers.Shift, Key.Escape)], Emoji: "📊"),
-            new(ButtonRules.NewId(), "Emoji", DeckKind.Keys, ButtonsProtocol.Colors.Purple, Chords: [new KeyChord(Modifiers.Win, Key.Period)], Emoji: "😀"),
+            new(ButtonRules.NewId(), "Downloads", DeckKind.Folder, ButtonsProtocol.Colors.Yellow, Path: downloads, Icon: "download"),
+            new(ButtonRules.NewId(), "Screenshot", DeckKind.Keys, ButtonsProtocol.Colors.Pink, Chords: [new KeyChord(Modifiers.Win | Modifiers.Shift, Key.KeyS)], Icon: "screenshot"),
+            new(ButtonRules.NewId(), "Task Manager", DeckKind.Keys, ButtonsProtocol.Colors.Orange, Chords: [new KeyChord(Modifiers.Ctrl | Modifiers.Shift, Key.Escape)], Icon: "activity"),
+            new(ButtonRules.NewId(), "Emoji", DeckKind.Keys, ButtonsProtocol.Colors.Purple, Chords: [new KeyChord(Modifiers.Win, Key.Period)], Icon: "smile"),
         ];
     }
 }
 
 /// <summary>
-/// One of the owner's buttons, drawn as the iPhone shows it (a colored tile, its emoji or the app's icon, its name). Still a
-/// real <see cref="Button"/>: Tab, Enter, Space and screen readers work. A click opens the editor.
+/// The shared icons (<see cref="ButtonIconSet"/>), drawn here exactly as the phone draws them: the same outline, a round stroke
+/// of the same width for the size.
+/// </summary>
+internal static class IconArt
+{
+    private static readonly Dictionary<string, GraphicsPath> Paths = new(StringComparer.Ordinal);
+
+    /// <summary>Draws icon <paramref name="id"/> into the square <paramref name="box"/> in <paramref name="color"/>.</summary>
+    public static void Draw(Graphics g, string id, RectangleF box, Color color)
+    {
+        if (ButtonIconSet.Find(id) is not { } icon)
+        {
+            return;
+        }
+
+        GraphicsPath template;
+        lock (Paths)
+        {
+            if (!Paths.TryGetValue(icon.Id, out template!))
+            {
+                template = Build(icon);
+                Paths[icon.Id] = template;
+            }
+        }
+
+        var scale = box.Width / ButtonIconSet.Grid;
+        using var path = (GraphicsPath)template.Clone();
+        using (var matrix = new Matrix(scale, 0, 0, scale, box.X, box.Y))
+        {
+            path.Transform(matrix);
+        }
+
+        using var pen = new Pen(color, (float)(ButtonIconSet.Stroke * scale)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        var smoothing = g.SmoothingMode;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.DrawPath(pen, path);
+        g.SmoothingMode = smoothing;
+    }
+
+    /// <summary>The icon's outline on its own grid, as GDI+ figures.</summary>
+    internal static GraphicsPath Build(ButtonIcon icon)
+    {
+        var path = new GraphicsPath();
+        foreach (var figure in icon.Figures)
+        {
+            path.StartFigure();
+            var at = figure.Start;
+            foreach (var segment in figure.Segments)
+            {
+                if (segment.IsLine)
+                {
+                    path.AddLine(Of(at), Of(segment.End));
+                }
+                else
+                {
+                    path.AddBezier(Of(at), Of(segment.Control1), Of(segment.Control2), Of(segment.End));
+                }
+
+                at = segment.End;
+            }
+
+            if (figure.Closed)
+            {
+                path.CloseFigure();
+            }
+        }
+
+        return path;
+
+        static PointF Of(IconPoint point) => new((float)point.X, (float)point.Y);
+    }
+}
+
+/// <summary>
+/// One of the owner's buttons, drawn as the iPhone shows it (a card with its icon on a colored chip, or the app's own icon, and
+/// its name). Still a real <see cref="Button"/>: Tab, Enter, Space and screen readers work. A click opens the editor.
 /// </summary>
 internal sealed class ButtonTile : Button
 {
@@ -123,6 +193,16 @@ internal sealed class ButtonTile : Button
 
     /// <summary>The button it shows; null for the tile that adds one.</summary>
     public ButtonDefinition? Definition { get; }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _icon?.Dispose(); // The app's icon is the tile's own copy.
+        }
+
+        base.Dispose(disposing);
+    }
 
     protected override void OnMouseEnter(EventArgs e)
     {
@@ -170,53 +250,69 @@ internal sealed class ButtonTile : Button
                 g.DrawPath(dashed, shape);
             }
 
-            var plus = new RectangleF(bounds.X, bounds.Y + (bounds.Height * 0.16f), bounds.Width, bounds.Height * 0.4f);
-            using var plusFont = new Font(Theme.Body.FontFamily, scale.LogicalToDeviceUnits(20), FontStyle.Regular, GraphicsUnit.Pixel);
-            TextRenderer.DrawText(g, "+", plusFont, Rectangle.Round(plus), Theme.Accent, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-            var label = new RectangleF(bounds.X + 6, bounds.Y + (bounds.Height * 0.58f), bounds.Width - 12, bounds.Height * 0.3f);
+            var plusSize = scale.LogicalToDeviceUnits(26);
+            var plus = new RectangleF(bounds.X + ((bounds.Width - plusSize) / 2), bounds.Y + scale.LogicalToDeviceUnits(22), plusSize, plusSize);
+            using (var pen = new Pen(Theme.Accent, scale.LogicalToDeviceUnits(2)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            {
+                var (cx, cy, r) = (plus.X + (plus.Width / 2), plus.Y + (plus.Height / 2), plus.Width * 0.32f);
+                g.DrawLine(pen, cx - r, cy, cx + r, cy);
+                g.DrawLine(pen, cx, cy - r, cx, cy + r);
+            }
+
+            var label = new RectangleF(bounds.X + 6, plus.Bottom + scale.LogicalToDeviceUnits(10), bounds.Width - 12, bounds.Height * 0.3f);
             TextRenderer.DrawText(g, "Add a button", Theme.Small, Rectangle.Round(label), Theme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.WordBreak);
             return;
         }
 
-        var (light, deep) = DeckColors.Of(button.Color);
-        if (hover)
+        // A card, like the iPhone's: the icon on a chip of the button's color (or the app's own icon), the name, the keys.
+        using (var fill = new SolidBrush(hover ? Theme.SurfaceRaised : Theme.Surface))
         {
-            (light, deep) = (ControlPaint.Light(light, 0.15f), ControlPaint.Light(deep, 0.1f));
+            g.FillPath(fill, shape);
         }
 
-        using (var gradient = new LinearGradientBrush(bounds, light, deep, 60f))
+        using (var edge = new Pen(Theme.Border, 1))
         {
-            g.FillPath(gradient, shape);
+            g.DrawPath(edge, shape);
         }
 
-        var iconSize = scale.LogicalToDeviceUnits(38);
-        var hasHint = button.Kind == DeckKind.Keys && button.Chords is { Count: > 0 };
-        var top = bounds.Y + scale.LogicalToDeviceUnits(hasHint ? 12 : 16);
-        var iconBox = new RectangleF(bounds.X + ((bounds.Width - iconSize) / 2), top, iconSize, iconSize);
-        if (button.Emoji is null && icon is not null)
+        var chipSize = scale.LogicalToDeviceUnits(44);
+        var chip = new RectangleF(bounds.X + ((bounds.Width - chipSize) / 2), bounds.Y + scale.LogicalToDeviceUnits(14), chipSize, chipSize);
+        if (button.Icon is null && button.Kind == DeckKind.App && icon is not null)
         {
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            g.DrawImage(icon, iconBox);
+            g.DrawImage(icon, chip);
         }
         else
         {
-            // Windows draws emoji in one color here; the iPhone shows them in full color.
-            using var emojiFont = new Font("Segoe UI Emoji", scale.LogicalToDeviceUnits(22), FontStyle.Regular, GraphicsUnit.Pixel);
-            TextRenderer.DrawText(g, button.Emoji ?? ButtonRules.DefaultEmoji(button.Kind), emojiFont, Rectangle.Round(RectangleF.Inflate(iconBox, 8, 4)), Color.White,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            DrawChip(g, chip, button.Color, button.Icon ?? ButtonIconSet.DefaultFor(button.Kind));
         }
 
-        var text = new Rectangle((int)bounds.X + 6, (int)(iconBox.Bottom + scale.LogicalToDeviceUnits(6)), (int)bounds.Width - 12, scale.LogicalToDeviceUnits(hasHint ? 20 : 36));
+        var hasHint = button.Kind == DeckKind.Keys && button.Chords is { Count: > 0 };
+        var text = new Rectangle((int)bounds.X + 6, (int)(chip.Bottom + scale.LogicalToDeviceUnits(8)), (int)bounds.Width - 12, scale.LogicalToDeviceUnits(hasHint ? 20 : 34));
         using var strong = new Font(Theme.Strong.FontFamily, Theme.Small.Size, FontStyle.Bold);
-        TextRenderer.DrawText(g, button.Label, strong, text, Color.White,
+        TextRenderer.DrawText(g, button.Label, strong, text, Theme.Text,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         if (hasHint)
         {
             var hint = new Rectangle(text.X, text.Bottom, text.Width, scale.LogicalToDeviceUnits(16));
             using var small = new Font(Theme.Small.FontFamily, Theme.Small.Size * 0.88f);
-            TextRenderer.DrawText(g, KeyNames.Of(button.Chords!), small, hint, Color.FromArgb(225, Color.White),
+            TextRenderer.DrawText(g, KeyNames.Of(button.Chords!), small, hint, Theme.Muted,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
         }
+    }
+
+    /// <summary>An icon in white on a rounded chip of <paramref name="color"/> (a gradient from light to deep), as on the iPhone.</summary>
+    public static void DrawChip(Graphics g, RectangleF chip, string color, string icon)
+    {
+        var (light, deep) = DeckColors.Of(color);
+        using var shape = Theme.RoundedRectangle(chip, chip.Width * 0.3f);
+        using (var gradient = new LinearGradientBrush(chip, light, deep, 55f))
+        {
+            g.FillPath(gradient, shape);
+        }
+
+        var inset = chip.Width * (10f / 44);
+        IconArt.Draw(g, icon, RectangleF.Inflate(chip, -inset, -inset), Color.White);
     }
 }
 
@@ -274,7 +370,7 @@ internal sealed class ButtonsPage : Page
             grid.Margin = Padding.Empty;
             foreach (var button in buttons)
             {
-                var icon = button.Emoji is null && button.Kind is DeckKind.App or DeckKind.Folder && button.Path is { } path ? host.ButtonIcon(button.Kind, path) : null;
+                var icon = button.Icon is null && button.Kind == DeckKind.App && button.Path is { } path ? host.ButtonIcon(button.Kind, path) : null;
                 var tile = new ButtonTile(button, icon);
                 var target = button;
                 tile.Click += (_, _) => Edit(target);
@@ -353,8 +449,10 @@ internal sealed class ButtonEditor : Form
     private readonly ButtonDefinition? _original;
     private readonly Panel _preview = new() { BackColor = Theme.Background };
     private readonly TextBox _label = Field(ButtonsProtocol.MaxLabelLength);
-    private readonly TextBox _emoji = Field(ButtonsProtocol.MaxEmojiLength);
-    private readonly CheckBox _ownIcon = new() { Text = "Use the app's own icon", AutoSize = true, Font = Theme.Body, ForeColor = Theme.Text, Margin = new Padding(0, 4, 0, 0) };
+    private readonly System.ComponentModel.Container _parts = new();
+    private readonly ToolTip _tips;
+    private readonly Dictionary<string, IconPick> _iconPicks = new(StringComparer.Ordinal);
+    private readonly CheckBox _ownIcon = new() { Text = "Use the app's own icon", AutoSize = true, Font = Theme.Body, ForeColor = Theme.Text, Margin = new Padding(0, 2, 0, 6) };
     private readonly TextBox _url = Field(ButtonsProtocol.MaxTargetLength);
     private readonly TextBox _text = Field(ButtonsProtocol.MaxTextLength);
     private readonly Label _path = Ui.Text(string.Empty, color: Theme.Muted);
@@ -367,6 +465,7 @@ internal sealed class ButtonEditor : Form
     private readonly FlowLayoutPanel _kindPanel = Ui.Stack();
     private readonly List<KeyChord> _chords = [];
     private DeckKind _kind;
+    private string? _icon; // The icon the owner picked; null: the kind's own (or, for an app, its own icon when ticked).
     private string? _target;
     private bool _labelEdited;
     private bool _updating;
@@ -388,7 +487,9 @@ internal sealed class ButtonEditor : Form
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
         Padding = new Padding(20, 16, 20, 14);
 
+        _tips = new ToolTip(_parts);
         _kind = button?.Kind ?? DeckKind.App;
+        _icon = button?.Icon;
         _target = button?.Kind == DeckKind.Website ? button.Url : button?.Path;
         _chords.AddRange(button?.Chords ?? []);
         _labelEdited = button is not null;
@@ -424,36 +525,28 @@ internal sealed class ButtonEditor : Form
 
             Changed();
         };
-        _emoji.Text = button?.Emoji ?? string.Empty;
-        _emoji.Width = LogicalToDeviceUnits(80);
-        _emoji.Font = new Font("Segoe UI Emoji", Theme.Body.Size * 1.2f);
-        _emoji.TextChanged += (_, _) =>
-        {
-            if (!_updating && _emoji.Text.Length > 0)
-            {
-                _ownIcon.Checked = false;
-            }
-
-            Changed();
-        };
-        _ownIcon.Checked = button is { Emoji: null, Kind: DeckKind.App or DeckKind.Folder };
+        // A new app button starts with the app's own icon; any icon picked replaces it.
+        _ownIcon.Checked = button is null || button is { Icon: null, Kind: DeckKind.App };
         _ownIcon.CheckedChanged += (_, _) =>
         {
             if (_ownIcon.Checked)
             {
-                _emoji.Text = string.Empty;
+                _icon = null;
             }
 
+            ShowIcons();
             Changed();
         };
-        var suggestions = Ui.Row();
-        suggestions.Margin = new Padding(0, 4, 0, 0);
-        suggestions.MaximumSize = new Size(LogicalToDeviceUnits(330), 0); // Two rows of ten.
-        foreach (var emoji in DeckWords.Suggestions)
+        var icons = Ui.Row();
+        icons.Margin = new Padding(0, 2, 0, 0);
+        icons.MaximumSize = new Size(LogicalToDeviceUnits(12 * 34), 0); // Four rows of twelve.
+        foreach (var icon in ButtonIconSet.All)
         {
-            var pick = new EmojiPick(emoji);
-            pick.Click += (_, _) => _emoji.Text = emoji;
-            suggestions.Controls.Add(pick);
+            var pick = new IconPick(icon);
+            pick.Click += (_, _) => PickIcon(icon.Id);
+            _tips.SetToolTip(pick, icon.Name);
+            _iconPicks[icon.Id] = pick;
+            icons.Controls.Add(pick);
         }
 
         var colors = Ui.Row();
@@ -520,7 +613,7 @@ internal sealed class ButtonEditor : Form
         var heading = Ui.Text(button is null ? "New button" : "Change button", Theme.Heading);
         var header = Ui.Row(_preview, Ui.Stack(
             Ui.Text("Name", Theme.Strong), _label,
-            Ui.Text("Icon", Theme.Strong), Ui.Row(_emoji, _ownIcon), suggestions));
+            Ui.Text("Icon", Theme.Strong), _ownIcon, icons));
         header.Margin = new Padding(0, 8, 0, 10);
         _label.Width = LogicalToDeviceUnits(300);
 
@@ -561,7 +654,7 @@ internal sealed class ButtonEditor : Form
     public int? MoveBy { get; private set; }
 
     /// <summary>Tests: fills and saves without showing the dialog.</summary>
-    internal void Set(DeckKind kind, string? target = null, string? text = null, IReadOnlyList<KeyChord>? chords = null, string? label = null, string? emoji = null, string? color = null)
+    internal void Set(DeckKind kind, string? target = null, string? text = null, IReadOnlyList<KeyChord>? chords = null, string? label = null, string? icon = null, string? color = null)
     {
         _kinds[kind].Checked = true;
         _kind = kind;
@@ -581,7 +674,11 @@ internal sealed class ButtonEditor : Form
             _labelEdited = true;
         }
 
-        _emoji.Text = emoji ?? string.Empty;
+        if (icon is not null)
+        {
+            PickIcon(icon);
+        }
+
         if (color is not null)
         {
             _colors[color].Checked = true;
@@ -592,6 +689,20 @@ internal sealed class ButtonEditor : Form
     }
 
     internal string Problem => _problem.Text;
+
+    /// <summary>Tests: the icon the picker shows as chosen (the kind's own until one is picked); null while the app's own icon is used.</summary>
+    internal string? ShownIcon => _iconPicks.FirstOrDefault(p => p.Value.Chosen).Key;
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _parts.Dispose();
+            _iconFor?.Dispose();
+        }
+
+        base.Dispose(disposing);
+    }
 
     internal bool TrySave()
     {
@@ -628,7 +739,8 @@ internal sealed class ButtonEditor : Form
             label = DeckWords.SuggestLabel(_kind, _target, _target, _chords, _text.Text);
         }
 
-        var emoji = _emoji.Text.Trim() is { Length: > 0 } chosen ? chosen : (_ownIcon.Checked && _kind is DeckKind.App or DeckKind.Folder ? null : ButtonRules.DefaultEmoji(_kind));
+        // An app keeps null for its own icon (unticked, it needs a real one); the others keep null for their kind's icon.
+        var icon = _kind == DeckKind.App ? (_ownIcon.Checked ? null : _icon ?? ButtonIconSet.DefaultFor(DeckKind.App)) : _icon;
         var color = _colors.FirstOrDefault(c => c.Value.Checked).Key ?? ButtonRules.DefaultColor(_kind);
         return new ButtonDefinition(
             _original?.Id ?? _newId,
@@ -639,7 +751,7 @@ internal sealed class ButtonEditor : Form
             Url: _kind == DeckKind.Website ? _target : null,
             Text: _kind == DeckKind.Text ? _text.Text.Replace("\r\n", "\n", StringComparison.Ordinal) : null,
             Chords: _kind == DeckKind.Keys ? [.. _chords] : null,
-            Emoji: emoji);
+            Icon: icon);
     }
 
     private readonly string _newId = ButtonRules.NewId();
@@ -649,7 +761,7 @@ internal sealed class ButtonEditor : Form
 
     private Image? PreviewIcon()
     {
-        if (_kind is not (DeckKind.App or DeckKind.Folder) || _target is not { } path || !ButtonRules.IsPath(path))
+        if (_kind != DeckKind.App || !_ownIcon.Checked || _target is not { } path || !ButtonRules.IsPath(path))
         {
             return null;
         }
@@ -686,7 +798,7 @@ internal sealed class ButtonEditor : Form
                 _path.Text = _target ?? (_kind == DeckKind.Folder ? "No folder chosen yet." : "No app or file chosen yet. Shortcuts (.lnk) from the Start menu work too.");
                 _path.MaximumSize = new Size(LogicalToDeviceUnits(430), 0);
                 _kindPanel.Controls.AddRange([choose, _path]);
-                _ownIcon.Visible = true;
+                _ownIcon.Visible = _kind == DeckKind.App;
                 break;
             case DeckKind.Website:
                 _url.Text = _target ?? string.Empty;
@@ -715,7 +827,26 @@ internal sealed class ButtonEditor : Form
         }
 
         _kindPanel.ResumeLayout(true);
+        ShowIcons();
         _updating = false;
+    }
+
+    private void PickIcon(string id)
+    {
+        _icon = id;
+        _ownIcon.Checked = false;
+        ShowIcons();
+        Changed();
+    }
+
+    /// <summary>Marks the icon in use: the one picked, else the kind's own; none while an app uses its own icon.</summary>
+    private void ShowIcons()
+    {
+        var shown = _kind == DeckKind.App && _ownIcon.Checked ? null : _icon ?? ButtonIconSet.DefaultFor(_kind);
+        foreach (var (id, pick) in _iconPicks)
+        {
+            pick.Chosen = id == shown;
+        }
     }
 
     private void AddChord()
@@ -817,22 +948,40 @@ internal sealed class ButtonEditor : Form
         _ => null,
     };
 
-    /// <summary>One of the suggested emoji: drawn in the text color (Windows shows emoji in one color here), lit on hover.</summary>
-    private sealed class EmojiPick : Button
+    /// <summary>One of the icons to pick: drawn in the text color, lit on hover, filled with the accent when it is the one in use.</summary>
+    private sealed class IconPick : Button
     {
-        private static readonly Font EmojiFont = new("Segoe UI Emoji", Theme.Body.Size * 1.15f);
+        private readonly ButtonIcon _icon;
         private bool _hover;
+        private bool _chosen;
 
-        public EmojiPick(string emoji)
+        public IconPick(ButtonIcon icon)
         {
-            Text = emoji;
-            AccessibleName = $"Use {emoji}";
-            Size = new Size(LogicalToDeviceUnits(32), LogicalToDeviceUnits(30));
-            Margin = new Padding(0, 0, 1, 1);
+            _icon = icon;
+            Text = string.Empty;
+            AccessibleName = $"{icon.Name} icon";
+            Size = new Size(LogicalToDeviceUnits(32), LogicalToDeviceUnits(32));
+            Margin = new Padding(0, 0, LogicalToDeviceUnits(2), LogicalToDeviceUnits(2));
             Cursor = Cursors.Hand;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
             FlatStyle = FlatStyle.Flat;
             FlatAppearance.BorderSize = 0;
+        }
+
+        /// <summary>The icon the button uses now.</summary>
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        public bool Chosen
+        {
+            get => _chosen;
+            set
+            {
+                if (_chosen != value)
+                {
+                    _chosen = value;
+                    AccessibleDescription = value ? "In use" : null;
+                    Invalidate();
+                }
+            }
         }
 
         protected override void OnMouseEnter(EventArgs e)
@@ -853,15 +1002,22 @@ internal sealed class ButtonEditor : Form
         {
             var g = pevent.Graphics;
             g.Clear(Theme.BackOf(Parent));
-            if (_hover || Focused)
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var box = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            if (_chosen || _hover || Focused)
             {
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                using var path = Theme.RoundedRectangle(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), LogicalToDeviceUnits(7));
-                using var fill = new SolidBrush(Theme.SurfaceRaised);
+                using var path = Theme.RoundedRectangle(box, LogicalToDeviceUnits(8));
+                using var fill = new SolidBrush(_chosen ? Theme.Accent : Theme.SurfaceRaised);
                 g.FillPath(fill, path);
+                if (Focused && ShowFocusCues)
+                {
+                    using var ring = new Pen(Theme.Text, LogicalToDeviceUnits(1));
+                    g.DrawPath(ring, path);
+                }
             }
 
-            TextRenderer.DrawText(g, Text, EmojiFont, ClientRectangle, Theme.Text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            var inset = LogicalToDeviceUnits(6);
+            IconArt.Draw(g, _icon.Id, new RectangleF(inset, inset, Width - (2 * inset), Width - (2 * inset)), _chosen ? Theme.AccentText : Theme.Text);
         }
     }
 

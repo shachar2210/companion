@@ -411,7 +411,12 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
     `pushManager.subscribe` is called straight from the owner's tap.
 - The owner's buttons (M2.5, `docs/buttons.md`): made and kept on the PC only (the plan's tier 2); the phone presses one by id.
   - **No message names what a button does:** `buttons.run {id, req}` only; `buttons.state` carries labels, kinds, colors,
-    emoji, the shell's icons and a keys button's shortcut, never a path, address, text or chords. Don't add one.
+    icon ids, an app's own icon and a keys button's shortcut, never a path, address, text or chords. Don't add one.
+  - **Icons, not emoji** (the owner, 2026-12-27: emoji looked dated): 48 line icons drawn for Companion in
+    `src/shared/buttons/icons-v1.json` (24-unit grid, 2-unit round stroke), embedded in Companion.Core (`ButtonIconSet`;
+    `IconPath` turns paths, arcs included, into GDI+ curves) and imported by the phone (`buttonIcons.ts`). Both draw them
+    in white on a gradient chip of the button's color, on a card. The phone draws only ids from its own copy, never markup
+    from the PC; an unknown id read from `buttons.dpapi` falls back to the kind's own. Only app buttons use the shell's icon.
   - **Rules on save and on read** (`ButtonRules`, `ButtonSetFormat`): full paths, http/https with a host and no user name,
     text without controls but line breaks and tabs, 1–4 chords; a broken file gives fewer buttons, never another kind.
     Kept in `buttons.dpapi` (DPAPI). Labels, paths, addresses and texts never reach a log (kinds only).

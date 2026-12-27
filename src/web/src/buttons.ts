@@ -2,6 +2,7 @@
 // sends, each press and its answer. A press never carries what the button does (an app, a folder, a site, a text, keys):
 // the PC keeps that. See docs/buttons.md and the `buttons` section of the protocol fixtures.
 
+import { BUTTON_ICON_DEFAULTS } from './buttonIcons'
 import { BUTTON_COLORS, BUTTON_KINDS, type ButtonColor, type ButtonInfo, type ButtonKind, type ClientMessage, type HostMessage } from './protocol'
 
 /** How long a press may take before the phone says it got no answer (opening a big app can take a moment). */
@@ -16,7 +17,7 @@ export interface ButtonPress {
   error?: string
 }
 
-/** A button as the page shows it: the PC's words, with a kind and color this page knows. */
+/** A button as the page shows it: the PC's words, with a kind and color this page knows, and an icon or the app's own. */
 export interface ButtonTile extends ButtonInfo {
   kind: ButtonKind
   color: ButtonColor
@@ -47,12 +48,14 @@ const BROWSER_TIMERS: ButtonsTimers = {
 
 type ButtonsHostMessage = Extract<HostMessage, { type: 'buttons.state' | 'buttons.result' }>
 
-/** A kind or color from a newer PC that this page doesn't know reads as the plainest one. */
+/** A kind or color from a newer PC that this page doesn't know reads as the plainest one; no icon at all, as the kind's. */
 export function tile(button: ButtonInfo): ButtonTile {
+  const kind: ButtonKind = (BUTTON_KINDS as readonly string[]).includes(button.kind) ? (button.kind as ButtonKind) : 'app'
   return {
     ...button,
-    kind: (BUTTON_KINDS as readonly string[]).includes(button.kind) ? (button.kind as ButtonKind) : 'app',
+    kind,
     color: (BUTTON_COLORS as readonly string[]).includes(button.color) ? (button.color as ButtonColor) : 'gray',
+    ...(button.icon === undefined && button.image === undefined && { icon: BUTTON_ICON_DEFAULTS[kind] }),
   }
 }
 

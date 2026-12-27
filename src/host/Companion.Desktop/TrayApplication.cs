@@ -1052,8 +1052,10 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
             return null;
         }
 
+        // GDI+ reads a stream's picture lazily for as long as the bitmap lives: copy it, so the stream can go.
         using var stream = new MemoryStream(Convert.FromBase64String(png));
-        return new Bitmap(stream); // A copy: the stream can go.
+        using var decoded = new Bitmap(stream);
+        return new Bitmap(decoded);
     }
 
     public string? ChooseButtonTarget(IWin32Window owner, Companion.Core.Buttons.ButtonKind kind)

@@ -789,12 +789,12 @@ public sealed class DesktopUiTests
 
     internal static IReadOnlyList<ButtonDefinition> SampleButtons() =>
     [
-        new("b1Xk2pQ7", "Spotify", Companion.Core.Buttons.ButtonKind.App, ButtonsProtocol.Colors.Green, Path: @"C:\Program Files\Spotify\Spotify.exe", Emoji: "🎧"),
-        new("Lm4-Rt_8", "Downloads", Companion.Core.Buttons.ButtonKind.Folder, ButtonsProtocol.Colors.Yellow, Path: @"C:\Users\Public\Downloads", Emoji: "📁"),
-        new("sWc1gJb7", "YouTube", Companion.Core.Buttons.ButtonKind.Website, ButtonsProtocol.Colors.Red, Url: "https://www.youtube.com/", Emoji: "▶️"),
-        new("Kq2Lx9Vn", "Email sign-off", Companion.Core.Buttons.ButtonKind.Text, ButtonsProtocol.Colors.Teal, Text: "Best wishes,\nSam", Emoji: "✍️"),
-        new("4Pz8Wm1R", "Mute mic", Companion.Core.Buttons.ButtonKind.Keys, ButtonsProtocol.Colors.Purple, Chords: [new KeyChord(Modifiers.Win | Modifiers.Alt, Key.KeyK)], Emoji: "🎙️"),
-        new("Zz9-yy_X", "Task Manager", Companion.Core.Buttons.ButtonKind.Keys, ButtonsProtocol.Colors.Orange, Chords: [new KeyChord(Modifiers.Ctrl | Modifiers.Shift, Key.Escape)], Emoji: "📊"),
+        new("b1Xk2pQ7", "Spotify", Companion.Core.Buttons.ButtonKind.App, ButtonsProtocol.Colors.Green, Path: @"C:\Program Files\Spotify\Spotify.exe", Icon: "music"),
+        new("Lm4-Rt_8", "Downloads", Companion.Core.Buttons.ButtonKind.Folder, ButtonsProtocol.Colors.Yellow, Path: @"C:\Users\Public\Downloads", Icon: "download"),
+        new("sWc1gJb7", "YouTube", Companion.Core.Buttons.ButtonKind.Website, ButtonsProtocol.Colors.Red, Url: "https://www.youtube.com/", Icon: "play"),
+        new("Kq2Lx9Vn", "Email sign-off", Companion.Core.Buttons.ButtonKind.Text, ButtonsProtocol.Colors.Teal, Text: "Best wishes,\nSam", Icon: "pen"),
+        new("4Pz8Wm1R", "Mute mic", Companion.Core.Buttons.ButtonKind.Keys, ButtonsProtocol.Colors.Purple, Chords: [new KeyChord(Modifiers.Win | Modifiers.Alt, Key.KeyK)], Icon: "mic-off"),
+        new("Zz9-yy_X", "Task Manager", Companion.Core.Buttons.ButtonKind.Keys, ButtonsProtocol.Colors.Orange, Chords: [new KeyChord(Modifiers.Ctrl | Modifiers.Shift, Key.Escape)], Icon: "activity"),
     ];
 
     [Fact]
@@ -837,16 +837,29 @@ public sealed class DesktopUiTests
             editor.Set(Companion.Core.Buttons.ButtonKind.Website, target: "https://www.youtube.com/watch", color: ButtonsProtocol.Colors.Red);
             Assert.True(editor.TrySave());
             Assert.Equal("Youtube", editor.Result!.Label); // Named after the site.
-            Assert.Equal("🌐", editor.Result.Emoji);
+            Assert.Null(editor.Result.Icon); // The kind's own: the globe, as the picker shows.
+            Assert.Equal("globe", editor.ShownIcon);
             Assert.Equal(ButtonsProtocol.Colors.Red, editor.Result.Color);
 
             using var keys = new ButtonEditor(host, null, -1, 0);
             _ = keys.Handle;
             keys.Set(Companion.Core.Buttons.ButtonKind.Keys);
             Assert.False(keys.TrySave()); // No keys yet.
-            keys.Set(Companion.Core.Buttons.ButtonKind.Keys, chords: [new KeyChord(Modifiers.Win | Modifiers.Shift, Key.KeyS)], label: "Snip", emoji: "✂️");
+            keys.Set(Companion.Core.Buttons.ButtonKind.Keys, chords: [new KeyChord(Modifiers.Win | Modifiers.Shift, Key.KeyS)], label: "Snip", icon: "screenshot");
             Assert.True(keys.TrySave());
-            Assert.Equal(("Snip", "✂️"), (keys.Result!.Label, keys.Result.Emoji));
+            Assert.Equal(("Snip", "screenshot"), (keys.Result!.Label, keys.Result.Icon));
+            Assert.Equal("screenshot", keys.ShownIcon);
+
+            // A new app button uses the app's own icon until the owner picks one from the set.
+            using var app = new ButtonEditor(host, null, -1, 0);
+            _ = app.Handle;
+            app.Set(Companion.Core.Buttons.ButtonKind.App, target: @"C:\Program Files\Example\Example.exe");
+            Assert.True(app.TrySave());
+            Assert.Null(app.Result!.Icon);
+            Assert.Null(app.ShownIcon);
+            app.Set(Companion.Core.Buttons.ButtonKind.App, target: @"C:\Program Files\Example\Example.exe", icon: "code");
+            Assert.True(app.TrySave());
+            Assert.Equal("code", app.Result!.Icon);
 
             using var text = new ButtonEditor(host, null, -1, 0);
             _ = text.Handle;
