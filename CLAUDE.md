@@ -220,6 +220,13 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   (`InvariantCulture`), whatever the PC's region. The window reads and asks through `IDesktopHost` only.
   Devices show names and dates, never ids or paths. UI tests build windows without showing them; only the
   opt-in snapshot test (`COMPANION_UI_SNAPSHOTS`) shows one, off-screen and never activated.
+  - **Fits any width** (the owner's window, 2026-12-27: wrapped buttons touching, cut-off options, values and the pairing
+    code): everything in a page wraps through `Layouts.Reflow`. A row of buttons (`Ui.Row`) gives its controls the gap
+    above them, so wrapped lines keep it; checkboxes and radio buttons wrap (`FitChoice`); buttons wrap within their row;
+    words wider than a column (addresses, paths) break after a separator (`WrapLongWords`); `InfoTable` puts each label
+    above its value when narrow; QR panels put their text under the code when narrow; bullets are `Ui.Bullet` (wrapped
+    lines indented); scrolling areas use Windows' dark scrollbars. Review layout changes with the opt-in
+    `Whole_pages_at_this_PCs_scaling_for_review` (run alone, at this PC's scaling, the smallest and the usual width).
 - Reliability (M1.8, `docs/reports/m1.8-report.md`):
   - **A stopped host still answers:** `HostRuntime.GetStatus()` is valid after `DisposeAsync` (front ends keep
     a stopped host's last status, and `StatusChanged` fires once more at the end). It must read nothing that
@@ -378,7 +385,7 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
     memory only and never sends their names.
 - Send to iPhone (M2.4, `docs/send-to-iphone.md`): the PC offers files to the phone; the phone never asks for one.
   - **Who:** the `files` feature is granted like `keyboard`, only by hosts with an `Outbox`; items go only to the session
-    in control. There is no client message that names a file or path: `file.accept`, `file.decline`, `file.ack` and `file.away` only.
+    in control. There is no client message that names a file or path: `file.accept`, `file.decline` and `file.ack` only.
   - **The outbox** (`Outbox`) holds paths in memory for the app's lifetime only (50 waiting, 256 MiB each, 24 h); a file is
     read when it goes (`RandomAccess`, shared read), and `changed`/`unreadable` stop it. Chunks (`file.data` + ≤ 8 binary
     parts) go under the connection's binary sequence lock, at most `FileProtocol.MaxInFlight` (4) unacknowledged; an
@@ -401,14 +408,19 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
     `mailto:companion@example.com`: never the owner's e-mail address. Only when items wait, no session of that phone takes
     files, and the owner's switch (`desktop.json` `send.notify`) is on; 3 s after the last item was added, and again 3 s
     after a session ended or stalled with items still waiting (`SendService.ScheduleNotify`: the owner's 2026-12-22 report,
-    a photo sent as the app went to the background brought nothing), or said `file.away` (alpha.8: iOS keeps a hidden app
-    running, so the PC sent to it unseen; while away a session takes nothing new). Announced items are remembered by the `Outbox`.
-    `Urgency: high` (Apple may hold `normal` for the phone's power considerations).
+    a photo sent as the app went to the background brought nothing). Announced items are remembered by the `Outbox`.
+    `Urgency: high` (Apple may hold `normal` for the phone's power considerations). No `Topic`.
+  - **Declarative Web Push** (alpha.8, the owner's iPhone: tests showed, waiting notices never did though Apple took them):
+    `{"web_push": 8030, "notification": {title, body, navigate, tag}}`, "navigate" the host's own `BaseUri`, a tag of its
+    own per notification (`companion-waiting-<n>`, `companion-test-<time>`): iOS 18.4+ shows it by itself. The test
+    notification goes exactly the way the real ones do; keep it so.
   - **Tests:** `FakePushTransport` (decrypts what it gets) and loopback stand-ins; the dry run uses
     `DryRunPushTransport`. No test or check reaches a real push service, and the browser check never subscribes.
-  - **The service worker** shows a notification for every push (Safari revokes the permission otherwise), uses only plain
-    text from the payload, and a tap only focuses or opens Companion's own page. A newer notice closes the older one with
-    its tag first (a replacement would arrive silently); the page closes the waiting notice once connected with `files`.
+  - **The service worker** leaves a declarative message to the browser (`event.notification`); otherwise it shows a
+    notification for every push (Safari revokes the permission otherwise), first, and only then closes older ones of its
+    kind (by their number, never a newer one); plain text from the payload only; a tap only focuses or opens Companion's
+    own page. iOS doesn't honor tags and closing by code misbehaves there: never rely on either. The page closes the
+    waiting notices once connected with `files`.
     `pushManager.subscribe` is called straight from the owner's tap.
 - The owner's buttons (M2.5, `docs/buttons.md`): made and kept on the PC only (the plan's tier 2); the phone presses one by id.
   - **No message names what a button does:** `buttons.run {id, req}` only; `buttons.state` carries labels, kinds, colors,

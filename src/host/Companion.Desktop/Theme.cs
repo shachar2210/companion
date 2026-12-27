@@ -102,8 +102,31 @@ internal static class Theme
         }
     }
 
+    /// <summary>
+    /// Dark scrollbars for a control that scrolls (a page, the Activity list): Windows' own dark style, so they don't show
+    /// light in the dark window. Not under high contrast, which keeps the system's colors.
+    /// </summary>
+    public static void DarkScrollbars(Control control)
+    {
+        if (HighContrast || !OperatingSystem.IsWindowsVersionAtLeast(10, 0, 17763))
+        {
+            return;
+        }
+
+        void Apply() => _ = SetWindowTheme(control.Handle, "DarkMode_Explorer", null);
+        if (control.IsHandleCreated)
+        {
+            Apply();
+        }
+
+        control.HandleCreated += (_, _) => Apply();
+    }
+
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+    [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+    private static extern int SetWindowTheme(IntPtr hwnd, string? appName, string? idList);
 
     // ---- Painting
 

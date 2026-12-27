@@ -49,7 +49,8 @@ internal static class ConnectionPresenter
         culture ??= CultureInfo.InvariantCulture;
         var https = status.Https;
         var name = https?.HostName ?? (setup.Active == ConnectionMethod.Local ? setup.Local?.HostName : setup.TrustedName);
-        var methodLine = name is null ? MethodName(setup.Active) : $"{MethodName(setup.Active)} · {name}";
+        // The name never breaks at its hyphens ("pc-" alone at a line's end): a non-breaking hyphen keeps it whole.
+        var methodLine = name is null ? MethodName(setup.Active) : $"{MethodName(setup.Active)} · {name.Replace('-', '\u2011')}";
         string? attention = null;
         var renew = false;
         Tone tone;

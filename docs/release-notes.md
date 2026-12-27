@@ -50,12 +50,17 @@ checklist: [buttons.md](buttons.md); the milestone: [M2.5 report](reports/m2.5-r
   laptops), a screen turned off for real puts the PC into standby within seconds, where Windows pauses Companion. Now such a
   PC gets a black screen over every display instead, gone at the first touchpad move or key; other PCs turn the display
   off with a single request.
-- **No notification with Companion in another app** (also in alpha.7). iOS keeps the app running in the background for a
-  while, so the PC still saw it and sent the photo to it unseen. Now the iPhone tells the PC when Companion goes to the
-  background, and the PC notifies it instead; tapping the notification brings what waits.
+- **No notification when something waited for the iPhone** (also in alpha.7). The PC sent it and Apple took it (Activity:
+  "was notified"), but the iPhone never showed it, while the test notification always came. Now the PC sends Declarative
+  Web Push, which iOS 18.4 and later shows by itself, each notification with a tag of its own and nothing closed before it
+  shows; the test goes exactly the same way, so a test that comes means the real ones do.
 - **Install refused a folder holding a Companion you unzipped there yourself.** Such a folder (nothing but unzipped
   Companion releases) now goes to the Recycle Bin, and the Install card says so first. Anything else there is still left
   alone, with words that say what to do.
+- **The PC window on a narrow window or at 125% scaling:** wrapped buttons touched each other (Settings › Advanced); long
+  options, addresses and paths ran past their cards; the pairing code was cut off after four digits; the status table
+  broke words into the next row; a countdown card touched the next. Everything now wraps or stacks to fit, from the
+  smallest window up; bullets indent their wrapped lines, and the scrollbars are dark.
 
 ### Security
 
@@ -72,9 +77,8 @@ checklist: [buttons.md](buttons.md); the milestone: [M2.5 report](reports/m2.5-r
 - Everything new, on the owner's iPhone and PC: the checklist is in [buttons.md](buttons.md#what-to-try-the-owner). On
   this PC, read only, Windows' media session and volume were read without trouble, and hibernate is offered rather than
   sleep (modern standby).
-- The three fixes above, from the iPhone: the black screen was checked on the owner's laptop by a script (it covered
-  everything and went at the first input), but not yet woken from the iPhone; the background notification and the
-  install over an unzipped copy are checked by tests only.
+- From the owner's second look (2026-12-27): Screen off and installing over the unzipped copy work. The new notifications
+  are checked by tests and in Chrome only, not yet on the iPhone.
 
 ## 0.1.0-alpha.7: Videos, Send to iPhone and notifications (published 2026-12-22 from `a109b4f`)
 

@@ -13,7 +13,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { createHash, randomBytes, X509Certificate } from 'node:crypto'
+import { createECDH, createHash, randomBytes, X509Certificate } from 'node:crypto'
 import { connect as tlsConnect, checkServerIdentity } from 'node:tls'
 import { join } from 'node:path'
 import { buildAll, poll, startDryRunHost } from './testHost.mjs'
@@ -59,10 +59,12 @@ async function launchBrowser(extraArgs = []) {
   const socket = new WebSocket(url)
   await new Promise((resolve) => socket.addEventListener('open', resolve, { once: true }))
   const pending = new Map()
+  const watchers = new Set()
   let nextId = 0
   let sessionId
   socket.addEventListener('message', (event) => {
     const message = JSON.parse(event.data)
+    if (message.method) for (const watch of watchers) watch(message)
     const call = pending.get(message.id)
     if (!call) return
     pending.delete(message.id)
@@ -76,7 +78,27 @@ async function launchBrowser(extraArgs = []) {
   }
   const { targetId } = await send('Target.createTarget', { url: 'about:blank' }, null)
   sessionId = (await send('Target.attachToTarget', { targetId, flatten: true }, null)).sessionId
-  return { send, close: () => child.kill() }
+  /** The first event `method` whose parameters pass `test` (watch before the command that causes it). */
+  const event = (method, test = () => true, timeoutMs = 10000) =>
+    new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        watchers.delete(watch)
+        reject(new Error(`no ${method} event within ${timeoutMs} ms`))
+      }, timeoutMs)
+      const watch = (message) => {
+        if (message.method !== method || !test(message.params)) return
+        clearTimeout(timer)
+        watchers.delete(watch)
+        resolve(message.params)
+      }
+      watchers.add(watch)
+    })
+  /** Calls `watch` with every event (method, params, sessionId) until the returned function is called. */
+  const listen = (watch) => {
+    watchers.add(watch)
+    return () => watchers.delete(watch)
+  }
+  return { send, event, listen, close: () => child.kill() }
 }
 
 step('Building web client and host')
@@ -991,6 +1013,80 @@ try {
       await screenshot('13d-settings-notifications.png')
       await closeSettings()
       pass(`Settings › Notifications explains itself (${line.split('.')[0]}.)`)
+
+      // The owner's iPhone, 2026-12-27: the test notification came, but none for what the PC sent with Companion in the
+      // background. The whole way with the real page and the real host: the browser's subscription is a stand-in (no push
+      // service is asked, ever) and the dry run's push transport sends nothing anywhere.
+      const browserKey = createECDH('prime256v1')
+      browserKey.generateKeys()
+      const p256dh = browserKey.getPublicKey().toString('base64url')
+      const authSecret = randomBytes(16).toString('base64url')
+      await evaluate(`(() => {
+        const fake = {
+          endpoint: 'https://web.push.apple.com/companion-browser-check',
+          options: { applicationServerKey: null },
+          toJSON: () => ({ endpoint: 'https://web.push.apple.com/companion-browser-check', keys: { p256dh: '${p256dh}', auth: '${authSecret}' } }),
+          unsubscribe: async () => { window.__subscribed = false; return true },
+        }
+        window.__subscribed = false
+        PushManager.prototype.subscribe = async function (options) { fake.options = { applicationServerKey: options.applicationServerKey }; window.__subscribed = true; return fake }
+        PushManager.prototype.getSubscription = async function () { return window.__subscribed ? fake : null }
+        Object.defineProperty(Notification, 'permission', { configurable: true, get: () => (window.__subscribed ? 'granted' : 'default') })
+      })()`)
+      await setHidden(true) // A new session reads the stand-in's permission.
+      await setHidden(false)
+      await until(`${statusText}.startsWith('Connected')`, 'the page connected again')
+      await openSettings()
+      await until("[...document.querySelectorAll('.sheet button')].some((b) => b.textContent.trim() === 'Turn on notifications')", 'Turn on notifications')
+      await evaluate("[...document.querySelectorAll('.sheet button')].find((b) => b.textContent.trim() === 'Turn on notifications').click()")
+      await until("[...document.querySelectorAll('.sheet button')].some((b) => b.textContent.trim() === 'Send a test')", 'notifications on (the PC holds the subscription)')
+      await closeSettings()
+
+      // The service worker and the PC's message (alpha.8: Declarative Web Push), in a real browser: Chrome's DevTools hand it
+      // straight to the worker (no push service), with notifications allowed for the check's own origin only.
+      await cdp('Browser.grantPermissions', { origin: host.baseUrl, permissions: ['notifications'] }, null)
+      const registered = browser.event('ServiceWorker.workerRegistrationUpdated', (p) => p.registrations.some((r) => r.scopeURL === `${host.baseUrl}/` && !r.isDeleted))
+      await cdp('ServiceWorker.enable')
+      const registrationId = (await registered).registrations.find((r) => r.scopeURL === `${host.baseUrl}/` && !r.isDeleted).registrationId
+      // What the worker itself reports (an exception, a console line), to say why should no notification show.
+      const workerTarget = (await cdp('Target.getTargets', {}, null)).targetInfos.find((t) => t.type === 'service_worker' && t.url.startsWith(host.baseUrl))
+      const workerSession = workerTarget ? (await cdp('Target.attachToTarget', { targetId: workerTarget.targetId, flatten: true }, null)).sessionId : null
+      const workerSaid = []
+      const stopListening = browser.listen((message) => {
+        if (message.sessionId === workerSession && /Runtime\.(exceptionThrown|consoleAPICalled)/.test(message.method)) workerSaid.push(JSON.stringify(message.params).slice(0, 400))
+      })
+      if (workerSession) await cdp('Runtime.enable', {}, workerSession)
+      const message = { web_push: 8030, notification: { title: 'From CHECK-PC', body: 'A photo is waiting. Tap to receive it.', navigate: `${host.baseUrl}/`, tag: 'companion-waiting-98' } }
+      await cdp('ServiceWorker.deliverPushMessage', { origin: host.baseUrl, registrationId, data: JSON.stringify(message) })
+      await cdp('ServiceWorker.deliverPushMessage', { origin: host.baseUrl, registrationId, data: JSON.stringify({ ...message, notification: { ...message.notification, body: '2 photos are waiting. Tap to receive them.', tag: 'companion-waiting-99' } }) })
+      const showingNow = "navigator.serviceWorker.ready.then((r) => r.getNotifications()).then((list) => list.map((n) => [n.title, n.body, n.tag]))"
+      try {
+        await until(`${showingNow}.then((list) => list.some(([, body]) => body.startsWith('2 photos')))`, 'the notification the worker shows for the PC\'s message')
+      } catch (error) {
+        const registrations = (await registered).registrations.map((r) => `${r.registrationId} ${r.scopeURL}${r.isDeleted ? ' (deleted)' : ''}`)
+        const state = await evaluate("navigator.serviceWorker.ready.then((r) => JSON.stringify({ active: r.active?.state, waiting: r.waiting?.state, installing: r.installing?.state, scope: r.scope, origin: location.origin }))")
+        const permission = await evaluate("navigator.permissions.query({ name: 'notifications' }).then((p) => p.state, (e) => 'error ' + e)")
+        const direct = await evaluate("navigator.serviceWorker.ready.then((r) => r.showNotification('direct', { tag: 'x' })).then(() => 'ok', (e) => 'error ' + e)")
+        throw new Error(`${error.message} Registrations: ${registrations.join('; ')}. Worker: ${state} (target ${workerTarget?.url ?? 'none'}). Permission: ${permission}; a direct show: ${direct}. Showing: ${JSON.stringify(await evaluate(showingNow))}. The worker said: ${workerSaid.join(' | ') || 'nothing'}`)
+      }
+      const showing = await evaluate(showingNow)
+      if (!showing.every(([title]) => title === 'From CHECK-PC') || !showing.some(([, , tag]) => tag === 'companion-waiting-99')) {
+        throw new Error(`unexpected notifications: ${JSON.stringify(showing)}`)
+      }
+      stopListening()
+      await evaluate("navigator.serviceWorker.ready.then((r) => r.getNotifications()).then((list) => list.forEach((n) => n.close()))")
+      pass(`the service worker shows the PC's declarative message in Chrome (${showing.length === 1 ? 'the newer one only' : `${showing.length} notices`})`)
+
+      // Companion goes to the background (it lets go of its connection), and the owner sends from the PC.
+      await setHidden(true)
+      const notifyMark = host.output().length
+      host.press('s')
+      await host.waitFor((o) => o.slice(notifyMark).includes('2 items wait for your iPhone'), 'the console saying the two files wait for the iPhone')
+      await host.waitFor((o) => o.slice(notifyMark).includes("[dry-run] would send a notification to the phone's push service"), 'the notification for what waits', 12000)
+      await setHidden(false)
+      const arrived = await evaluate("document.querySelectorAll('.inbox-row').length")
+      await until(`document.querySelectorAll('.inbox-row[data-status="received"]').length >= ${arrived}`, 'what waited arriving once Companion is open again', 20000)
+      pass('with notifications on, what the PC sends while Companion is in the background brings a notification, and arrives once Companion is open')
     }
   }
 

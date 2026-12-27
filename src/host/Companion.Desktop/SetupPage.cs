@@ -374,8 +374,8 @@ internal sealed class SetupPage : Page
         var localCard = ConnectionPresenter.Local(_host.Connection);
         var trusted = Option("Trusted HTTPS  (recommended)", selected: true);
         var local = Option("Local HTTPS  (experimental)", selected: false);
-        Add(Ui.CardOf([trusted, Ui.Text(trustedCard.What), .. trustedCard.Tradeoffs.Select(t => (Control)Ui.Muted($"•  {t}"))]), gap: 10);
-        var localOption = Ui.CardOf([local, Ui.Text(localCard.What), .. localCard.Tradeoffs.Select(t => (Control)Ui.Muted($"•  {t}"))]);
+        Add(Ui.CardOf([trusted, Ui.Text(trustedCard.What), .. trustedCard.Tradeoffs.Select(t => (Control)Ui.Bullet(t))]), gap: 10);
+        var localOption = Ui.CardOf([local, Ui.Text(localCard.What), .. localCard.Tradeoffs.Select(t => (Control)Ui.Bullet(t))]);
         localOption.Edge = Theme.Warning;
         Add(localOption);
 
@@ -422,9 +422,9 @@ internal sealed class SetupPage : Page
         {
             Add(Ui.CardOf(
                 Ui.Text("What Companion does now", Theme.Strong),
-                Ui.Muted("•  Makes a certificate for a random name like companion-k7m2xq.local, valid for about two years."),
-                Ui.Muted("•  Destroys the key that signed it at once, so what your iPhone trusts can never vouch for anything else."),
-                Ui.Muted("•  Keeps its own key encrypted for your Windows account; nothing secret goes to the iPhone.")), gap: 10);
+                Ui.Bullet("Makes a certificate for a random name like companion-k7m2xq.local, valid for about two years."),
+                Ui.Bullet("Destroys the key that signed it at once, so what your iPhone trusts can never vouch for anything else."),
+                Ui.Bullet("Keeps its own key encrypted for your Windows account; nothing secret goes to the iPhone.")), gap: 10);
             if (connection.LocalProblem is { } problem)
             {
                 Add(Ui.Text($"The previous certificate can't be used: {problem}", color: Theme.Warning), gap: 10);

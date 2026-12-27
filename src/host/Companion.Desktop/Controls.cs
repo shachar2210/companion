@@ -53,9 +53,20 @@ internal sealed class FlatButton : Button
 
     public override Size GetPreferredSize(Size proposedSize)
     {
-        var text = TextRenderer.MeasureText(Text.Replace("&", string.Empty, StringComparison.Ordinal), Font);
+        var label = Text.Replace("&", string.Empty, StringComparison.Ordinal);
+        var text = TextRenderer.MeasureText(label, Font);
+        if (MaximumSize.Width > 0 && text.Width + Padding.Horizontal > MaximumSize.Width)
+        {
+            // Too long for its row on a narrow window: on two lines (or more), never cut off (the owner's window, 2026-12-27).
+            var wrapped = TextRenderer.MeasureText(label, Font, new Size(MaximumSize.Width - Padding.Horizontal, 0), TextFormatFlags.WordBreak);
+            return new Size(MaximumSize.Width, Math.Max(wrapped.Height + Padding.Vertical, LogicalToDeviceUnits(32)));
+        }
+
         return new Size(text.Width + Padding.Horizontal, Math.Max(text.Height + Padding.Vertical, LogicalToDeviceUnits(32)));
     }
+
+    /// <summary>The label doesn't fit on one line (see <see cref="GetPreferredSize"/>).</summary>
+    private bool Wraps => TextRenderer.MeasureText(Text.Replace("&", string.Empty, StringComparison.Ordinal), Font).Width > Width - Padding.Horizontal;
 
     protected override void OnMouseEnter(EventArgs e)
     {
@@ -113,7 +124,8 @@ internal sealed class FlatButton : Button
             g.DrawPath(pen, path);
         }
 
-        TextRenderer.DrawText(g, Text, Font, ClientRectangle, text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+        var area = Wraps ? Rectangle.Inflate(ClientRectangle, -Padding.Left, 0) : ClientRectangle;
+        TextRenderer.DrawText(g, Text, Font, area, text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | (Wraps ? TextFormatFlags.WordBreak : TextFormatFlags.SingleLine));
 
         if (Focused && ShowFocusCues)
         {
@@ -399,9 +411,33 @@ internal sealed class DotLabel : Label
     }
 }
 
+/// <summary>A point in a list: a small dot, and text whose wrapped lines start under the first, not under the dot.</summary>
+internal sealed class BulletLabel : Label
+{
+    public BulletLabel()
+    {
+        AutoSize = true;
+        Font = Theme.Small;
+        ForeColor = Theme.Muted;
+        UseMnemonic = false;
+        Padding = new Padding(LogicalToDeviceUnits(14), 0, 0, 0);
+        Margin = new Padding(0, 0, 0, 6);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        var lineHeight = TextRenderer.MeasureText("Ag", Font).Height;
+        Theme.Dot(e.Graphics, new PointF(LogicalToDeviceUnits(4), lineHeight / 2f), LogicalToDeviceUnits(4), ForeColor);
+    }
+}
+
 /// <summary>Small layout helpers: labels and stacks in Companion's style.</summary>
 internal static class Ui
 {
+    /// <summary>A point in a list (see <see cref="BulletLabel"/>).</summary>
+    public static Label Bullet(string text) => new BulletLabel { Text = text };
+
     public static Label Text(string text = "", Font? font = null, Color? color = null, int maxWidth = 0) => new()
     {
         Text = text,
@@ -432,14 +468,39 @@ internal static class Ui
         return stack;
     }
 
-    /// <summary>A horizontal row (buttons), sized to its content.</summary>
+    /// <summary>The space above a row of buttons, and between its lines when it wraps.</summary>
+    private const int RowGap = 6;
+
+    /// <summary>
+    /// A horizontal row (buttons), sized to its content. Its buttons carry the space above them, so a row that wraps on a
+    /// narrow window keeps that space between its lines too (the owner's window, 2026-12-27: Uninstall… touched Restart
+    /// Companion above it).
+    /// </summary>
     public static FlowLayoutPanel Row(params Control[] children)
     {
         var row = Stack(children);
         row.FlowDirection = FlowDirection.LeftToRight;
         row.WrapContents = true;
-        row.Margin = new Padding(0, 6, 0, 0);
+        row.Margin = new Padding(0, RowGap, 0, 0);
+        row.ControlAdded += (_, _) => SpaceLines(row);
+        SpaceLines(row);
         return row;
+    }
+
+    /// <summary>A row with buttons: every control in it gets the gap above it (one line or several), the row none of its own.</summary>
+    private static void SpaceLines(FlowLayoutPanel row)
+    {
+        if (!row.Controls.OfType<FlatButton>().Any())
+        {
+            return;
+        }
+
+        var top = row.Margin.Top;
+        row.Margin = row.Margin with { Top = 0 };
+        foreach (Control child in row.Controls)
+        {
+            child.Margin = child.Margin with { Top = Math.Max(child.Margin.Top, top == 0 ? RowGap : top) };
+        }
     }
 
     /// <summary>A card holding a vertical stack, filling the page's width.</summary>

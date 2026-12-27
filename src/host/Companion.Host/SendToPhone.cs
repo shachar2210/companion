@@ -71,12 +71,6 @@ public sealed class SendService : IDisposable
         }
     }
 
-    /// <summary>
-    /// A session's app went to the background (<c>file.away</c>): what waits is announced once things settle, as when it
-    /// left, unless it is back first. Its coming back needs nothing here: the session offers what waits itself.
-    /// </summary>
-    internal void Away() => ScheduleNotify();
-
     internal void Unregister(SendSession session)
     {
         bool removed;
@@ -210,7 +204,8 @@ public sealed class SendService : IDisposable
         }
 
         // Urgent: Apple delivers it at once; a "normal" one may wait for the phone's power considerations (Apple's words).
-        var count = await _push.NotifyAsync(new PushNotice($"From {_hostName}", WaitingWords(photos, videos, files), "companion-waiting", Urgent: true));
+        // A tag of its own (the newest item's number): the phone keeps every notice apart, as iOS does anyway.
+        var count = await _push.NotifyAsync(new PushNotice($"From {_hostName}", WaitingWords(photos, videos, files), $"companion-waiting-{highest}", Urgent: true));
         Notified?.Invoke(count);
     }
 
@@ -298,7 +293,6 @@ internal sealed class SendSession(SendService service, ISendChannel channel, Fun
     private bool _started;
     private bool _ended;
     private bool _stalled;
-    private bool _away;
     private Current? _current;
 
     /// <summary>The item on its way: where it is, and what the phone acknowledged.</summary>
@@ -319,41 +313,15 @@ internal sealed class SendSession(SendService service, ISendChannel channel, Fun
         public SemaphoreSlim AckArrived { get; } = new(0);
     }
 
-    /// <summary>This session takes what waits now (it is in control with the feature, not stalled, and its app is in front).</summary>
+    /// <summary>This session takes what waits now (it is in control with the feature, and not stalled).</summary>
     public bool IsTaking
     {
         get
         {
             lock (_gate)
             {
-                return _started && !_ended && !_stalled && !_away && channel.CanTake;
+                return _started && !_ended && !_stalled && channel.CanTake;
             }
-        }
-    }
-
-    /// <summary>
-    /// <c>file.away</c>: the phone's app went to the background (the owner isn't looking) or is in front again. While away,
-    /// nothing new is offered (the item on its way goes on) and the phone is notified of what waits; back, what waits goes.
-    /// </summary>
-    public void SetAway(bool away)
-    {
-        lock (_gate)
-        {
-            if (_ended || _away == away)
-            {
-                return;
-            }
-
-            _away = away;
-        }
-
-        if (away)
-        {
-            service.Away();
-        }
-        else
-        {
-            Kick();
         }
     }
 
@@ -381,7 +349,7 @@ internal sealed class SendSession(SendService service, ISendChannel channel, Fun
         Current? current;
         lock (_gate)
         {
-            if (!_started || _ended || _stalled || _away || _current is not null || !channel.CanTake)
+            if (!_started || _ended || _stalled || _current is not null || !channel.CanTake)
             {
                 return;
             }

@@ -188,7 +188,10 @@ internal sealed class TrustPanel : Panel, IReflow
         _stack.PerformLayout();
     }
 
-    /// <summary>The QR code with the text beside it; the text wraps in what the code leaves.</summary>
+    /// <summary>
+    /// The QR code with the text beside it, wrapping in what the code leaves; on a narrow window, the text under the code
+    /// (beside it, words and buttons were cut off: the owner's window, 2026-12-27).
+    /// </summary>
     internal sealed class QrArea : Panel, IReflow
     {
         private readonly PictureBox _qr;
@@ -209,10 +212,13 @@ internal sealed class TrustPanel : Panel, IReflow
             var qrSize = Math.Min(LogicalToDeviceUnits(170), Math.Max(width / 3, LogicalToDeviceUnits(120)));
             _qr.Size = new Size(qrSize, qrSize);
             _qr.Location = Point.Empty;
-            var textX = _qr.Visible ? qrSize + LogicalToDeviceUnits(18) : 0;
-            _text.Location = new Point(textX, 0);
+            var under = _qr.Visible && width - qrSize - LogicalToDeviceUnits(18) < LogicalToDeviceUnits(230);
+            var textX = _qr.Visible && !under ? qrSize + LogicalToDeviceUnits(18) : 0;
+            var textY = under ? qrSize + LogicalToDeviceUnits(14) : 0;
+            _text.Location = new Point(textX, textY);
             Layouts.Reflow(_text, width - textX);
-            Size = new Size(width, Math.Max(_qr.Visible ? qrSize : 0, _text.PreferredSize.Height) + LogicalToDeviceUnits(4));
+            var height = under ? textY + _text.PreferredSize.Height : Math.Max(_qr.Visible ? qrSize : 0, _text.PreferredSize.Height);
+            Size = new Size(width, height + LogicalToDeviceUnits(4));
         }
     }
 

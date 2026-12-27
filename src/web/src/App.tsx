@@ -164,16 +164,12 @@ export function App({ connection, diagnostics, lab }: { connection: HostConnecti
     [connection, changeDragLock, keyboard],
   )
 
-  // Screen Preview never asks for pictures while the app is in the background: Auto Refresh stops at once. And the PC
-  // hears the app is away, so what the owner sends from it waits and notifies the phone rather than arriving unseen.
+  // Screen Preview never asks for pictures while the app is in the background: Auto Refresh stops at once.
   useEffect(() => {
     const onHidden = () => {
-      const hidden = document.visibilityState === 'hidden'
-      if (hidden) connection.screen.pageHidden()
-      connection.inbox.setAway(hidden)
+      if (document.visibilityState === 'hidden') connection.screen.pageHidden()
     }
     const onPageHide = () => connection.screen.pageHidden()
-    connection.inbox.setAway(document.visibilityState === 'hidden')
     document.addEventListener('visibilitychange', onHidden)
     window.addEventListener('pagehide', onPageHide)
     return () => {

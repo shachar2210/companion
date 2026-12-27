@@ -357,12 +357,19 @@ public sealed class SendToPhoneTests : IDisposable
         var request = Assert.Single(_push.Requests);
         Assert.Equal("https://web.push.apple.com/QGuQyavXutnMH", request.Endpoint);
         // Urgent: Apple delivers it at once ("normal" may wait for the phone's power considerations).
-        Assert.Equal((PushService.Ttl, "high", "companion-waiting"), (request.Ttl, request.Urgency, request.Topic));
+        Assert.Equal((PushService.Ttl, "high"), (request.Ttl, request.Urgency));
         Assert.StartsWith("vapid t=", request.Authorization, StringComparison.Ordinal);
         Assert.EndsWith($"k={host.Server.Push!.PublicKey}", request.Authorization, StringComparison.Ordinal);
         using var payload = JsonDocument.Parse(PushDecryption.Decrypt(request.Body, browser, auth));
-        Assert.Equal("From TEST-PC", payload.RootElement.GetProperty("title").GetString());
-        Assert.Equal("2 photos are waiting. Tap to receive them.", payload.RootElement.GetProperty("body").GetString());
+        // alpha.8: Declarative Web Push, so iOS shows it by itself; a tap opens Companion's own page. A tag of its own.
+        Assert.Equal(8030, payload.RootElement.GetProperty("web_push").GetInt32());
+        var words = payload.RootElement.GetProperty("notification");
+        Assert.Equal("From TEST-PC", words.GetProperty("title").GetString());
+        Assert.Equal("2 photos are waiting. Tap to receive them.", words.GetProperty("body").GetString());
+        Assert.Equal(host.Server.BaseUri.GetLeftPart(UriPartial.Authority) + "/", words.GetProperty("navigate").GetString());
+        Assert.StartsWith("https://companion.test:", words.GetProperty("navigate").GetString(), StringComparison.Ordinal);
+        Assert.Equal("companion-waiting-2", words.GetProperty("tag").GetString());
+        Assert.Equal(["notification", "web_push"], payload.RootElement.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal));
         Assert.DoesNotContain("Secret", payload.RootElement.GetRawText(), StringComparison.Ordinal);
 
         // The same items aren't announced again; a new one is.
@@ -372,7 +379,8 @@ public sealed class SendToPhoneTests : IDisposable
         await host.Server.Send.NotifyIfAwayAsync();
         Assert.Equal(2, _push.Requests.Count);
         using var second = JsonDocument.Parse(PushDecryption.Decrypt(_push.Requests.Last().Body, browser, auth));
-        Assert.Equal("2 photos and a video are waiting. Tap to receive them.", second.RootElement.GetProperty("body").GetString());
+        Assert.Equal("2 photos and a video are waiting. Tap to receive them.", second.RootElement.GetProperty("notification").GetProperty("body").GetString());
+        Assert.Equal("companion-waiting-3", second.RootElement.GetProperty("notification").GetProperty("tag").GetString());
         Assert.True(host.Server.Push.IsSubscribed(deviceId));
     }
 
@@ -414,7 +422,7 @@ public sealed class SendToPhoneTests : IDisposable
         phone.Abort(); // iOS let go of it.
         await phone.DisposeAsync();
         await Eventually.TrueAsync(() => _push.Requests.Count == 1, "the phone hears what waits once it is gone");
-        Assert.Equal(("high", "companion-waiting"), (_push.Requests.Single().Urgency, _push.Requests.Single().Topic));
+        Assert.Equal("high", _push.Requests.Single().Urgency);
         Assert.Equal(OutboxState.Waiting, Assert.Single(_outbox.Items).State);
 
         // Told once: the phone looking in and leaving again without taking it doesn't repeat it.
@@ -448,62 +456,6 @@ public sealed class SendToPhoneTests : IDisposable
 
         await Eventually.TrueAsync(() => _push.Requests.Count == 1, "the phone hears what waits");
         Assert.Equal(OutboxState.Waiting, Assert.Single(_outbox.Items).State);
-    }
-
-    [Fact]
-    public async Task A_phone_whose_app_went_to_the_background_is_notified_instead_and_gets_it_once_back()
-    {
-        // The owner's iPhone, 2026-12-27: iOS kept Companion running in the background, so its session stayed and the PC sent
-        // the photo to it unseen: no notification. Now the app says it's away, and the PC holds what waits and notifies it.
-        await using var host = await StartAsync();
-        host.Server.Send!.NotifyAfter = TimeSpan.FromMilliseconds(50);
-        var (phone, _, _) = await host.PairAsync();
-        await using var _ = phone;
-        await SubscribeAsync(phone);
-
-        await phone.SendAsync(new { v = 1, type = "file.away", away = true });
-        await phone.PingAsync(1);
-        await ReceiveTypeAsync(phone, "pong"); // The PC has read it.
-        _outbox.Add([File("a.jpg", new byte[1000])]);
-        await Eventually.TrueAsync(() => _push.Requests.Count == 1, "the phone hears what waits");
-        Assert.Equal(("high", "companion-waiting"), (_push.Requests.Single().Urgency, _push.Requests.Single().Topic));
-        Assert.Equal(OutboxState.Waiting, Assert.Single(_outbox.Items).State);
-
-        // Nothing was offered while it was away: the next message is the answer to a ping, not an offer.
-        await phone.PingAsync(2);
-        var (next, _) = await phone.ReceiveAnyAsync();
-        Assert.Equal("pong", next?.GetProperty("type").GetString());
-
-        // The owner tapped the notification: the app is in front, and what waits comes.
-        await phone.SendAsync(new { v = 1, type = "file.away", away = false });
-        var id = (await ReceiveTypeAsync(phone, "file.offer")).GetProperty("id").GetInt32();
-        await phone.SendAsync(new { v = 1, type = "file.accept", id, from = 0 });
-        await ReceiveAllAsync(phone, id, 1000, from: 0);
-        await Eventually.TrueAsync(() => _outbox.Items[0].State == OutboxState.Delivered, "the item is delivered");
-        Assert.Single(_push.Requests);
-    }
-
-    [Fact]
-    public async Task An_item_on_its_way_goes_on_when_the_app_goes_away_and_what_waits_after_it_is_announced()
-    {
-        await using var host = await StartAsync();
-        host.Server.Send!.NotifyAfter = TimeSpan.FromMilliseconds(50);
-        var (phone, _, _) = await host.PairAsync();
-        await using var _ = phone;
-        await SubscribeAsync(phone);
-        _outbox.Add([File("a.jpg", new byte[1000]), File("b.jpg", new byte[1000])]);
-        var id = (await ReceiveTypeAsync(phone, "file.offer")).GetProperty("id").GetInt32();
-        await phone.SendAsync(new { v = 1, type = "file.away", away = true });
-        await phone.SendAsync(new { v = 1, type = "file.accept", id, from = 0 });
-        await ReceiveAllAsync(phone, id, 1000, from: 0);
-        await Eventually.TrueAsync(() => _outbox.Items.Count(i => i.State == OutboxState.Delivered) == 1, "the first is delivered");
-
-        // The second waits, and the phone hears of it; nothing more is offered while away.
-        await Eventually.TrueAsync(() => _push.Requests.Count == 1, "the phone hears what waits");
-        Assert.Single(_outbox.Items, i => i.State == OutboxState.Waiting);
-        await phone.PingAsync(1);
-        var (next, _) = await phone.ReceiveAnyAsync();
-        Assert.Equal("pong", next?.GetProperty("type").GetString());
     }
 
     [Fact]
@@ -559,7 +511,18 @@ public sealed class SendToPhoneTests : IDisposable
         await using var host = await StartAsync();
         var (phone, _, _) = await host.PairAsync();
         await using var _ = phone;
-        await SubscribeAsync(phone);
+        using var browser = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
+        var auth = RandomNumberGenerator.GetBytes(16);
+        await ReceiveTypeAsync(phone, "push.state");
+        await phone.SendAsync(new
+        {
+            v = 1,
+            type = "push.subscribe",
+            endpoint = "https://web.push.apple.com/QGuQ",
+            p256dh = Base64Url.EncodeToString(PushKeys.Uncompressed(browser.ExportParameters(false))),
+            auth = Base64Url.EncodeToString(auth),
+        });
+        await ReceiveTypeAsync(phone, "push.state");
 
         await phone.SendAsync(new { v = 1, type = "push.test" });
         await phone.SendAsync(new { v = 1, type = "push.test" });
@@ -570,6 +533,14 @@ public sealed class SendToPhoneTests : IDisposable
         await Task.Delay(200, TestContext.Current.CancellationToken);
         var request = Assert.Single(_push.Requests);
         Assert.Equal("high", request.Urgency);
+
+        // The very way the real notices go (alpha.8): on the owner's iPhone the test came while they didn't.
+        using var payload = JsonDocument.Parse(PushDecryption.Decrypt(request.Body, browser, auth));
+        Assert.Equal(8030, payload.RootElement.GetProperty("web_push").GetInt32());
+        var words = payload.RootElement.GetProperty("notification");
+        Assert.Equal("Companion", words.GetProperty("title").GetString());
+        Assert.StartsWith("https://companion.test:", words.GetProperty("navigate").GetString(), StringComparison.Ordinal);
+        Assert.StartsWith("companion-test-", words.GetProperty("tag").GetString(), StringComparison.Ordinal);
     }
 
     [Fact]

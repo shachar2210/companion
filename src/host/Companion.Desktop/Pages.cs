@@ -88,7 +88,10 @@ internal sealed class OverviewPage : Page
         var powerStack = Ui.Stack(_powerTitle, _powerDetail, Ui.Row(_powerCancel));
         powerStack.Dock = DockStyle.Top;
         _power.Controls.Add(powerStack);
-        Add(_power, gap: 0);
+        // In a stack of its own, with the space under it the other cards have (docked alone it touched the next card).
+        _power.Dock = DockStyle.None;
+        _power.Margin = new Padding(0, 0, 0, 10);
+        Add(Ui.Stack(_power), gap: 0);
         _powerTick.Tick += (_, _) => RefreshPower(_host);
         Disposed += (_, _) => _powerTick.Dispose();
         Add(_offers, gap: 0);

@@ -277,7 +277,7 @@ public sealed class ConnectionPresenterTests
         var summary = ConnectionPresenter.Summarize(Running(LocalHealth()), Setup(ConnectionMethod.Local), Now);
 
         Assert.Equal((Tone.Good, "The secure connection is working"), (summary.Tone, summary.Headline));
-        Assert.Equal("Local HTTPS (experimental) · companion-k7m2xq.local", summary.MethodLine);
+        Assert.Equal("Local HTTPS (experimental) · companion\u2011k7m2xq.local", summary.MethodLine); // A name that never breaks at its hyphen.
         Assert.Null(summary.Attention);
         Assert.False(summary.OfferRenew);
         Assert.Equal(["Method", "Address", "Certificate", "Valid until", "Fingerprint"], summary.Details.Select(d => d.Label));

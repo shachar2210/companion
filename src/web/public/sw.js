@@ -14,6 +14,9 @@
 // - M2.4: notifications. A push the PC sent (through the browser's push service, encrypted for this device)
 //   always shows a notification (Safari revokes the permission otherwise); its text says what waits, never a
 //   file name. A tap on it opens Companion, which then connects and receives what waits.
+// - alpha.8: the PC's messages are Declarative Web Push ({"web_push": 8030, "notification": {...}}). Where the
+//   browser reads them (iOS and iPadOS 18.4 and later), it shows the notification itself and this worker leaves it
+//   be; elsewhere this worker shows it from the same words. Nothing is closed before a notification shows.
 
 const CACHE = 'companion-shell-v1'
 const SHELL = ['/', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png']
@@ -114,7 +117,10 @@ async function cacheAssetsOf(cache, response, { prune = false } = {}) {
   }
 }
 
-/** The notification a push asks for: its own words when they are plain text, else Companion's. */
+/**
+ * The notification a push asks for: its own words when they are plain text, else Companion's. The PC's messages are
+ * declarative (the words under "notification"); a message of the earlier kind has them at the top.
+ */
 function noticeOf(data) {
   const fallback = { title: 'Companion', body: 'Something from your PC is waiting. Tap to receive it.', tag: 'companion-waiting' }
   let parsed = null
@@ -125,26 +131,40 @@ function noticeOf(data) {
   }
   const text = (value, max) => (typeof value === 'string' && value.length > 0 && value.length <= max ? value : null)
   if (!parsed || typeof parsed !== 'object') return fallback
+  const words = parsed.notification && typeof parsed.notification === 'object' ? parsed.notification : parsed
   return {
-    title: text(parsed.title, 120) ?? fallback.title,
-    body: text(parsed.body, 300) ?? fallback.body,
-    tag: typeof parsed.tag === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(parsed.tag) ? parsed.tag : fallback.tag,
+    title: text(words.title, 120) ?? fallback.title,
+    body: text(words.body, 300) ?? fallback.body,
+    tag: typeof words.tag === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(words.tag) ? words.tag : fallback.tag,
   }
 }
 
+/** A tag's kind and number: companion-waiting-12 is companion-waiting, 12; the earlier companion-waiting counts 0. */
+function partsOf(tag) {
+  const match = /^(companion-[a-z]+)(?:-(\d{1,16}))?$/.exec(tag ?? '')
+  return match ? { kind: match[1], number: Number(match[2] ?? 0) } : null
+}
+
 self.addEventListener('push', (event) => {
+  // Declarative Web Push: the browser read the PC's message and shows its notification itself once this handler is done.
+  // Showing one here instead would put it back on the path that never showed on the owner's iPhone (2026-12-27).
+  if (event.notification) return
   const notice = noticeOf(event.data)
   event.waitUntil(
     (async () => {
-      // A newer notice takes the place of an older one with its tag, and alerts again: the older one is closed first (a
-      // notification that replaces one still showing arrives silently).
-      try {
-        for (const older of await withTimeout(self.registration.getNotifications({ tag: notice.tag }), 1000)) older.close()
-      } catch {
-        // No list of notifications here (or it took too long): the new one replaces the old as the browser does.
-      }
-      // Always a notification: a push that shows nothing makes Safari take the permission back.
+      // Always a notification, and first: a push that shows nothing makes Safari take the permission back.
       await self.registration.showNotification(notice.title, { body: notice.body, tag: notice.tag, icon: '/icon-192.png', data: { url: '/' } })
+      // Then the older ones of its kind go (the newest says it all): only once it shows, and only older ones by their number,
+      // never a newer one that another push showed meanwhile (two pushes close together run side by side).
+      try {
+        const mine = partsOf(notice.tag)
+        for (const other of await withTimeout(self.registration.getNotifications(), 1000)) {
+          const theirs = partsOf(other.tag)
+          if (mine && theirs && theirs.kind === mine.kind && theirs.number < mine.number) other.close()
+        }
+      } catch {
+        // No list of notifications here (or it took too long): they stay side by side, as iOS keeps them anyway.
+      }
     })(),
   )
 })

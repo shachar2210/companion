@@ -396,7 +396,7 @@ internal sealed class SettingsPage : Page
                 }
             };
             var row = Ui.Row(all);
-            row.Margin = new Padding(0, 12, 0, 0);
+            row.Margin = new Padding(0, 6, 0, 0); // With the button's own 6 above it: 12 below the list.
             _networks.Controls.Add(row);
         }
 
@@ -470,7 +470,7 @@ internal sealed class ConnectionPage : Page
         var tag = Ui.Text(method.InUse ? $"{method.Tag} · in use" : method.Tag, Theme.Small, method.Tag == "Experimental" ? Theme.Warning : method.InUse ? Theme.Good : Theme.Muted);
         tag.Margin = new Padding(0, 0, 0, 8);
         List<Control> parts = [title, tag, Ui.Text(method.What)];
-        parts.AddRange(method.Tradeoffs.Select(t => (Control)Ui.Muted($"•  {t}")));
+        parts.AddRange(method.Tradeoffs.Select(t => (Control)Ui.Bullet(t)));
         parts.Add(new DotLabel { Text = method.State, Tone = method.InUse ? Tone.Good : Tone.Neutral, Margin = new Padding(0, 6, 0, 2) });
         parts.Add(Ui.Row([.. method.Actions.Select(a => (Control)Button(a, setup))]));
         var card = Ui.CardOf([.. parts]);

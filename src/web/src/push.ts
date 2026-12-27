@@ -195,8 +195,9 @@ export class PushClient {
   }
 }
 
-/** The tag of the PC's notifications that something waits (the service worker shows them; `companion-waiting` on the PC). */
+/** The kind of the PC's notifications that something waits: `companion-waiting`, or `companion-waiting-<n>` since alpha.8. */
 const WAITING_TAG = 'companion-waiting'
+const isWaiting = (tag: string) => tag === WAITING_TAG || tag.startsWith(`${WAITING_TAG}-`)
 
 /** The browser's own push support: the service worker's PushManager, prepared ahead so a tap subscribes at once. */
 export function browserPushEnvironment(standalone: boolean, userAgent: string, maxTouchPoints: number): PushEnvironment {
@@ -237,7 +238,7 @@ export function browserPushEnvironment(standalone: boolean, userAgent: string, m
       if (!capable) return
       void (async () => {
         const ready = registration ?? (await navigator.serviceWorker.getRegistration())
-        for (const notification of (await ready?.getNotifications({ tag: WAITING_TAG })) ?? []) notification.close()
+        for (const notification of (await ready?.getNotifications()) ?? []) if (isWaiting(notification.tag)) notification.close()
       })().catch(() => undefined)
     },
     now: () => Date.now(),

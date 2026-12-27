@@ -31,6 +31,9 @@ internal static class Layouts
             case Label { AutoSize: true } label when label.Tag as string != "nowrap":
                 label.MaximumSize = new Size(Math.Max(width - label.Margin.Horizontal, 60), 0);
                 return;
+            case ButtonBase choice when IsPlainChoice(choice):
+                FitChoice(choice, Math.Max(width - choice.Margin.Horizontal, 60));
+                return;
             case FlowLayoutPanel { FlowDirection: FlowDirection.LeftToRight } row:
                 row.MaximumSize = new Size(width - row.Margin.Horizontal, 0);
                 foreach (Control child in row.Controls)
@@ -38,6 +41,11 @@ internal static class Layouts
                     if (child is Label)
                     {
                         Reflow(child, width - row.Margin.Horizontal);
+                    }
+                    else if (child is FlatButton button)
+                    {
+                        // A button never wider than its row: a long label wraps instead of being cut off.
+                        button.MaximumSize = new Size(Math.Max(width - row.Margin.Horizontal - button.Margin.Horizontal, 60), 0);
                     }
                 }
 
@@ -55,6 +63,110 @@ internal static class Layouts
             Reflow(child, inner - child.Margin.Horizontal);
         }
     }
+
+    /// <summary>A Windows checkbox or radio button with its own box and text (not a toggle button or one drawn by Companion).</summary>
+    private static bool IsPlainChoice(ButtonBase choice) =>
+        (choice.GetType() == typeof(CheckBox) || choice.GetType() == typeof(RadioButton))
+        && ((choice as CheckBox)?.Appearance ?? ((RadioButton)choice).Appearance) == Appearance.Normal
+        && choice.Tag as string != "nowrap";
+
+    /// <summary>
+    /// A choice on one line when it fits, else wrapped to <paramref name="width"/> with its box beside the first line. Windows
+    /// draws a checkbox's text on one line when it sizes itself, so a long one ran past its card (the owner's window,
+    /// 2026-12-27: "Open them: one in its app, several in their folder, selecte").
+    /// </summary>
+    private static void FitChoice(ButtonBase choice, int width)
+    {
+        var single = choice.GetPreferredSize(Size.Empty);
+        if (single.Width <= width)
+        {
+            if (!choice.AutoSize)
+            {
+                choice.AutoSize = true;
+                SetAlignment(choice, ContentAlignment.MiddleLeft);
+            }
+
+            return;
+        }
+
+        var text = TextRenderer.MeasureText(choice.Text, choice.Font, Size.Empty, TextFormatFlags.NoPadding);
+        var box = single.Width - text.Width; // The box, the gap after it and the control's own padding.
+        var wrapped = TextRenderer.MeasureText(choice.Text, choice.Font, new Size(width - box, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
+        choice.AutoSize = false;
+        SetAlignment(choice, ContentAlignment.TopLeft);
+        choice.Size = new Size(width, wrapped.Height + (single.Height - text.Height));
+    }
+
+    /// <summary>
+    /// <paramref name="text"/> with line breaks inside its words that are wider than <paramref name="width"/> (addresses,
+    /// paths), after a separator (/ \ . - : …) where one fits, else where the line is full. Windows only wraps text at spaces,
+    /// so a long address or path was cut off at the card's edge (the owner's window, 2026-12-27). Spaces still wrap as usual.
+    /// </summary>
+    public static string WrapLongWords(string text, Font font, int width, TextFormatFlags flags = TextFormatFlags.Default)
+    {
+        if (width <= 0 || TextRenderer.MeasureText(text, font, new Size(width, 0), flags | TextFormatFlags.WordBreak).Width <= width)
+        {
+            return text;
+        }
+
+        var words = text.Split(' ');
+        for (var i = 0; i < words.Length; i++)
+        {
+            var word = words[i];
+            if (TextRenderer.MeasureText(word, font, Size.Empty, flags).Width <= width)
+            {
+                continue;
+            }
+
+            var lines = new List<string>();
+            var start = 0;
+            while (start < word.Length)
+            {
+                // The longest piece that fits (at least one character), ending after a separator when one is in it.
+                var end = start + 1;
+                var separator = -1;
+                for (var next = start + 1; next <= word.Length; next++)
+                {
+                    if (TextRenderer.MeasureText(word[start..next], font, Size.Empty, flags).Width > width)
+                    {
+                        break;
+                    }
+
+                    end = next;
+                    if (word[next - 1] is '/' or '\\' or '.' or '-' or ':' or '?' or '&' or '=' or '_' or '@' or '#')
+                    {
+                        separator = next;
+                    }
+                }
+
+                if (end < word.Length && separator > start + ((end - start) / 3))
+                {
+                    end = separator;
+                }
+
+                lines.Add(word[start..end]);
+                start = end;
+            }
+
+            words[i] = string.Join('\n', lines);
+        }
+
+        return string.Join(' ', words);
+    }
+
+    private static void SetAlignment(ButtonBase choice, ContentAlignment alignment)
+    {
+        choice.TextAlign = alignment;
+        switch (choice)
+        {
+            case CheckBox check:
+                check.CheckAlign = alignment;
+                break;
+            case RadioButton radio:
+                radio.CheckAlign = alignment;
+                break;
+        }
+    }
 }
 
 /// <summary>Label / value rows with a status dot ("Network · Home Wi-Fi · phones can connect").</summary>
@@ -63,6 +175,7 @@ internal sealed class InfoTable : Control, IReflow
     private readonly BusyAnimation _busy;
     private IReadOnlyList<OverviewRow> _rows = [];
     private int[] _heights = [];
+    private string[] _values = [];
 
     public InfoTable()
     {
@@ -89,6 +202,15 @@ internal sealed class InfoTable : Control, IReflow
 
     private int LabelWidth => LogicalToDeviceUnits(150);
 
+    /// <summary>The narrowest the values get beside their labels; narrower, each label goes above its value.</summary>
+    private int NarrowestValues => LogicalToDeviceUnits(150);
+
+    private int DotSpace => LogicalToDeviceUnits(ShowDots ? 18 : 6);
+
+    // Laid out by Reflow: the label above the value (a narrow window), where values start, and the values, wrapped.
+    private bool _stacked;
+    private int _valueX;
+
     private int RowPadding => LogicalToDeviceUnits(9);
 
     /// <summary>A status dot before each value (M1.9: details and technical lists have none).</summary>
@@ -110,13 +232,17 @@ internal sealed class InfoTable : Control, IReflow
         Reflow(Width);
     }
 
-    private int ValueX => LabelWidth + LogicalToDeviceUnits(ShowDots ? 18 : 6);
-
     public void Reflow(int width)
     {
         Width = width;
-        var valueWidth = Math.Max(width - ValueX, 80);
-        _heights = [.. _rows.Select(r => TextRenderer.MeasureText(r.Value, ValueFont ?? Font, new Size(valueWidth, 0), TextFormatFlags.WordBreak).Height + (2 * RowPadding))];
+        // The owner's narrow window, 2026-12-27: beside a 150-pixel label column the values had a few words' room and broke
+        // mid-word into the next row. Below NarrowestValues, the label goes above its value, which then has the full width.
+        _stacked = width - LabelWidth - DotSpace < NarrowestValues;
+        _valueX = _stacked ? (ShowDots ? DotSpace : 0) : LabelWidth + DotSpace;
+        var valueWidth = Math.Max(width - _valueX, LogicalToDeviceUnits(60));
+        var labelHeight = _stacked ? TextRenderer.MeasureText("Ag", Theme.Body).Height + LogicalToDeviceUnits(2) : 0;
+        _values = [.. _rows.Select(r => Layouts.WrapLongWords(r.Value, ValueFont ?? Font, valueWidth))];
+        _heights = [.. _values.Select(v => labelHeight + TextRenderer.MeasureText(v, ValueFont ?? Font, new Size(valueWidth, 0), TextFormatFlags.WordBreak).Height + (2 * RowPadding))];
         Height = Math.Max(_heights.Sum(), 1);
         Invalidate();
     }
@@ -127,17 +253,20 @@ internal sealed class InfoTable : Control, IReflow
         g.Clear(BackColor);
         var y = 0;
         var dot = LogicalToDeviceUnits(8);
-        var valueX = ValueX;
+        var valueX = _valueX;
+        var valueWidth = Math.Max(Width - valueX, LogicalToDeviceUnits(60));
+        var labelHeight = _stacked ? TextRenderer.MeasureText("Ag", Theme.Body).Height + LogicalToDeviceUnits(2) : 0;
         using var line = new Pen(Theme.Border);
         for (var i = 0; i < _rows.Count && i < _heights.Length; i++)
         {
             var row = _rows[i];
             var h = _heights[i];
-            TextRenderer.DrawText(g, row.Label, Theme.Body, new Rectangle(0, y + RowPadding, LabelWidth, h), Theme.Muted, TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.EndEllipsis);
+            TextRenderer.DrawText(g, row.Label, Theme.Body, new Rectangle(0, y + RowPadding, _stacked ? Width : LabelWidth, h), Theme.Muted, TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.EndEllipsis);
             var lineHeight = TextRenderer.MeasureText("Ag", Font).Height;
+            var valueTop = y + RowPadding + labelHeight;
             if (ShowDots)
             {
-                var center = new PointF(LabelWidth + (dot / 2f) + 2, y + RowPadding + (lineHeight / 2f));
+                var center = new PointF((_stacked ? 0 : LabelWidth) + (dot / 2f) + 2, valueTop + (lineHeight / 2f));
                 if (_busy.Busy && row.Tone == Tone.Neutral)
                 {
                     Theme.Spinner(g, center, LogicalToDeviceUnits(10), Theme.Accent, _busy.Frame);
@@ -148,7 +277,8 @@ internal sealed class InfoTable : Control, IReflow
                 }
             }
 
-            TextRenderer.DrawText(g, row.Value, ValueFont ?? Font, new Rectangle(valueX, y + RowPadding, Width - valueX, h), Theme.Text, TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak);
+            // The same width the row was measured with, so its text never runs into the next row.
+            TextRenderer.DrawText(g, i < _values.Length ? _values[i] : row.Value, ValueFont ?? Font, new Rectangle(valueX, valueTop, valueWidth, h - RowPadding - labelHeight), Theme.Text, TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak);
             y += h;
             if (i < _rows.Count - 1)
             {
@@ -172,6 +302,7 @@ internal sealed class ActivityList : ListBox
         Font = Theme.Body;
         IntegralHeight = false;
         Dock = DockStyle.Fill;
+        Theme.DarkScrollbars(this);
     }
 
     private int TimeWidth => LogicalToDeviceUnits(70);
@@ -318,11 +449,16 @@ internal sealed class PairingPanel : Panel, IReflow
         Width = width;
         var qrSize = Math.Min(LogicalToDeviceUnits(200), Math.Max(width / 3, LogicalToDeviceUnits(140)));
         _qr.Size = new Size(qrSize, qrSize);
-        var textX = _qr.Visible ? qrSize + LogicalToDeviceUnits(22) : 0;
         _qr.Location = Point.Empty;
-        _codeText.Location = new Point(textX, 0);
+        // Beside the QR code when the words and the whole code fit there, else under it: on a narrow window the code was cut
+        // off after its first four digits (the owner's window, 2026-12-27).
+        var beside = width - qrSize - LogicalToDeviceUnits(22);
+        var under = _qr.Visible && beside < Math.Max(LogicalToDeviceUnits(230), _code.PreferredSize.Width + LogicalToDeviceUnits(8));
+        var textX = _qr.Visible && !under ? qrSize + LogicalToDeviceUnits(22) : 0;
+        var textY = under ? qrSize + LogicalToDeviceUnits(16) : 0;
+        _codeText.Location = new Point(textX, textY);
         Layouts.Reflow(_codeText, width - textX);
-        _codeArea.Height = Math.Max(_qr.Visible ? qrSize : 0, _codeText.PreferredSize.Height) + LogicalToDeviceUnits(4);
+        _codeArea.Height = (under ? textY + _codeText.PreferredSize.Height : Math.Max(_qr.Visible ? qrSize : 0, _codeText.PreferredSize.Height)) + LogicalToDeviceUnits(4);
         Layouts.Reflow(_request, width);
     }
 
@@ -491,6 +627,7 @@ internal abstract class Page : Panel
         _title.Margin = new Padding(0);
         _body.Padding = new Padding(LogicalToDeviceUnits(28), LogicalToDeviceUnits(22), LogicalToDeviceUnits(28), LogicalToDeviceUnits(22));
         Controls.Add(_body);
+        Theme.DarkScrollbars(_body);
         Add(_title, gap: 14);
         _body.Resize += (_, _) => ReflowAll();
     }

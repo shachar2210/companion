@@ -49,36 +49,6 @@ function chunk(t: ReturnType<typeof setup>, id: number, all: Uint8Array<ArrayBuf
 }
 
 describe('receiving from the PC', () => {
-  it('tells the PC when the app goes to the background and comes back, once each, and again in a session begun away', () => {
-    // alpha.8, the owner's iPhone: iOS kept the app running in the background, so the PC sent to it unseen and didn't notify.
-    const t = setup()
-    t.inbox.setAway(true)
-    t.inbox.setAway(true)
-    t.inbox.setAway(false)
-    expect(t.sent).toEqual([
-      { type: 'file.away', away: true },
-      { type: 'file.away', away: false },
-    ])
-
-    t.inbox.setAway(true)
-    t.inbox.sessionEnded()
-    t.sent.length = 0
-    t.inbox.sessionStarted(['files']) // A reconnect while still in the background.
-    expect(t.sent).toEqual([{ type: 'file.away', away: true }])
-  })
-
-  it('says nothing of the background to a PC that sends nothing, nor in a session begun in front', () => {
-    const t = setup([])
-    t.inbox.setAway(true)
-    t.inbox.setAway(false)
-    expect(t.sent).toEqual([])
-
-    const front = setup()
-    front.inbox.sessionEnded()
-    front.inbox.sessionStarted(['files'])
-    expect(front.sent).toEqual([])
-  })
-
   it('takes an offer, acknowledges every whole chunk, and keeps the file whole with its name and type', async () => {
     const t = setup()
     const all = bytesOf(2 * CHUNK + 100)

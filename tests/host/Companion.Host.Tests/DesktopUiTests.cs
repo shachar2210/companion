@@ -787,6 +787,107 @@ public sealed class DesktopUiTests
         });
     }
 
+    /// <summary>
+    /// For reviewing the layout (opt-in, like the snapshots above): every page whole, as tall as it is, at this PC's display
+    /// scaling (Companion.exe is per-monitor aware) and at the window's smallest and usual widths. The owner, 2026-12-27:
+    /// Settings › Advanced's buttons wrapped onto a second row that touched the first. Run alone, so this process's first
+    /// window is made after the scaling is chosen (a later one keeps the process's first choice).
+    /// </summary>
+    [Fact]
+    public void Whole_pages_at_this_PCs_scaling_for_review()
+    {
+        var folder = Environment.GetEnvironmentVariable("COMPANION_UI_SNAPSHOTS");
+        Assert.SkipWhen(string.IsNullOrEmpty(folder), "Set COMPANION_UI_SNAPSHOTS=<folder> to render the window's pages to PNG files.");
+        var whole = Path.Combine(folder!, "whole");
+        Directory.CreateDirectory(whole);
+        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+        OnSta(() =>
+        {
+            var host = HostWithDevices();
+            host.Buttons = SampleButtons();
+            host.InstalledFolder = @"C:\Users\Sam\AppData\Local\Programs\Companion";
+            host.NotifiedDevices = ["iPhone · Home Screen"];
+            host.Status = Running("iPhone · Home Screen");
+            for (var i = 0; i < 14; i++)
+            {
+                host.Log.Add(new ActivityEntry(Now.AddMinutes(i - 30), i % 3 == 0 ? Tone.Warning : Tone.Neutral, $"Send to iPhone: “iPhone · Home Screen” received a photo and a file ({i + 2} KB). Line {i + 1} of the log, long enough to wrap on a narrow window."));
+            }
+
+            using var window = Build(host, render: true);
+            var usual = window.Size;
+            var smallest = window.MinimumSize;
+            void Shoot(string name, Size size) => ShootWindow(window, name, size);
+            void ShootWindow(MainWindow window, string name, Size size)
+            {
+                // As tall as Windows lets a window be, then scrolled down a screenful at a time.
+                window.Size = new Size(size.Width, 1100);
+                window.PerformLayout();
+                Application.DoEvents();
+                var body = Descendants(window).OfType<Panel>().First(p => p.AutoScroll && p.Visible && p.Parent is Page { Visible: true });
+                var part = 1;
+                for (var top = 0; ; top += body.ClientSize.Height - 40, part++)
+                {
+                    body.AutoScrollPosition = new Point(0, top);
+                    window.PerformLayout();
+                    Application.DoEvents();
+                    using var bitmap = new Bitmap(window.Width, window.Height);
+                    window.DrawToBitmap(bitmap, new Rectangle(Point.Empty, window.Size));
+                    bitmap.Save(Path.Combine(whole, $"{name}-{size.Width}-{part}.png"), ImageFormat.Png);
+                    if (top + body.ClientSize.Height >= body.DisplayRectangle.Height || part == 6)
+                    {
+                        break;
+                    }
+                }
+
+                body.AutoScrollPosition = Point.Empty;
+            }
+
+            foreach (var size in new[] { smallest, usual })
+            {
+                foreach (var page in Enum.GetValues<PageKind>())
+                {
+                    window.Navigate(page);
+                    Shoot($"{(int)page + 1}-{page}".ToLowerInvariant(), size);
+                }
+
+                window.Navigate(PageKind.Settings);
+                foreach (var label in new[] { "Show details", "Manage allowed networks", "Show technical details" })
+                {
+                    if (Descendants(window).OfType<FlatButton>().Any(b => b.Text == label))
+                    {
+                        Click(window, label);
+                    }
+                }
+
+                Shoot("4z-settings-opened", size);
+                host.CanInstall = true;
+                host.OfferList.Add(new DesktopOffer(OfferKind.Install, "Install Companion on this PC",
+                    "It runs from a downloaded folder now. Installed, it has a Start menu entry, shows in Settings › Apps (to uninstall), and updates in one place. Settings and pairings stay. The Companion 0.1.0-alpha.4 you unzipped in Programs › Companion goes to the Recycle Bin.", "Install"));
+                host.PowerPending = new Companion.Host.PowerPending(Companion.Core.Power.PowerAction.Shutdown, DateTimeOffset.UtcNow.AddSeconds(27));
+                window.Navigate(PageKind.Settings);
+                window.Navigate(PageKind.Overview);
+                Shoot("1z-overview-offers", size);
+                host.OfferList.Clear();
+                host.PowerPending = null;
+                host.CanInstall = false;
+            }
+
+            // The first run's setup, every step, as a new user meets it.
+            var setupHost = new FakeDesktopHost { Install = InstallState.Fresh, Status = Running() with { TrustedDevices = 0 } };
+            using var setup = Build(setupHost, render: true);
+            foreach (var size in new[] { smallest, usual })
+            {
+                foreach (var step in Enum.GetValues<SetupStep>())
+                {
+                    setup.ShowSetup(step);
+                    ShootWindow(setup, $"setup-{(int)step + 1}-{step}".ToLowerInvariant(), size);
+                }
+            }
+
+            File.WriteAllText(Path.Combine(whole, "scale.txt"), $"{window.DeviceDpi} dpi; usual {usual}, smallest {smallest}");
+        });
+    }
+
     internal static IReadOnlyList<ButtonDefinition> SampleButtons() =>
     [
         new("b1Xk2pQ7", "Spotify", Companion.Core.Buttons.ButtonKind.App, ButtonsProtocol.Colors.Green, Path: @"C:\Program Files\Spotify\Spotify.exe", Icon: "music"),

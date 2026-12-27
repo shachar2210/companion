@@ -195,12 +195,14 @@ The owner, 2026-12-27, with the alpha.8 candidate (first look):
 - **Screen off:** the iPhone's touchpad couldn't bring the screen back. Windows' log showed why (see *Power* in the design):
   fixed the same day with the black screen on modern standby and a single request elsewhere. With the owner's permission,
   the black screen was checked on their laptop: it covered the whole screen, stayed without input, and was gone 0.1 s after
-  a one-pixel nudge. To try again from the iPhone.
+  a one-pixel nudge. The owner's second look the same day: it works from the iPhone.
 - **Install:** `Programs\Companion` held a Companion 0.1.0-alpha.4 the owner had unzipped there in November, and Install
   could only say the folder wasn't a Companion installation. Now a folder holding nothing but unzipped Companion releases
   is moved aside whole (not at all while one runs from it) and sent to the Recycle Bin, and the Install card says so first;
-  anything else there is still never touched, with words that say what to do. To try again.
-- **Notifications** (from alpha.7): see `docs/send-to-iphone.md`.
+  anything else there is still never touched, with words that say what to do. The owner's second look: installed.
+- **Notifications** (from alpha.7): see `docs/send-to-iphone.md` (changed again after the second look; to try again).
+- **The PC window** (second look): Settings › Advanced's buttons touched when they wrapped; fixed with the rest of a layout
+  review of every page (`docs/release-notes.md`).
 
 ## What to try (the owner)
 

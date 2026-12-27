@@ -9,8 +9,9 @@ import swSource from '../public/sw.js?raw'
 function load() {
   const listeners = new Map<string, (event: unknown) => void>()
   const shown: { title: string; options: Record<string, unknown> }[] = []
-  // What the notification centre shows: a newer notice with the same tag only alerts when the older one was closed first.
+  // What the notification centre shows, and the order things happened in (a notice shows before any is closed).
   const showing: { tag: string; closed: boolean; close: () => void }[] = []
+  const log: string[] = []
   const options = { listNotifications: true }
   const opened: string[] = []
   const focused: string[] = []
@@ -21,13 +22,21 @@ function load() {
     registration: {
       showNotification: (title: string, notice: Record<string, unknown>) => {
         shown.push({ title, options: notice })
-        const entry = { tag: String(notice.tag), closed: false, close: () => (entry.closed = true) }
+        log.push(`show ${String(notice.tag)}`)
+        const entry = {
+          tag: String(notice.tag),
+          closed: false,
+          close: () => {
+            entry.closed = true
+            log.push(`close ${entry.tag}`)
+          },
+        }
         showing.push(entry)
         return Promise.resolve()
       },
-      getNotifications: (filter: { tag: string }) => {
+      getNotifications: (filter?: { tag?: string }) => {
         if (!options.listNotifications) return Promise.reject(new TypeError('not supported'))
-        return Promise.resolve(showing.filter((n) => !n.closed && n.tag === filter.tag))
+        return Promise.resolve(showing.filter((n) => !n.closed && (filter?.tag === undefined || n.tag === filter.tag)))
       },
     },
     clients: {
@@ -48,16 +57,32 @@ function load() {
     listeners.get(type)!({ ...event, waitUntil: (promise: Promise<unknown>) => (pending = promise) })
     await pending
   }
-  return { fire, shown, showing, options, opened, focused, windows }
+  return { fire, shown, showing, log, options, opened, focused, windows }
 }
 
 const data = (value: unknown) => ({ json: () => (typeof value === 'string' ? JSON.parse(value) : value) })
 
 describe('the service worker shows what the PC says', () => {
-  it('shows the PC\'s plain words, tagged so a newer one replaces it', async () => {
+  // alpha.8: what the PC sends, a Declarative Web Push message.
+  const declarative = (title: string, body: string, tag: string) => ({ web_push: 8030, notification: { title, body, navigate: 'https://companion.example/', tag } })
+
+  it('leaves a declarative message to the browser, which shows it itself (iOS 18.4 and later)', async () => {
+    // The owner's iPhone, 2026-12-27: the PC's notices that something waited never showed, though Apple took them.
     const sw = load()
-    await sw.fire('push', { data: data({ title: 'From DESKTOP-1', body: '2 photos are waiting. Tap to receive them.', tag: 'companion-waiting' }) })
-    expect(sw.shown).toEqual([{ title: 'From DESKTOP-1', options: { body: '2 photos are waiting. Tap to receive them.', tag: 'companion-waiting', icon: '/icon-192.png', data: { url: '/' } } }])
+    const message = declarative('From DESKTOP-1', 'A photo is waiting. Tap to receive it.', 'companion-waiting-7')
+    await sw.fire('push', { data: data(message), notification: { title: 'From DESKTOP-1' } })
+    expect(sw.shown).toEqual([])
+    expect(sw.log).toEqual([])
+  })
+
+  it('shows the PC\'s plain words where the browser doesn\'t read declarative messages, and the earlier kind too', async () => {
+    const sw = load()
+    await sw.fire('push', { data: data(declarative('From DESKTOP-1', '2 photos are waiting. Tap to receive them.', 'companion-waiting-12')) })
+    await sw.fire('push', { data: data({ title: 'From DESKTOP-1', body: 'A video is waiting. Tap to receive it.', tag: 'companion-waiting' }) })
+    expect(sw.shown).toEqual([
+      { title: 'From DESKTOP-1', options: { body: '2 photos are waiting. Tap to receive them.', tag: 'companion-waiting-12', icon: '/icon-192.png', data: { url: '/' } } },
+      { title: 'From DESKTOP-1', options: { body: 'A video is waiting. Tap to receive it.', tag: 'companion-waiting', icon: '/icon-192.png', data: { url: '/' } } },
+    ])
   })
 
   it('always shows something, even for a push it can\'t read', async () => {
@@ -65,7 +90,8 @@ describe('the service worker shows what the PC says', () => {
     await sw.fire('push', { data: data('{not json') })
     await sw.fire('push', { data: null })
     await sw.fire('push', { data: data({ title: 'x'.repeat(500), body: 42, tag: '<script>' }) })
-    expect(sw.shown).toHaveLength(3)
+    await sw.fire('push', { data: data({ web_push: 8030, notification: 'not an object' }) })
+    expect(sw.shown).toHaveLength(4)
     for (const notice of sw.shown) {
       expect(notice.title.length).toBeLessThanOrEqual(120)
       expect(notice.options.tag).toBe('companion-waiting')
@@ -73,15 +99,29 @@ describe('the service worker shows what the PC says', () => {
     }
   })
 
-  it('a newer notice closes the older one with its tag first, so it alerts again; other tags stay', async () => {
+  it('shows a newer notice first, then lets go of the older ones of its kind; other kinds stay', async () => {
     const sw = load()
-    await sw.fire('push', { data: data({ title: 'Companion', body: 'Notifications work.', tag: 'companion-test' }) })
-    await sw.fire('push', { data: data({ title: 'From PC', body: 'A photo is waiting. Tap to receive it.', tag: 'companion-waiting' }) })
-    await sw.fire('push', { data: data({ title: 'From PC', body: '2 photos are waiting. Tap to receive them.', tag: 'companion-waiting' }) })
-    expect(sw.shown).toHaveLength(3)
+    await sw.fire('push', { data: data(declarative('Companion', 'Notifications work.', 'companion-test-1')) })
+    await sw.fire('push', { data: data(declarative('From PC', 'A photo is waiting. Tap to receive it.', 'companion-waiting-3')) })
+    await sw.fire('push', { data: data(declarative('From PC', '2 photos are waiting. Tap to receive them.', 'companion-waiting-4')) })
     expect(sw.showing.map((n) => [n.tag, n.closed])).toEqual([
-      ['companion-test', false],
-      ['companion-waiting', true],
+      ['companion-test-1', false],
+      ['companion-waiting-3', true],
+      ['companion-waiting-4', false],
+    ])
+    // Never closed before the new one shows.
+    expect(sw.log).toEqual(['show companion-test-1', 'show companion-waiting-3', 'show companion-waiting-4', 'close companion-waiting-3'])
+  })
+
+  it('never lets an older notice close a newer one (two pushes close together, or out of order)', async () => {
+    // Seen in Chrome by the browser check: the older push's tidying closed the newer notice, and neither was left.
+    const sw = load()
+    await sw.fire('push', { data: data(declarative('From PC', '2 photos are waiting. Tap to receive them.', 'companion-waiting-9')) })
+    await sw.fire('push', { data: data(declarative('From PC', 'A photo is waiting. Tap to receive it.', 'companion-waiting-8')) })
+    await sw.fire('push', { data: data({ title: 'From PC', body: 'A photo is waiting. Tap to receive it.', tag: 'companion-waiting' }) })
+    expect(sw.showing.map((n) => [n.tag, n.closed])).toEqual([
+      ['companion-waiting-9', false],
+      ['companion-waiting-8', false],
       ['companion-waiting', false],
     ])
   })

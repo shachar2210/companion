@@ -137,8 +137,6 @@ export class FileInbox {
   /** Items the owner dismissed: offered again, they are declined. */
   private readonly dismissed = new Set<number>()
   private chunk: Chunk | null = null
-  /** The app is in the background: the PC hears so, and notifies the owner of what it sends instead of sending it. */
-  private away = false
 
   constructor(port: InboxPort, env: InboxEnvironment = browserEnvironment) {
     this.port = port
@@ -154,18 +152,6 @@ export class FileInbox {
 
   sessionStarted(features: readonly string[]): void {
     this.update({ available: features.includes('files') })
-    // A session starts not away: one that began in the background (a reconnect) says so at once.
-    if (this.snapshot.available && this.away) this.port.send({ type: 'file.away', away: true })
-  }
-
-  /**
-   * The app went to the background or came back (alpha.8). iOS may keep a backgrounded app running for a while, so the PC
-   * would go on sending to it unseen; told, it holds what the owner sends and notifies the phone instead.
-   */
-  setAway(away: boolean): void {
-    if (away === this.away) return
-    this.away = away
-    if (this.snapshot.available) this.port.send({ type: 'file.away', away })
   }
 
   /** The session ended: a chunk half here is dropped; whole chunks stay, and the PC offers the rest again next time. */

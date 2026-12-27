@@ -102,25 +102,30 @@ last chunk                                    ──▶   a File in memory: thum
    after the phone's session ended or stopped answering (30 s) with items still waiting, if no session of the phone is
    taking them and the owner's switch is on, the PC notifies every subscribed, trusted device. Items it already announced
    aren't announced again (also after a restart of the host). The first version checked only once, after an item was
-   added: a photo sent while the iPhone was on its way to the background brought nothing (the owner, 2026-12-22).
-   **A phone in the background** (alpha.8) says so: `file.away {away: true}` when its page is hidden, `false` when it is
-   in front again (and `true` right after `session.ready` for a session begun in the background). iOS keeps a
-   backgrounded web app running for a while, so its session stayed and the PC sent the photo to it unseen, and no
-   notification came (the owner, 2026-12-27, with alpha.8's first build: videos to the PC went on in the background too).
-   While away, the session takes nothing new (the item already on its way goes on), the 3-second check runs, and the
-   phone is notified as if no session were there; back, what waits is offered.
-6. The phone's service worker shows every push as a notification (Safari takes the permission back from a page whose
-   pushes show nothing), with the PC's words only when they are plain text, and a tap focuses Companion or opens it. A
-   newer notification closes the older one with its tag first, so it alerts again (one that only replaces another
-   arrives silently); Companion, once connected and taking files, closes the waiting one.
+   added: a photo sent while the iPhone was on its way to the background brought nothing (the owner, 2026-12-22). The
+   page itself lets go of its connection as soon as it is hidden (`main.tsx`: `suspend`), so a phone in the background
+   is never sent anything.
+6. **What goes (alpha.8): a Declarative Web Push message**, `{"web_push": 8030, "notification": {title, body, navigate,
+   tag}}`: "navigate" is Companion's own address (`https://name:port/`), and the tag is the notification's own
+   (`companion-waiting-<the newest item's number>`, `companion-test-<time>`). On iOS and iPadOS 18.4 and later the system
+   reads it and shows the notification itself, and a tap opens Companion; the service worker leaves it be. Elsewhere the
+   service worker shows it from the same words (Safari takes the permission back from a page whose pushes show nothing),
+   with the PC's words only when they are plain text, and a tap focuses Companion or opens it. It shows the new
+   notification first, then closes the older ones of its kind, and only older ones (by their number): two pushes close
+   together never close each other. Companion, once connected and taking files, closes the waiting ones.
+   The first version tagged every waiting notice `companion-waiting` and, in the service worker, closed the one with
+   that tag before showing the new one. On the owner's iPhone (2026-12-27) the test notifications always showed, even with
+   Companion swiped away, but no waiting one ever did, though Activity said "was notified" (Apple took it). iOS doesn't
+   honor tags (WebKit bug 258922; closing by code misbehaves there too), so nothing relies on them any more, and the test
+   notification now goes exactly the way the real ones do.
 
 The VAPID token is a JWT (ES256) naming the push service as its audience, expiring 12 hours ahead (Apple: at most a
 day), with the subject `mailto:companion@example.com`: a self-hosted PC has no contact address of its own, and Companion
 never sends the owner's e-mail address to a push service. A token is reused until less than an hour of it is left
 (Apple: no more often than hourly). Requests carry `TTL: 43200`, `Urgency: high` (Apple: "To attempt to deliver the
 notification immediately, specify high"; a lower urgency lets it wait for the phone's power considerations), and
-`Topic: companion-waiting`, so a newer notification replaces an undelivered one. A `404` or `410` answer forgets that subscription; other refusals go to
-Activity with their status and Apple's reason code.
+no `Topic` (since alpha.8: every notification is its own, so there is nothing to collapse). A `404` or `410` answer
+forgets that subscription; other refusals go to Activity with their status and Apple's reason code.
 
 ### Where things are kept
 
@@ -161,9 +166,14 @@ With the alpha.7 candidate, in the Home Screen app:
   To check again on the iPhone.
 - With Companion open there is no notification, by design: the photo shows at once.
 
-2026-12-27, alpha.8's first build: still no notification with Companion in another app, though the photo was in Transfer
-once the owner went back. Cause: iOS kept the app running in the background, so the PC saw it connected and sent the photo
-to it. Fixed the same day (`file.away`, step 5). To check again.
+2026-12-27, with alpha.8: still no notification with Companion in the background or swiped away, though the photo was in
+Transfer once the owner went back; the test notification came every time, also with Companion swiped away within its 5
+seconds. Activity on the PC said "was notified" each time, so the PC sent it and Apple took it: what differed was only how
+the phone showed it (step 6). Changed the same day: Declarative Web Push, a notification's own tag, nothing closed before
+it shows, no Topic, and the test sent the very same way. Checked here with the real page, the real host and Chrome (the
+browser check delivers a declarative message to the service worker through DevTools: it shows); to check again on the
+iPhone. (A first guess that day, that iOS kept the app running in the background, was wrong: the page disconnects when
+hidden. The message added for it, `file.away`, was taken out again.)
 
 ## What is not verified yet (the owner's iPhone)
 

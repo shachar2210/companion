@@ -12,10 +12,14 @@ namespace Companion.Host;
 /// <summary>One Web Push request (M2.4): the endpoint, the VAPID authorization, and the encrypted body.</summary>
 /// <param name="Ttl">How long the push service may keep it, in seconds, when the phone is unreachable.</param>
 /// <param name="Urgency"><c>normal</c> or <c>high</c>.</param>
-/// <param name="Topic">Notifications with the same topic replace each other while undelivered (at most 32 base64url characters).</param>
-public sealed record PushRequest(string Endpoint, string Authorization, int Ttl, string Urgency, string? Topic, byte[] Body)
+/// <remarks>
+/// No <c>Topic</c> since alpha.8: every notification is its own (see <see cref="PushNotice.Tag"/>), so there is nothing for
+/// the push service to collapse. On the owner's iPhone (2026-12-27) the tests showed and the notices that something waits
+/// never did, though Apple took both: this takes away one of the ways they differed.
+/// </remarks>
+public sealed record PushRequest(string Endpoint, string Authorization, int Ttl, string Urgency, byte[] Body)
 {
-    public override string ToString() => $"PushRequest {{ Endpoint = ***, Ttl = {Ttl}, Urgency = {Urgency}, Topic = {Topic}, Body = {Body.Length} bytes }}";
+    public override string ToString() => $"PushRequest {{ Endpoint = ***, Ttl = {Ttl}, Urgency = {Urgency}, Body = {Body.Length} bytes }}";
 }
 
 /// <summary>What the push service answered: the HTTP status (0: it couldn't be reached) and its reason code, if it gave one.</summary>
@@ -62,11 +66,6 @@ public sealed partial class HttpPushTransport(HttpClient http) : IPushTransport
         message.Headers.TryAddWithoutValidation("Authorization", request.Authorization);
         message.Headers.TryAddWithoutValidation("TTL", request.Ttl.ToString(System.Globalization.CultureInfo.InvariantCulture));
         message.Headers.TryAddWithoutValidation("Urgency", request.Urgency);
-        if (request.Topic is { } topic)
-        {
-            message.Headers.TryAddWithoutValidation("Topic", topic);
-        }
-
         try
         {
             using var response = await http.SendAsync(message, cancellationToken);
@@ -125,7 +124,10 @@ internal sealed class DryRunPushTransport(Action<string> info) : IPushTransport
 }
 
 /// <summary>What a notification says (M2.4): words for the lock screen, never a file name.</summary>
-/// <param name="Tag">The phone shows one notification per tag: a newer one replaces it.</param>
+/// <param name="Tag">
+/// Its own for every notification, its kind first (<c>companion-waiting-12</c>, <c>companion-test-…</c>): iOS doesn't let a
+/// newer notification replace one with the same tag, and closing one by code misbehaves there, so nothing relies on either.
+/// </param>
 public sealed record PushNotice(string Title, string Body, string Tag, bool Urgent = false);
 
 /// <summary>How a notification went, for Activity: the device's name, never its endpoint or keys.</summary>
@@ -163,10 +165,15 @@ public sealed class PushService : IDisposable
     private readonly TimeProvider _time;
     private readonly VapidIdentity _identity;
     private readonly Dictionary<string, long> _lastTest = new(StringComparer.Ordinal);
+    private readonly Func<Uri>? _home;
     private List<PushSubscription> _subscriptions;
 
-    public PushService(IPushStore store, IPushTransport transport, DeviceRegistry devices, TimeProvider? time = null)
+    /// <param name="home">
+    /// Companion's own address (the page the phone opened, <c>https://name:port/</c>): a notification opens it when tapped.
+    /// </param>
+    public PushService(IPushStore store, IPushTransport transport, DeviceRegistry devices, TimeProvider? time = null, Func<Uri>? home = null)
     {
+        _home = home;
         _store = store;
         _transport = transport;
         _devices = devices;
@@ -300,7 +307,9 @@ public sealed class PushService : IDisposable
         _ = Task.Run(async () =>
         {
             await Task.Delay(delay, _time);
-            await NotifyAsync(new PushNotice("Companion", "Notifications work. Your PC will tell you here when it sends you something.", "companion-test", Urgent: true), deviceId);
+            // Sent exactly as the real ones are (alpha.8): the owner's test proved the way while the real notices didn't arrive.
+            var tag = $"companion-test-{_time.GetUtcNow().ToUnixTimeMilliseconds()}";
+            await NotifyAsync(new PushNotice("Companion", "Notifications work. Your PC will tell you here when it sends you something.", tag, Urgent: true), deviceId);
         });
         return true;
     }
@@ -323,7 +332,12 @@ public sealed class PushService : IDisposable
             targets = [.. _subscriptions.Where(s => onlyDevice is null || s.DeviceId == onlyDevice)];
         }
 
-        var payload = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new PushPayload(notice.Title, notice.Body, notice.Tag), PushPayloadJson.Default.PushPayload));
+        // Declarative Web Push (iOS and iPadOS 18.4 and later): the message describes its own notification, and the phone shows
+        // it by itself, whatever its service worker does; elsewhere the service worker shows it from these same words.
+        var home = _home?.Invoke() is { Scheme: "https" } uri ? uri.GetLeftPart(UriPartial.Authority) + "/" : null;
+        var payload = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(
+            new PushPayload(PushPayload.DeclarativeMarker, new PushPayloadNotice(notice.Title, notice.Body, home, notice.Tag)),
+            PushPayloadJson.Default.PushPayload));
         var delivered = 0;
         foreach (var target in targets)
         {
@@ -332,7 +346,7 @@ public sealed class PushService : IDisposable
             try
             {
                 var body = WebPushEncryption.Encrypt(payload, Base64Url.DecodeFromChars(target.P256dh), Base64Url.DecodeFromChars(target.Auth));
-                var request = new PushRequest(target.Endpoint, _identity.Authorization(target.Endpoint, _time.GetUtcNow()), Ttl, notice.Urgent ? "high" : "normal", Topic(notice.Tag), body);
+                var request = new PushRequest(target.Endpoint, _identity.Authorization(target.Endpoint, _time.GetUtcNow()), Ttl, notice.Urgent ? "high" : "normal", body);
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
                 answer = await _transport.SendAsync(request, timeout.Token);
             }
@@ -360,13 +374,6 @@ public sealed class PushService : IDisposable
         return delivered;
     }
 
-    /// <summary>A topic from a tag: base64url characters only, at most 32 (Apple's limit).</summary>
-    private static string? Topic(string tag)
-    {
-        var clean = new string([.. tag.Where(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_').Take(32)]);
-        return clean.Length == 0 ? null : clean;
-    }
-
     /// <summary>Writes the identity and subscriptions (under <see cref="_gate"/>, or from the constructor). A failure keeps them in memory.</summary>
     private void Save()
     {
@@ -387,7 +394,23 @@ public sealed class PushService : IDisposable
 
     public void Dispose() => _identity.Dispose();
 
-    internal sealed record PushPayload(string Title, string Body, string Tag);
+    /// <summary>
+    /// A Declarative Web Push message: <c>{"web_push": 8030, "notification": {title, body, navigate, tag}}</c>. "navigate" is
+    /// the page a tap opens (left out when unknown: then only the service worker shows it).
+    /// </summary>
+    internal sealed record PushPayload(
+        [property: System.Text.Json.Serialization.JsonPropertyName("web_push")] int WebPush,
+        PushPayloadNotice Notification)
+    {
+        /// <summary>The value that makes a push message declarative (an homage to RFC 8030).</summary>
+        public const int DeclarativeMarker = 8030;
+    }
+
+    internal sealed record PushPayloadNotice(
+        string Title,
+        string Body,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Navigate,
+        string Tag);
 }
 
 [System.Text.Json.Serialization.JsonSourceGenerationOptions(PropertyNamingPolicy = System.Text.Json.Serialization.JsonKnownNamingPolicy.CamelCase)]

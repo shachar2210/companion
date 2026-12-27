@@ -99,7 +99,7 @@ public sealed class CompanionServer : IAsyncDisposable
 
         if (options.PushStore is { } pushStore && options.PushTransport is { } pushTransport)
         {
-            Push = new PushService(pushStore, pushTransport, Devices, time);
+            Push = new PushService(pushStore, pushTransport, Devices, time, () => BaseUri);
         }
 
         if (options.Outbox is { } outbox)

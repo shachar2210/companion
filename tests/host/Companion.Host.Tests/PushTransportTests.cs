@@ -12,7 +12,7 @@ namespace Companion.Host.Tests;
 public sealed class PushTransportTests
 {
     private static PushRequest Request(string endpoint) =>
-        new(endpoint, "vapid t=a.b.c, k=key", 43200, "normal", "companion-waiting", [1, 2, 3, 4]);
+        new(endpoint, "vapid t=a.b.c, k=key", 43200, "normal", [1, 2, 3, 4]);
 
     [Fact]
     public async Task It_posts_the_encrypted_body_with_the_web_push_headers()
@@ -29,7 +29,7 @@ public sealed class PushTransportTests
         Assert.Contains("Authorization: vapid t=a.b.c, k=key\r\n", request.Head, StringComparison.Ordinal);
         Assert.Contains("TTL: 43200\r\n", request.Head, StringComparison.Ordinal);
         Assert.Contains("Urgency: normal\r\n", request.Head, StringComparison.Ordinal);
-        Assert.Contains("Topic: companion-waiting\r\n", request.Head, StringComparison.Ordinal);
+        Assert.DoesNotContain("Topic:", request.Head, StringComparison.Ordinal); // alpha.8: every notification is its own.
         Assert.Contains("Content-Encoding: aes128gcm\r\n", request.Head, StringComparison.Ordinal);
         Assert.Contains("Content-Type: application/octet-stream\r\n", request.Head, StringComparison.Ordinal);
         Assert.Equal([1, 2, 3, 4], request.Body);
