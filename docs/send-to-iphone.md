@@ -103,6 +103,12 @@ last chunk                                    ──▶   a File in memory: thum
    taking them and the owner's switch is on, the PC notifies every subscribed, trusted device. Items it already announced
    aren't announced again (also after a restart of the host). The first version checked only once, after an item was
    added: a photo sent while the iPhone was on its way to the background brought nothing (the owner, 2026-12-22).
+   **A phone in the background** (alpha.8) says so: `file.away {away: true}` when its page is hidden, `false` when it is
+   in front again (and `true` right after `session.ready` for a session begun in the background). iOS keeps a
+   backgrounded web app running for a while, so its session stayed and the PC sent the photo to it unseen, and no
+   notification came (the owner, 2026-12-27, with alpha.8's first build: videos to the PC went on in the background too).
+   While away, the session takes nothing new (the item already on its way goes on), the 3-second check runs, and the
+   phone is notified as if no session were there; back, what waits is offered.
 6. The phone's service worker shows every push as a notification (Safari takes the permission back from a page whose
    pushes show nothing), with the PC's words only when they are plain text, and a tap focuses Companion or opens it. A
    newer notification closes the older one with its tag first, so it alerts again (one that only replaces another
@@ -154,6 +160,10 @@ With the alpha.7 candidate, in the Home Screen app:
   the PC checks again once the iPhone's connection ends or stops answering; urgent delivery; each notification alerts).
   To check again on the iPhone.
 - With Companion open there is no notification, by design: the photo shows at once.
+
+2026-12-27, alpha.8's first build: still no notification with Companion in another app, though the photo was in Transfer
+once the owner went back. Cause: iOS kept the app running in the background, so the PC saw it connected and sent the photo
+to it. Fixed the same day (`file.away`, step 5). To check again.
 
 ## What is not verified yet (the owner's iPhone)
 

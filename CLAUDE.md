@@ -378,7 +378,7 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
     memory only and never sends their names.
 - Send to iPhone (M2.4, `docs/send-to-iphone.md`): the PC offers files to the phone; the phone never asks for one.
   - **Who:** the `files` feature is granted like `keyboard`, only by hosts with an `Outbox`; items go only to the session
-    in control. There is no client message that names a file or path: `file.accept`, `file.decline` and `file.ack` only.
+    in control. There is no client message that names a file or path: `file.accept`, `file.decline`, `file.ack` and `file.away` only.
   - **The outbox** (`Outbox`) holds paths in memory for the app's lifetime only (50 waiting, 256 MiB each, 24 h); a file is
     read when it goes (`RandomAccess`, shared read), and `changed`/`unreadable` stop it. Chunks (`file.data` + ≤ 8 binary
     parts) go under the connection's binary sequence lock, at most `FileProtocol.MaxInFlight` (4) unacknowledged; an
@@ -401,7 +401,8 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
     `mailto:companion@example.com`: never the owner's e-mail address. Only when items wait, no session of that phone takes
     files, and the owner's switch (`desktop.json` `send.notify`) is on; 3 s after the last item was added, and again 3 s
     after a session ended or stalled with items still waiting (`SendService.ScheduleNotify`: the owner's 2026-12-22 report,
-    a photo sent as the app went to the background brought nothing). Announced items are remembered by the `Outbox`.
+    a photo sent as the app went to the background brought nothing), or said `file.away` (alpha.8: iOS keeps a hidden app
+    running, so the PC sent to it unseen; while away a session takes nothing new). Announced items are remembered by the `Outbox`.
     `Urgency: high` (Apple may hold `normal` for the phone's power considerations).
   - **Tests:** `FakePushTransport` (decrypts what it gets) and loopback stand-ins; the dry run uses
     `DryRunPushTransport`. No test or check reaches a real push service, and the browser check never subscribes.
@@ -430,7 +431,10 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
     latest volume only. Artwork once per session (`media.art`), re-encoded ≤ 300 px. Titles never reach a log.
   - **Tests:** `FakeMediaSource` and `DryRunMedia`. The opt-in `RealMediaTests` (`COMPANION_MEDIA_TESTS=1`) only reads and
     prints yes or no; never play, pause, skip, seek or change the volume of the owner's PC from a test.
-- Power (M2.5): `Win32PowerControl`: lock, screen off (`SC_MONITORPOWER` posted), sleep only with S1–S3 else hibernate when
+- Power (M2.5): `Win32PowerControl`: lock, screen off (with modern standby and the user's desktop in front a black screen,
+  `BlackScreen`, gone at the first input; else `SC_MONITORPOWER` sent once to a hidden window of Companion's own, never
+  `HWND_BROADCAST`: late copies turned the screen off again, and real display-off on modern standby means standby, where
+  Windows pauses Companion; the owner's laptop, 2026-12-27), sleep only with S1–S3 else hibernate when
   on (`GetPwrCapabilities`; the dev PC has modern standby: hibernate), restart/shutdown through `InitiateShutdown` with a
   30 s grace (never forced) and `AbortSystemShutdown`; only Companion's own countdown is cancelled. The owner's switch
   (`desktop.json` `power`, on when absent); the phone asks before sleep, hibernate, restart and shut down; the Overview
@@ -439,7 +443,8 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   timer sends nothing; the Screen Wake Lock while open. iOS web apps can't vibrate: warnings are colors.
 - Installing (M2.5, `AppInstall.cs`): per user in `%LOCALAPPDATA%\Programs\Companion` with a marker file, a Start menu
   shortcut and an HKCU Apps entry; never administrator. Only the owner's click installs; an older install is replaced whole
-  (`.new`, swap) and only with the marker; uninstall deletes only a marked folder (and the data folder only when ticked
+  (`.new`, swap) and only with the marker; a folder of nothing but hand-unzipped releases is moved aside whole and sent to
+  the Recycle Bin (the card says so first), anything else is never touched; uninstall deletes only a marked folder (and the data folder only when ticked
   and it has `desktop.json`). Start with Windows and Send to follow the installed copy only as part of the owner's install or
   update. A second launch's `LaunchNote` (path, version) only offers an update; `--uninstall` makes the running copy
   quit. Test copies (`Overrides`) never offer or do any of it. Tests use temporary folders and their own registry key.

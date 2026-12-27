@@ -963,6 +963,24 @@ try {
       if (output.includes('Holiday 2026') || output.includes('CANARY-send') || output.includes(sendDir)) throw new Error('a file name, path or content appeared in the host output')
       pass('what the PC sends opens Transfer › From PC by itself and arrives whole with its name; Save hands the photo to the share sheet and the text file to a download; the host output names nothing')
 
+      // alpha.8: the app in the background (iOS keeps it running there): the PC holds what it sends, and notifies instead.
+      const before = await evaluate("document.querySelectorAll('.inbox-row').length")
+      const setHidden = (hidden) => evaluate(`(() => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => '${hidden ? 'hidden' : 'visible'}' })
+        document.dispatchEvent(new Event('visibilitychange'))
+      })()`)
+      await setHidden(true)
+      await sleep(300)
+      const awayMark = host.output().length
+      host.press('s')
+      // The PC knows the app is away: the items wait for it (and its owner would be notified), rather than going now.
+      await host.waitFor((o) => o.slice(awayMark).includes('2 items wait for your iPhone: open Companion on it to receive them.'), 'the console saying the two files wait for the iPhone')
+      await sleep(2500)
+      if ((await evaluate("document.querySelectorAll('.inbox-row').length")) !== before) throw new Error('nothing may arrive while the app is in the background')
+      await setHidden(false)
+      await until(`document.querySelectorAll('.inbox-row[data-status="received"]').length === ${before + 2}`, 'what waited arriving once the app is in front again', 20000)
+      pass('with the app in the background nothing arrives (the PC holds it to notify instead); back in front, it comes')
+
       // Notifications, in Settings: offered by the PC; turning them on is the owner's tap (not played here: it would ask a real push service).
       await clickInSheet('Done')
       await openSettings()

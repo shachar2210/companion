@@ -370,7 +370,7 @@ internal sealed partial class ScreenPreviewSession(ScreenPreviewService service,
                 error = await SendPictureAsync(request.Id, result, image, token);
                 if (error is null)
                 {
-                    Remember(new SentPicture(request.Id, result.Display, result.Area, capturedAt, result.Windows));
+                    Remember(new SentPicture(request.Id, result.Display, result.Area, capturedAt, result.Windows), token);
                 }
             }
         }
@@ -517,11 +517,16 @@ internal sealed partial class ScreenPreviewSession(ScreenPreviewService service,
         };
     }
 
-    private void Remember(SentPicture picture)
+    /// <summary>
+    /// A picture the phone now has may be pointed at, unless its capture was stopped meanwhile: closing, the switch and the
+    /// session's end cancel it under this same lock, so a picture sent just before the preview closed and reopened never
+    /// counts in the reopened one (seen under load in a test, 2026-12-27).
+    /// </summary>
+    private void Remember(SentPicture picture, CancellationToken capture)
     {
         lock (_gate)
         {
-            if (!_open || _ended || !service.Access.Enabled)
+            if (capture.IsCancellationRequested || !_open || _ended || !service.Access.Enabled)
             {
                 return;
             }

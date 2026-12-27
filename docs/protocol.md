@@ -28,7 +28,7 @@ then make both sides pass.
   | screen | Screen Preview's requests (M2.1, M2.2) | 20 | 8 | session closed (`4008`) |
   | live | `live.ack` (M2.2) | 90 | 60 | session closed (`4008`) |
   | photo | `photo.offer`, `photo.cancel`, `photo.end` (M2.3); a photo's binary parts draw nothing | 64 | 32 | session closed (`4008`) |
-  | file | `file.accept`, `file.decline`, `file.ack` (M2.4) | 256 | 256 | session closed (`4008`) |
+  | file | `file.accept`, `file.decline`, `file.ack` (M2.4), `file.away` (alpha.8) | 256 | 256 | session closed (`4008`) |
 
   M2.4's `push.subscribe`, `push.unsubscribe` and `push.test` draw from **control** (at most a few per session).
 
@@ -88,6 +88,7 @@ Input is accepted only after `session.ready`. Pings are allowed in any state aft
 | `file.accept` | M2.4: `id` (the PC's item), `from`: bytes this phone already holds of it (0 for all) | file; needs `files` |
 | `file.decline` | M2.4: `id`, `error`: `too_large`, `no_room`, `dismissed` or `failed` | file; needs `files` |
 | `file.ack` | M2.4: `id`, `offset`: bytes this phone now holds (one per whole chunk) | file; needs `files` |
+| `file.away` | alpha.8: `away`, true or false: the app went to the background or is in front again; while away the PC offers nothing new and notifies instead | file; needs `files` |
 | `push.subscribe` | M2.4: `endpoint` (an https URL, ≤ 1024 characters), `p256dh` (a P-256 point, base64url), `auth` (16 bytes, base64url): this device's Web Push subscription | control (≤ 2 KB); needs `notifications` |
 | `push.unsubscribe` | M2.4: forget this device's subscription | control; needs `notifications` |
 | `push.test` | M2.4: one notification in a few seconds (at most every 30 s) | control; needs `notifications` |

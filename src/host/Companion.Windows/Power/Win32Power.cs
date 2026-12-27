@@ -4,7 +4,8 @@ using Companion.Core.Power;
 namespace Companion.Windows.Power;
 
 /// <summary>
-/// The PC's power (M2.5): lock (<c>LockWorkStation</c>), turn off the display (<c>SC_MONITORPOWER</c>), sleep or hibernate
+/// The PC's power (M2.5): lock (<c>LockWorkStation</c>), turn off the display (<c>SC_MONITORPOWER</c>, or on a PC with modern
+/// standby a black screen: <see cref="BlackScreen"/>), sleep or hibernate
 /// (<c>SetSuspendState</c>), and restart or shut down through Windows' own countdown (<c>InitiateShutdown</c> with a grace
 /// period, stopped by <c>AbortSystemShutdown</c>). Never forced: apps with unsaved work may still ask. Sleep is offered only
 /// where Windows can sleep on request (S1 to S3); a PC with modern standby only offers hibernate when it is on. Tests never
@@ -56,10 +57,15 @@ public sealed unsafe class Win32PowerControl : IPowerControl
             case PowerAction.Lock:
                 return LockWorkStation() ? PowerOutcome.Done : PowerOutcome.Failed;
             case PowerAction.ScreenOff:
-                // Every top-level window's default handler turns the display off; posting never waits on a hung app.
-                return PostMessage(0xFFFF /* HWND_BROADCAST */, 0x0112 /* WM_SYSCOMMAND */, 0xF170 /* SC_MONITORPOWER */, 2)
-                    ? PowerOutcome.Done
-                    : PowerOutcome.Failed;
+                // With modern standby a display turned off for real puts the PC into standby within seconds, where Windows
+                // pauses Companion and the phone can't wake it (the owner's laptop, 2026-12-27): black instead. A locked PC
+                // shows the lock screen above any window, and the phone's input can't reach it anyway: off for real there.
+                if (Capabilities().ModernStandby && Screen.Win32ScreenCapture.InputDesktopIsDefault())
+                {
+                    return BlackScreen.Show() ? PowerOutcome.Done : PowerOutcome.Failed;
+                }
+
+                return MonitorOff() ? PowerOutcome.Done : PowerOutcome.Failed;
             case PowerAction.Sleep or PowerAction.Hibernate:
                 if (!EnableShutdownPrivilege())
                 {
@@ -98,6 +104,31 @@ public sealed unsafe class Win32PowerControl : IPowerControl
         return AbortSystemShutdown(null) ? PowerOutcome.Done
             : Marshal.GetLastPInvokeError() == ErrorNoShutdownInProgress ? PowerOutcome.NotPending
             : PowerOutcome.Failed;
+    }
+
+    /// <summary>
+    /// Turns the displays off with one request, to a hidden window of Companion's own. Broadcast (HWND_BROADCAST), it queued a
+    /// copy for every window on the PC, and apps that handled theirs late turned the screen off again each time the phone's
+    /// touchpad woke it: eleven times in eleven seconds on the owner's laptop.
+    /// </summary>
+    private static bool MonitorOff()
+    {
+        var window = CreateWindowEx(0x80 /* WS_EX_TOOLWINDOW */, "STATIC", "Companion", 0x80000000 /* WS_POPUP */, 0, 0, 0, 0, 0, 0, 0, 0);
+        if (window == 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            // The window is this thread's: the default handler runs right here and turns the displays off.
+            SendMessage(window, 0x0112 /* WM_SYSCOMMAND */, 0xF170 /* SC_MONITORPOWER */, 2);
+            return true;
+        }
+        finally
+        {
+            DestroyWindow(window);
+        }
     }
 
     /// <summary>Restarting, shutting down and sleeping need SeShutdownPrivilege enabled in this process's token.</summary>
@@ -141,8 +172,14 @@ public sealed unsafe class Win32PowerControl : IPowerControl
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool LockWorkStation();
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool PostMessage(nint window, uint message, nint wParam, nint lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "CreateWindowExW", SetLastError = true)]
+    private static extern nint CreateWindowEx(uint exStyle, string className, string windowName, uint style, int x, int y, int width, int height, nint parent, nint menu, nint instance, nint parameter);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "SendMessageW")]
+    private static extern nint SendMessage(nint window, uint message, nint wParam, nint lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool DestroyWindow(nint window);
 
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern uint InitiateShutdown(string? machine, string message, uint gracePeriod, uint flags, uint reason);

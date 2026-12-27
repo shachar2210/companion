@@ -242,7 +242,7 @@ public sealed class Win32ScreenCapture : IScreenCapture
     /// Whether the desktop that receives input is the user's own ("Default"). A locked PC, the sign-in screen and UAC's
     /// secure desktop are "Winlogon" (or can't even be opened): Screen Preview shows nothing then.
     /// </summary>
-    private static bool InputDesktopIsDefault()
+    internal static bool InputDesktopIsDefault()
     {
         var desktop = OpenInputDesktop(0, false, DesktopReadObjects);
         if (desktop == 0)

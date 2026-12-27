@@ -220,13 +220,24 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
             else if (InstallOffered && !_dismissed.Contains(OfferKind.Install))
             {
                 offers.Add(new(OfferKind.Install, "Install Companion on this PC",
-                    "It runs from a downloaded folder now. Installed, it has a Start menu entry, shows in Settings › Apps (to uninstall), and updates in one place. Settings and pairings stay.",
+                    "It runs from a downloaded folder now. Installed, it has a Start menu entry, shows in Settings › Apps (to uninstall), and updates in one place. Settings and pairings stay."
+                        + UnzippedNote(InstallFolder),
                     "Install"));
             }
 
             return offers;
         }
     }
+
+    /// <summary>What the install folder holds, read once (the Overview asks often) and again after an install attempt.</summary>
+    private (InstallFolderKind Kind, string? Version) InstallFolder => _installFolder ??= _installer.Existing();
+
+    private (InstallFolderKind Kind, string? Version)? _installFolder;
+
+    /// <summary>The Install card says first that a Companion the owner unzipped in Programs › Companion goes to the Recycle Bin.</summary>
+    internal static string UnzippedNote((InstallFolderKind Kind, string? Version) existing) => existing.Kind == InstallFolderKind.Unzipped
+        ? $" The {(existing.Version is { } version ? $"Companion {version}" : "older Companion")} you unzipped in Programs › Companion goes to the Recycle Bin."
+        : string.Empty;
 
     public void DismissOffer(DesktopOffer offer)
     {
@@ -257,6 +268,7 @@ internal sealed class TrayApplication : ApplicationContext, IDesktopHost
     /// <summary>Installs this copy, moves Start with Windows and Send to over, and starts the installed one in its place.</summary>
     private string? InstallNow()
     {
+        _installFolder = null;
         if (_installer.Install(AppContext.BaseDirectory, Version) is { } problem)
         {
             Log(Tone.Warning, $"Install: {problem}");

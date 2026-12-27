@@ -14,6 +14,7 @@ public sealed class InstallTests : IDisposable
     private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("companion-install-test-");
     private readonly string _key = $@"Software\Companion-Tests\Uninstall\{Guid.NewGuid():N}";
     private readonly List<string> _shortcuts = [];
+    private readonly List<string> _recycled = [];
 
     public void Dispose()
     {
@@ -27,14 +28,46 @@ public sealed class InstallTests : IDisposable
         Directory.CreateDirectory(Path.Combine(source, "wwwroot"));
         File.WriteAllText(Path.Combine(source, "Companion.exe"), version);
         File.WriteAllText(Path.Combine(source, "wwwroot", "index.html"), "<!doctype html>");
+        File.WriteAllText(Path.Combine(source, "wwwroot", "sw.js"), "// service worker");
         var paths = new InstallPaths(Path.Combine(_root.FullName, "Programs"), Path.Combine(_root.FullName, "Start Menu"), _key);
-        return (new AppInstaller(paths, (path, exe, args, description) =>
+        return (new AppInstaller(
+            paths,
+            (path, exe, args, description) =>
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path, exe);
+                _shortcuts.Add(path);
+                return true;
+            },
+            folder =>
+            {
+                // The tests' Recycle Bin: a folder of their own, never the real one.
+                var bin = Path.Combine(_root.FullName, "Recycle Bin", Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(Path.GetDirectoryName(bin)!);
+                Directory.Move(folder, bin);
+                _recycled.Add(bin);
+                return true;
+            }), source);
+    }
+
+    /// <summary>A release ZIP the owner unzipped into the install folder by hand, as on their PC (alpha.4, November).</summary>
+    private string UnzipByHand(AppInstaller installer, string version, bool wholeFolder = false)
+    {
+        var (_, release) = Setup(version);
+        var target = wholeFolder ? installer.Paths.Folder : Path.Combine(installer.Paths.Folder, Path.GetFileName(release));
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        CopyFolder(release, target);
+        return target;
+    }
+
+    private static void CopyFolder(string from, string to)
+    {
+        foreach (var file in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories))
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, exe);
-            _shortcuts.Add(path);
-            return true;
-        }), source);
+            var destination = Path.Combine(to, Path.GetRelativePath(from, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            File.Copy(file, destination);
+        }
     }
 
     [Fact]
@@ -82,10 +115,79 @@ public sealed class InstallTests : IDisposable
         Directory.CreateDirectory(installer.Paths.Folder);
         File.WriteAllText(Path.Combine(installer.Paths.Folder, "someone-elses.txt"), "keep me");
 
-        Assert.Contains("isn't a Companion installation", installer.Install(source, "0.1.0-alpha.8"), StringComparison.Ordinal);
+        Assert.Equal(InstallFolderKind.Other, installer.Existing().Kind);
+        Assert.Contains("aren't Companion's", installer.Install(source, "0.1.0-alpha.8"), StringComparison.Ordinal);
 
         Assert.Equal("keep me", File.ReadAllText(Path.Combine(installer.Paths.Folder, "someone-elses.txt")));
         Assert.False(Directory.Exists(installer.Paths.Folder + ".new"));
+        Assert.Empty(_recycled);
+    }
+
+    [Fact]
+    public void A_Companion_the_owner_unzipped_there_by_hand_goes_to_the_Recycle_Bin_and_Companion_installs()
+    {
+        // The owner's PC, 2026-12-27: Programs\Companion held Companion-0.1.0-alpha.4-win-x64, unzipped there in November,
+        // and Install could only say it wasn't a Companion installation.
+        var (installer, source) = Setup();
+        var old = UnzipByHand(installer, "0.1.0-alpha.4");
+        Assert.Equal((InstallFolderKind.Unzipped, "0.1.0-alpha.4"), installer.Existing());
+        Assert.Equal(" The Companion 0.1.0-alpha.4 you unzipped in Programs › Companion goes to the Recycle Bin.", TrayApplication.UnzippedNote(installer.Existing()));
+
+        Assert.Null(installer.Install(source, "0.1.0-alpha.8"));
+
+        Assert.Equal("0.1.0-alpha.8", File.ReadAllText(installer.Paths.Executable));
+        Assert.True(File.Exists(installer.Paths.Marker));
+        Assert.False(Directory.Exists(Path.Combine(installer.Paths.Folder, Path.GetFileName(old))));
+        var bin = Assert.Single(_recycled);
+        Assert.Equal("0.1.0-alpha.4", File.ReadAllText(Path.Combine(bin, Path.GetFileName(old), "Companion.exe"))); // Whole, and recoverable.
+        Assert.False(Directory.Exists(installer.Paths.Folder + ".unzipped"));
+        Assert.Equal(InstallFolderKind.Installed, installer.Existing().Kind);
+    }
+
+    [Fact]
+    public void A_release_unzipped_straight_into_the_folder_counts_too_and_the_note_names_none_without_a_version()
+    {
+        var (installer, source) = Setup();
+        UnzipByHand(installer, "0.1.0-alpha.5", wholeFolder: true);
+        Assert.Equal(InstallFolderKind.Unzipped, installer.Existing().Kind);
+        Assert.Equal(" The older Companion you unzipped in Programs › Companion goes to the Recycle Bin.", TrayApplication.UnzippedNote((InstallFolderKind.Unzipped, null)));
+        Assert.Equal(string.Empty, TrayApplication.UnzippedNote((InstallFolderKind.Other, null)));
+
+        Assert.Null(installer.Install(source, "0.1.0-alpha.8"));
+        Assert.Equal("0.1.0-alpha.8", File.ReadAllText(installer.Paths.Executable));
+        Assert.Single(_recycled);
+    }
+
+    [Fact]
+    public void An_unzipped_Companion_beside_other_files_or_still_running_is_left_alone()
+    {
+        var (installer, source) = Setup();
+        var old = UnzipByHand(installer, "0.1.0-alpha.4");
+        File.WriteAllText(Path.Combine(installer.Paths.Folder, "notes.txt"), "mine");
+        Assert.Equal(InstallFolderKind.Other, installer.Existing().Kind);
+        Assert.Contains("aren't Companion's", installer.Install(source, "0.1.0-alpha.8"), StringComparison.Ordinal);
+        File.Delete(Path.Combine(installer.Paths.Folder, "notes.txt"));
+
+        using (new FileStream(Path.Combine(old, "Companion.exe"), FileMode.Open, FileAccess.Read, FileShare.Read)) // Running.
+        {
+            Assert.Contains("is still running", installer.Install(source, "0.1.0-alpha.8"), StringComparison.Ordinal);
+        }
+
+        Assert.True(File.Exists(Path.Combine(old, "Companion.exe")));
+        Assert.False(Directory.Exists(installer.Paths.Folder + ".new"));
+        Assert.False(Directory.Exists(installer.Paths.Folder + ".unzipped"));
+        Assert.Empty(_recycled);
+    }
+
+    [Fact]
+    public void A_Companion_running_from_inside_the_install_folder_asks_to_be_moved_first()
+    {
+        var (installer, _) = Setup();
+        var inside = UnzipByHand(installer, "0.1.0-alpha.8");
+
+        Assert.Contains("runs from inside", installer.Install(inside, "0.1.0-alpha.8"), StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(inside, "Companion.exe")));
+        Assert.Empty(_recycled);
     }
 
     [Fact]

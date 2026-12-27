@@ -451,6 +451,62 @@ public sealed class SendToPhoneTests : IDisposable
     }
 
     [Fact]
+    public async Task A_phone_whose_app_went_to_the_background_is_notified_instead_and_gets_it_once_back()
+    {
+        // The owner's iPhone, 2026-12-27: iOS kept Companion running in the background, so its session stayed and the PC sent
+        // the photo to it unseen: no notification. Now the app says it's away, and the PC holds what waits and notifies it.
+        await using var host = await StartAsync();
+        host.Server.Send!.NotifyAfter = TimeSpan.FromMilliseconds(50);
+        var (phone, _, _) = await host.PairAsync();
+        await using var _ = phone;
+        await SubscribeAsync(phone);
+
+        await phone.SendAsync(new { v = 1, type = "file.away", away = true });
+        await phone.PingAsync(1);
+        await ReceiveTypeAsync(phone, "pong"); // The PC has read it.
+        _outbox.Add([File("a.jpg", new byte[1000])]);
+        await Eventually.TrueAsync(() => _push.Requests.Count == 1, "the phone hears what waits");
+        Assert.Equal(("high", "companion-waiting"), (_push.Requests.Single().Urgency, _push.Requests.Single().Topic));
+        Assert.Equal(OutboxState.Waiting, Assert.Single(_outbox.Items).State);
+
+        // Nothing was offered while it was away: the next message is the answer to a ping, not an offer.
+        await phone.PingAsync(2);
+        var (next, _) = await phone.ReceiveAnyAsync();
+        Assert.Equal("pong", next?.GetProperty("type").GetString());
+
+        // The owner tapped the notification: the app is in front, and what waits comes.
+        await phone.SendAsync(new { v = 1, type = "file.away", away = false });
+        var id = (await ReceiveTypeAsync(phone, "file.offer")).GetProperty("id").GetInt32();
+        await phone.SendAsync(new { v = 1, type = "file.accept", id, from = 0 });
+        await ReceiveAllAsync(phone, id, 1000, from: 0);
+        await Eventually.TrueAsync(() => _outbox.Items[0].State == OutboxState.Delivered, "the item is delivered");
+        Assert.Single(_push.Requests);
+    }
+
+    [Fact]
+    public async Task An_item_on_its_way_goes_on_when_the_app_goes_away_and_what_waits_after_it_is_announced()
+    {
+        await using var host = await StartAsync();
+        host.Server.Send!.NotifyAfter = TimeSpan.FromMilliseconds(50);
+        var (phone, _, _) = await host.PairAsync();
+        await using var _ = phone;
+        await SubscribeAsync(phone);
+        _outbox.Add([File("a.jpg", new byte[1000]), File("b.jpg", new byte[1000])]);
+        var id = (await ReceiveTypeAsync(phone, "file.offer")).GetProperty("id").GetInt32();
+        await phone.SendAsync(new { v = 1, type = "file.away", away = true });
+        await phone.SendAsync(new { v = 1, type = "file.accept", id, from = 0 });
+        await ReceiveAllAsync(phone, id, 1000, from: 0);
+        await Eventually.TrueAsync(() => _outbox.Items.Count(i => i.State == OutboxState.Delivered) == 1, "the first is delivered");
+
+        // The second waits, and the phone hears of it; nothing more is offered while away.
+        await Eventually.TrueAsync(() => _push.Requests.Count == 1, "the phone hears what waits");
+        Assert.Single(_outbox.Items, i => i.State == OutboxState.Waiting);
+        await phone.PingAsync(1);
+        var (next, _) = await phone.ReceiveAnyAsync();
+        Assert.Equal("pong", next?.GetProperty("type").GetString());
+    }
+
+    [Fact]
     public async Task A_phone_back_within_the_delay_hears_nothing_and_gets_it()
     {
         // A short drop (the Wi-Fi, a quick look at another app): the phone is back before the check, and takes it.

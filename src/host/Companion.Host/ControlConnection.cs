@@ -385,7 +385,7 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel, IPhoto
             case (Phase.Active, PhotoEndMessage end):
                 await _photos!.OnEndAsync(end); // Returns at once: the photos are shown on a worker, then done is sent.
                 break;
-            case (Phase.Active, FileAcceptMessage or FileDeclineMessage or FileAckMessage) when _send is null:
+            case (Phase.Active, FileAcceptMessage or FileDeclineMessage or FileAckMessage or FileAwayMessage) when _send is null:
                 // Never granted without an outbox; a backstop only.
                 RequestClose(CloseCodes.FeatureUnavailable, "this feature is not available on this connection");
                 return;
@@ -397,6 +397,9 @@ public sealed class ControlConnection : ITransferChannel, IScreenChannel, IPhoto
                 break;
             case (Phase.Active, FileAckMessage ack):
                 await _send!.OnAckAsync(ack);
+                break;
+            case (Phase.Active, FileAwayMessage away):
+                _send!.SetAway(away.Away);
                 break;
             case (Phase.Active, PushSubscribeMessage or PushUnsubscribeMessage or PushTestMessage) when _push is null:
                 // Never granted without a way to push; a backstop only.

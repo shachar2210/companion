@@ -43,6 +43,20 @@ checklist: [buttons.md](buttons.md); the milestone: [M2.5 report](reports/m2.5-r
 - Actions on the iPhone: Quick, Buttons, Media, PC, Shortcuts, Keys, F1–F12 (the row scrolls when it doesn't fit).
 - The PC window's dialogs (confirmations, notices) have their margins again: their text touched the left and top edges.
 
+### Fixed after the owner's first look (2026-12-27)
+
+- **Screen off couldn't be undone from the iPhone.** The request went to every window on the PC, and apps that handled
+  their copy late turned the screen off again each time the touchpad woke it. And on a PC with modern standby (most new
+  laptops), a screen turned off for real puts the PC into standby within seconds, where Windows pauses Companion. Now such a
+  PC gets a black screen over every display instead, gone at the first touchpad move or key; other PCs turn the display
+  off with a single request.
+- **No notification with Companion in another app** (also in alpha.7). iOS keeps the app running in the background for a
+  while, so the PC still saw it and sent the photo to it unseen. Now the iPhone tells the PC when Companion goes to the
+  background, and the PC notifies it instead; tapping the notification brings what waits.
+- **Install refused a folder holding a Companion you unzipped there yourself.** Such a folder (nothing but unzipped
+  Companion releases) now goes to the Recycle Bin, and the Install card says so first. Anything else there is still left
+  alone, with words that say what to do.
+
 ### Security
 
 - All three need the same as the keyboard: HTTPS, a device paired over HTTPS, an allowed network.
@@ -58,6 +72,9 @@ checklist: [buttons.md](buttons.md); the milestone: [M2.5 report](reports/m2.5-r
 - Everything new, on the owner's iPhone and PC: the checklist is in [buttons.md](buttons.md#what-to-try-the-owner). On
   this PC, read only, Windows' media session and volume were read without trouble, and hibernate is offered rather than
   sleep (modern standby).
+- The three fixes above, from the iPhone: the black screen was checked on the owner's laptop by a script (it covered
+  everything and went at the first input), but not yet woken from the iPhone; the background notification and the
+  install over an unzipped copy are checked by tests only.
 
 ## 0.1.0-alpha.7: Videos, Send to iPhone and notifications (published 2026-12-22 from `a109b4f`)
 

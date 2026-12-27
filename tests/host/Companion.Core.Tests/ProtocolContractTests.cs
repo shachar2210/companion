@@ -213,7 +213,7 @@ public sealed class ProtocolContractTests
             Assert.Equal(Feature.Photos, MessagePolicy.For(parsed).Feature);
             Assert.Equal(MessageBudget.Photo, MessagePolicy.For(parsed).Budget);
         }
-        else if (parsed is FileAcceptMessage or FileDeclineMessage or FileAckMessage)
+        else if (parsed is FileAcceptMessage or FileDeclineMessage or FileAckMessage or FileAwayMessage)
         {
             // M2.4: the phone's answers to what the PC sends need the files feature and draw from their own budget.
             Assert.Equal(Feature.Files, MessagePolicy.For(parsed).Feature);
@@ -727,6 +727,9 @@ public sealed class ProtocolContractTests
             case FileAckMessage fileAck:
                 Assert.Equal(expected.GetProperty("id").GetInt32(), fileAck.Id);
                 Assert.Equal(expected.GetProperty("offset").GetInt64(), fileAck.Offset);
+                break;
+            case FileAwayMessage away:
+                Assert.Equal(expected.GetProperty("away").GetBoolean(), away.Away);
                 break;
             case PushSubscribeMessage subscribe:
                 Assert.Equal(expected.GetProperty("endpoint").GetString(), subscribe.Endpoint);

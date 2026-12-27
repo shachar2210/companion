@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.Net.Http;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using System.Text.Json;
 using System.Windows.Forms;
 using Companion.Windows.Shell;
@@ -115,7 +117,10 @@ internal sealed record InstallPaths(string ProgramsRoot, string StartMenuFolder,
 /// entry in Windows' Settings › Apps whose Uninstall runs <c>Companion.exe --uninstall</c>. Settings, pairings and
 /// certificates live in <c>%LOCALAPPDATA%\Companion</c> and stay. Only the owner's click does any of it.
 /// </summary>
-internal sealed class AppInstaller(InstallPaths paths, Func<string, string, string, string, bool>? writeShortcut = null)
+internal sealed partial class AppInstaller(
+    InstallPaths paths,
+    Func<string, string, string, string, bool>? writeShortcut = null,
+    Func<string, bool>? recycle = null)
 {
     /// <summary>The installation for this Windows user.</summary>
     public static AppInstaller ForUser { get; } = new(InstallPaths.ForUser);
@@ -141,9 +146,77 @@ internal sealed class AppInstaller(InstallPaths paths, Func<string, string, stri
     }
 
     /// <summary>
+    /// What the install folder holds now, without its marker: nothing, Companion's installation, a Companion the owner unzipped
+    /// there by hand (one release folder or several, nothing else; the owner's PC, 2026-12-27: 0.1.0-alpha.4, from November),
+    /// or something else, which is never touched.
+    /// </summary>
+    public (InstallFolderKind Kind, string? Version) Existing()
+    {
+        try
+        {
+            if (!Directory.Exists(Paths.Folder))
+            {
+                return (InstallFolderKind.None, null);
+            }
+
+            if (File.Exists(Paths.Marker))
+            {
+                return (InstallFolderKind.Installed, InstalledVersion());
+            }
+
+            if (IsRelease(Paths.Folder))
+            {
+                return (InstallFolderKind.Unzipped, ReleaseVersion(Paths.Folder));
+            }
+
+            var entries = Directory.EnumerateFileSystemEntries(Paths.Folder).ToList();
+            if (entries.Count > 0 && entries.All(e => Directory.Exists(e) && IsRelease(e)))
+            {
+                var versions = entries.Select(ReleaseVersion).OfType<string>().Order(Comparer<string>.Create(VersionOrder.Compare)).ToList();
+                return (InstallFolderKind.Unzipped, versions.Count > 0 ? versions[^1] : null);
+            }
+
+            return (InstallFolderKind.Other, null);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return (InstallFolderKind.Other, null);
+        }
+    }
+
+    /// <summary>A folder of Companion's release ZIP: its program and its web app, with the service worker.</summary>
+    private static bool IsRelease(string folder) =>
+        File.Exists(Path.Combine(folder, "Companion.exe"))
+        && File.Exists(Path.Combine(folder, "wwwroot", "index.html"))
+        && File.Exists(Path.Combine(folder, "wwwroot", "sw.js"));
+
+    /// <summary>The version a release folder's name gives (Companion-0.1.0-alpha.4-win-x64), else its program's.</summary>
+    private static string? ReleaseVersion(string folder)
+    {
+        if (ReleaseFolderName().Match(Path.GetFileName(Path.TrimEndingDirectorySeparator(folder))) is { Success: true } match)
+        {
+            return match.Groups[1].Value;
+        }
+
+        try
+        {
+            var info = FileVersionInfo.GetVersionInfo(Path.Combine(folder, "Companion.exe"));
+            return info.ProductName == "Companion" ? info.ProductVersion?.Split('+')[0] : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    [GeneratedRegex(@"^Companion-([0-9][0-9A-Za-z.\-]*)-win-x64$")]
+    private static partial Regex ReleaseFolderName();
+
+    /// <summary>
     /// Copies <paramref name="sourceFolder"/> (the folder Companion.exe runs from) into the install folder, then adds the Start
     /// menu entry and the Settings › Apps entry. An older installation is replaced only once the new one is complete; one that
-    /// is running can't be replaced (it says so). Returns why it couldn't, in the owner's words, or null.
+    /// is running can't be replaced (it says so). A Companion the owner unzipped there by hand goes to the Recycle Bin (the
+    /// Install card says so first); anything else there is left alone. Returns why it couldn't, in the owner's words, or null.
     /// </summary>
     public string? Install(string sourceFolder, string version)
     {
@@ -153,10 +226,18 @@ internal sealed class AppInstaller(InstallPaths paths, Func<string, string, stri
             return "Companion.exe isn't in the folder it runs from.";
         }
 
-        if (string.Equals(sourceFolder, Path.TrimEndingDirectorySeparator(Paths.Folder), StringComparison.OrdinalIgnoreCase))
+        var folder = Path.TrimEndingDirectorySeparator(Paths.Folder);
+        if (string.Equals(sourceFolder, folder, StringComparison.OrdinalIgnoreCase))
         {
             return null; // Already the installed copy.
         }
+
+        if (sourceFolder.StartsWith(folder + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        {
+            return $"This Companion runs from inside {Paths.Folder}, where it would install itself. Move its folder somewhere else (Documents, for example), start it from there, then install.";
+        }
+
+        var unzipped = Paths.Folder + ".unzipped";
 
         var staged = Paths.Folder + ".new";
         var old = Paths.Folder + ".old";
@@ -167,12 +248,26 @@ internal sealed class AppInstaller(InstallPaths paths, Func<string, string, stri
             RemoveOurs(old);
             Copy(sourceFolder, staged);
             File.WriteAllText(Path.Combine(staged, InstallPaths.MarkerName), $"Companion {version}, installed {DateTimeOffset.UtcNow:O}");
+            if (Directory.Exists(Paths.Folder) && Existing().Kind == InstallFolderKind.Unzipped)
+            {
+                // Moved aside first, whole or not at all (a copy running from it keeps it where it is), then recycled.
+                try
+                {
+                    Directory.Move(Paths.Folder, unzipped);
+                }
+                catch (IOException)
+                {
+                    Directory.Delete(staged, recursive: true);
+                    return $"A Companion you unzipped in {Paths.Folder} is still running. Quit it (in the notification area), then try again.";
+                }
+            }
+
             if (Directory.Exists(Paths.Folder))
             {
                 if (!File.Exists(Paths.Marker))
                 {
                     Directory.Delete(staged, recursive: true);
-                    return $"{Paths.Folder} exists but isn't a Companion installation, so Companion left it alone.";
+                    return $"{Paths.Folder} already holds files that aren't Companion's, so Companion won't install over them. Move or rename that folder, then try again.";
                 }
 
                 try
@@ -188,6 +283,11 @@ internal sealed class AppInstaller(InstallPaths paths, Func<string, string, stri
 
             Directory.Move(staged, Paths.Folder);
             RemoveOurs(old);
+            if (Directory.Exists(unzipped))
+            {
+                // To the Recycle Bin, where the owner can still get it back; if Windows won't, it stays beside the installation.
+                _ = (recycle ?? RecycleBin.Send)(unzipped);
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -319,6 +419,49 @@ internal sealed class AppInstaller(InstallPaths paths, Func<string, string, stri
             return 0;
         }
     }
+}
+
+/// <summary>What the install folder holds (<see cref="AppInstaller.Existing"/>).</summary>
+internal enum InstallFolderKind
+{
+    None,
+    Installed,
+    Unzipped,
+    Other,
+}
+
+/// <summary>Moving a folder to the Recycle Bin (<c>SHFileOperation</c> with undo), without dialogs but Windows' own warning.</summary>
+internal static class RecycleBin
+{
+    public static bool Send(string folder)
+    {
+        var operation = new FileOperation
+        {
+            Function = 3, // FO_DELETE
+            From = Path.GetFullPath(folder) + "\0\0",
+            // FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING: to the bin, and should
+            // it not fit there, Windows asks before deleting it for good.
+            Flags = 0x40 | 0x10 | 0x4 | 0x400 | 0x4000,
+        };
+        return SHFileOperation(ref operation) == 0 && !operation.Aborted && !Directory.Exists(folder);
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct FileOperation
+    {
+        public nint Window;
+        public uint Function;
+        public string From;
+        public string? To;
+        public ushort Flags;
+        [MarshalAs(UnmanagedType.Bool)]
+        public bool Aborted;
+        public nint NameMappings;
+        public string? ProgressTitle;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "SHFileOperationW")]
+    private static extern int SHFileOperation(ref FileOperation operation);
 }
 
 /// <summary>A newer version on GitHub, and its release page.</summary>

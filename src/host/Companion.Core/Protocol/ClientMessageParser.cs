@@ -232,6 +232,7 @@ public static class ClientMessageParser
                 "file.accept" => new FileAcceptMessage(fields.Integer("id", 1, int.MaxValue), fields.Long("from", 0, FileProtocol.MaxFileBytes)),
                 "file.decline" => new FileDeclineMessage(fields.Integer("id", 1, int.MaxValue), fields.Choice("error", DeclineErrors)),
                 "file.ack" => new FileAckMessage(fields.Integer("id", 1, int.MaxValue), fields.Long("offset", 0, FileProtocol.MaxFileBytes)),
+                "file.away" => new FileAwayMessage(fields.Boolean("away")),
                 "push.subscribe" => new PushSubscribeMessage(fields.PushEndpoint("endpoint"), fields.PushKey("p256dh"), fields.PushAuth("auth")),
                 "push.unsubscribe" => new PushUnsubscribeMessage(),
                 "push.test" => new PushTestMessage(),

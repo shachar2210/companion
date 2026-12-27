@@ -239,6 +239,8 @@ export type ClientMessage =
   | { type: 'file.decline'; id: number; error: FileDeclineError }
   /** M2.4: this phone now holds `offset` bytes of item `id` (one per chunk). */
   | { type: 'file.ack'; id: number; offset: number }
+  /** alpha.8: the app went to the background (true) or is in front again (false): while away, the PC notifies instead. */
+  | { type: 'file.away'; away: boolean }
   /** M2.4: this device's Web Push subscription, for the PC to notify it. */
   | { type: 'push.subscribe'; endpoint: string; p256dh: string; auth: string }
   | { type: 'push.unsubscribe' }

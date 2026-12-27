@@ -39,7 +39,12 @@ an opt-in check for new versions (at the end).
 
 - Actions › **PC** on the iPhone: **Lock**, **Screen off**, **Sleep** or **Hibernate** (whichever this PC can do on
   request), **Restart** and **Shut down**.
-  - Lock and Screen off happen at once.
+  - Lock and Screen off happen at once. The next touchpad move or key, from the iPhone or the PC, brings the screen back.
+  - **Screen off on a PC with modern standby** (most new laptops, like the owner's) is a black screen over every display,
+    without a pointer: there a display turned off for real puts the whole PC into standby within seconds, and Windows then
+    pauses every app, Companion with it, so nothing from the phone could wake it (the owner's laptop, 2026-12-27). Black,
+    the PC stays awake; its own power settings still turn the display off later. A locked PC, and every PC with classic
+    sleep, turn the display off for real.
   - Sleep, Hibernate, Restart and Shut down **ask first** on the phone.
   - Restart and Shut down **count down 30 seconds** on the PC (Windows' own countdown); the phone shows *Shutting down in
     27s* with **Cancel**, and the PC's Overview shows a red card with *Cancel the shutdown* (and a notification). Apps with
@@ -106,7 +111,15 @@ an opt-in check for new versions (at the end).
 
 ### Power
 
-- **Lock:** `LockWorkStation`. **Screen off:** `SC_MONITORPOWER` posted to every top-level window (never waits on a hung app).
+- **Lock:** `LockWorkStation`.
+- **Screen off:** with modern standby (`GetPwrCapabilities`' AoAc) and the user's desktop in front, `BlackScreen`: one
+  borderless, topmost, never-activated black window per display, no pointer over it, a click eaten; it ends at the first
+  input after 0.6 s (Windows' last-input tick, which the phone's injected input moves too), when the displays change, or
+  after 12 hours. Otherwise `SC_MONITORPOWER` sent once to a hidden window of Companion's own. The first version posted it
+  to every top-level window (`HWND_BROADCAST`): apps that handled their copy late turned the screen off again each time
+  the phone woke it (eleven times in eleven seconds in Windows' log on the owner's laptop), and on modern standby the PC
+  went into standby 0.2 to 5 seconds after the screen went off, even with power requests held (measured there with the
+  owner's permission: a test program was paused 17 s and the PC woke on its own after 26 s).
 - **Sleep / Hibernate:** `SetSuspendState`, offered from `GetPwrCapabilities`: Sleep only with S1–S3, else Hibernate when it
   is on. The answer is sent after the call returns (a PC that slept answers nothing: the phone's connection simply ends).
 - **Restart / Shut down:** `InitiateShutdown` with a 30-second grace period and *planned* as the reason, never forced;
@@ -173,10 +186,21 @@ reliable budget).
 
 ## Tried on the owner's iPhone and PC
 
-Nothing yet: this milestone was built and checked by machine only (unit tests, the session tests over WSS with stand-ins,
-the browser check with the dry run, the desktop window's tests and snapshots). On this PC, read only and printing yes or no,
-the opt-in `RealMediaTests` read Windows' media session and volume, and found hibernate offered and sleep not (modern
-standby).
+First built and checked by machine only (unit tests, the session tests over WSS with stand-ins, the browser check with the
+dry run, the desktop window's tests and snapshots). On this PC, read only and printing yes or no, the opt-in
+`RealMediaTests` read Windows' media session and volume, and found hibernate offered and sleep not (modern standby).
+
+The owner, 2026-12-27, with the alpha.8 candidate (first look):
+
+- **Screen off:** the iPhone's touchpad couldn't bring the screen back. Windows' log showed why (see *Power* in the design):
+  fixed the same day with the black screen on modern standby and a single request elsewhere. With the owner's permission,
+  the black screen was checked on their laptop: it covered the whole screen, stayed without input, and was gone 0.1 s after
+  a one-pixel nudge. To try again from the iPhone.
+- **Install:** `Programs\Companion` held a Companion 0.1.0-alpha.4 the owner had unzipped there in November, and Install
+  could only say the folder wasn't a Companion installation. Now a folder holding nothing but unzipped Companion releases
+  is moved aside whole (not at all while one runs from it) and sent to the Recycle Bin, and the Install card says so first;
+  anything else there is still never touched, with words that say what to do. To try again.
+- **Notifications** (from alpha.7): see `docs/send-to-iphone.md`.
 
 ## What to try (the owner)
 

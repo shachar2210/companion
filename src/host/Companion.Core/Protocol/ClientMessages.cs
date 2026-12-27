@@ -262,6 +262,12 @@ public sealed record FileDeclineMessage(int Id, string Error) : ClientMessage;
 public sealed record FileAckMessage(int Id, long Offset) : ClientMessage;
 
 /// <summary>
+/// alpha.8: the phone's app went to the background (<paramref name="Away"/> true) or is in front again (<c>file.away</c>). While
+/// away, the PC offers it nothing new and notifies it of what waits instead.
+/// </summary>
+public sealed record FileAwayMessage(bool Away) : ClientMessage;
+
+/// <summary>
 /// M2.4: this device's Web Push subscription (<c>push.subscribe</c>): where its notifications go and the keys that encrypt
 /// them for it alone. Kept on the PC for this device only; never logged.
 /// </summary>

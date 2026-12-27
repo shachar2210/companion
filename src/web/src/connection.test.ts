@@ -724,6 +724,7 @@ describe('input path', () => {
     t.socket().receiveBinary(32768)
     t.socket().receiveBinary(32768)
     t.connection.inbox.dismiss(1)
+    t.connection.inbox.setAway(true) // alpha.8: the app went to the background.
     t.socket().receive({ type: 'push.state', key: PUSH_KEY, subscribed: false })
     await t.connection.push.turnOn()
     t.socket().receive({ type: 'push.state', key: PUSH_KEY, subscribed: true })
