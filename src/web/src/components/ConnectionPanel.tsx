@@ -1,12 +1,12 @@
-import { Suspense, lazy, useRef, useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import type { ConnectionSnapshot, HostConnection } from '../connection'
 import { ACTION_LABELS, connectionCard, type CardAction, type ConnectionCard } from '../connectionView'
 import { formatPairingCode, parsePairingCode } from '../pairing'
 import { ConnectionHelp } from './ConnectionHelp'
-
-// The camera view and its QR decoder load only when the user taps Scan QR code.
-const QrScanner = lazy(() => import('./QrScanner'))
+// Part of the app's own file, never fetched on the tap: this is needed most when the PC can't be reached, and a file that
+// didn't come left a blank screen (the owner's iPhone, 2026-12-28).
+import QrScanner from './QrScanner'
 
 interface ConnectionPanelProps {
   snapshot: ConnectionSnapshot
@@ -173,17 +173,15 @@ function PairActions({ connection, pair, stops }: { connection: HostConnection; 
       </div>
       {mode === 'scan' &&
         createPortal(
-          <Suspense fallback={<div className="scanner" aria-busy="true" />}>
-            <QrScanner
-              onToken={(token) => {
-                // The camera is off already; close the view so the card shows the check and its answer.
-                setMode('choose')
-                connection.pairWithToken(token)
-              }}
-              onCancel={() => setMode('choose')}
-              onUseCode={enterCode}
-            />
-          </Suspense>,
+          <QrScanner
+            onToken={(token) => {
+              // The camera is off already; close the view so the card shows the check and its answer.
+              setMode('choose')
+              connection.pairWithToken(token)
+            }}
+            onCancel={() => setMode('choose')}
+            onUseCode={enterCode}
+          />,
           document.body,
         )}
     </>

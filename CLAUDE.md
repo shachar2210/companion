@@ -125,7 +125,8 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   - **The phone:** a QR link signs in first when a credential exists, and a refusal clears only that
     device's credential.
   - **The in-app scanner** accepts only this origin's `/#pair=` link. It runs the camera only while
-    open and keeps no frames.
+    open and keeps no frames. It and its decoder are bundled in the main file, never a lazy chunk: the service worker
+    doesn't keep those, and a tap with the PC out of reach left a blank screen (the owner's iPhone, 2026-12-28).
 - Connection and pairing answers (M1.4, `docs/protocol.md#why-a-pairing-failed-and-revoked-credentials-m14`):
   - **Refusals:** a `4003` close reason starts with a name from the fixtures' `pairing.refusals`. It
     never carries a token or code, and the limits, single use and approval are unchanged.
@@ -474,7 +475,7 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   or Explorer's Send to entry.
   Each `--state-dir` is its own single instance (`SingleInstance.NameFor`, M2.0), so a second test copy or a
   verification run never wakes or blocks one that is running; options without `--state-dir` share one name.
-- Release (M1.7, M2.0): the version is `<Version>` in `Directory.Build.props` (0.1.0-alpha.8, published 2026-12-27 from `6d40c18`, the M2.5 one, buttons, Now Playing, power, the presentation remote and installing; 0.1.0-alpha.7, published 2026-12-22 from `a109b4f`, the M2.4 one, videos, Send to iPhone and notifications; 0.1.0-alpha.6, published 2026-12-22 from
+- Release (M1.7, M2.0): the version is `<Version>` in `Directory.Build.props` (0.1.0-alpha.9, the in-app scanner bundled; 0.1.0-alpha.8, published 2026-12-27 from `6d40c18`, the M2.5 one, buttons, Now Playing, power, the presentation remote and installing; 0.1.0-alpha.7, published 2026-12-22 from `a109b4f`, the M2.4 one, videos, Send to iPhone and notifications; 0.1.0-alpha.6, published 2026-12-22 from
   `a75d0e8`, the M2.3 one, photos to the PC; 0.1.0-alpha.5, published 2026-11-23 from `e44d1a0`, the M2.2 one, Screen Preview and Live; 0.1.0-alpha.4, published 2026-11-15 from `f9c8881`, the M2.0 one; 0.1.0-alpha.3 is packaged from `6831dcb`, whose ZIP names its id from before the history rewrite, 0.1.0-alpha.2 is the earlier private Alpha's ZIP;
   never reuse a version for different contents). Packages go to `dist/release`, never `dist/companion`.
   `package-release.mjs` packages only a committed working tree (the ZIP names its commit) and removes the developer

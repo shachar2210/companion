@@ -1,3 +1,4 @@
+import jsQR from 'jsqr'
 import { useEffect, useRef, useState } from 'react'
 import { parsePairingLink, type ScanResult } from '../pairing'
 
@@ -20,7 +21,7 @@ const MAX_FRAME = 640
  * Reads the PC's pairing QR code with the camera, inside the app (M1.3), so the Home Screen app pairs
  * itself instead of the iPhone's Camera app opening Safari. The camera runs only while this view is
  * open and stops on success, Cancel, or when the page is hidden. Frames stay on the phone: each is
- * drawn to an in-memory canvas, decoded (jsQR, loaded only here) and overwritten by the next; nothing
+ * drawn to an in-memory canvas, decoded (jsQR) and overwritten by the next; nothing
  * is stored or sent. Only this PC's own pairing link is accepted (pairing.ts).
  */
 export default function QrScanner({ onToken, onCancel, onUseCode }: QrScannerProps) {
@@ -57,7 +58,6 @@ export default function QrScanner({ onToken, onCancel, onUseCode }: QrScannerPro
     document.addEventListener('visibilitychange', hidden)
 
     void (async () => {
-      const decoder = import('jsqr') // Loads while the camera starts.
       try {
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false })
       } catch (error) {
@@ -71,14 +71,6 @@ export default function QrScanner({ onToken, onCancel, onUseCode }: QrScannerPro
       }
       element.srcObject = stream
       await element.play().catch(() => undefined)
-      let jsQR: (typeof import('jsqr'))['default']
-      try {
-        jsQR = (await decoder).default
-      } catch {
-        if (!stopped) setProblem('failed')
-        stop()
-        return
-      }
 
       const scan = () => {
         timer = null

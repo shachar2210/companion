@@ -10,6 +10,28 @@ The source of every commit is otherwise the same. ZIPs built before that date na
 | 0.1.0-alpha.3 | `c684646` | `6831dcb` |
 | 0.1.0-alpha.4, first candidate (replaced, never shared) | `50e3aa2` | `a0fdf29` |
 
+## 0.1.0-alpha.9: Scan QR code works without the PC (candidate, not yet published)
+
+One fix over alpha.8, and clearer help. Nothing changes on the PC side.
+
+- **Fixed: Scan QR code left a blank screen when the PC couldn't be reached** (the owner's iPhone, 2026-12-28), until the
+  app was reopened. The scanner was fetched from the PC on the tap; it is now part of the app itself, so the camera opens,
+  reads the code and the app says when it can't reach the PC.
+- **Can't connect?** now also says that dynv6 itself may be having trouble, which no DNS setting on the iPhone fixes
+  ([connection-troubleshooting.md](connection-troubleshooting.md#when-dynv6-itself-is-having-trouble-seen-2026-12-28)).
+
+### Not verified yet
+
+- The scanner fix on a real iPhone: reproduced and checked in Chrome only, with a stand-in camera and the PC gone.
+- The browser check over Local HTTPS stops at its simulated push message, with alpha.8's code too; the cause isn't found.
+  The service worker shows the same message when tried on its own, and the rest of the check passes without that step.
+  The check over HTTP passes whole.
+
+### Known limitation
+
+- Trusted HTTPS needs dynv6's name servers. While they fail, the iPhone can't find the PC on a Wi-Fi where it hasn't just
+  looked the name up. Local HTTPS (experimental) doesn't use them.
+
 ## 0.1.0-alpha.8: Your own buttons, Now Playing, power, the presentation remote, installing (published 2026-12-27 from `6d40c18`)
 
 Four new things in Actions on the iPhone, an installer, and an opt-in check for new versions. Design and the owner's

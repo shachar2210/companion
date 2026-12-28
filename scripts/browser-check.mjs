@@ -205,6 +205,41 @@ function qrFromConsole(output) {
   ])
   return matrix.slice(0, rows[0].length) // Square: an odd size leaves an empty last half row.
 }
+/**
+ * Replaces the page's camera with one that shows the QR code `rows` (from qrFromConsole) once `window.__showCode` is set:
+ * the app reads a code at once, so the check looks at the camera view first.
+ */
+async function standInCamera(rows) {
+  await evaluate(`(() => {
+    const rows = ${JSON.stringify(rows)}
+    const scale = 6, quiet = 4, size = (rows.length + 2 * quiet) * scale
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = size
+    const context = canvas.getContext('2d')
+    let frame = 0
+    const draw = () => {
+      context.fillStyle = frame++ % 2 ? '#fff' : '#fefefe' // A changing pixel keeps frames coming.
+      context.fillRect(0, 0, size, size)
+      context.fillStyle = '#000'
+      if (window.__showCode) rows.forEach((row, y) => [...row].forEach((dark, x) => dark === '1' && context.fillRect((x + quiet) * scale, (y + quiet) * scale, scale, scale)))
+    }
+    draw()
+    const timer = setInterval(draw, 100)
+    window.__showCode = false
+    window.__cameraStopped = false
+    navigator.mediaDevices.getUserMedia = async (constraints) => {
+      if (!constraints.video || constraints.audio) throw new Error('video only')
+      const stream = canvas.captureStream(10)
+      for (const track of stream.getTracks()) {
+        const stop = track.stop.bind(track)
+        track.stop = () => { window.__cameraStopped = true; clearInterval(timer); stop() }
+      }
+      return stream
+    }
+  })()`)
+}
+/** The last pairing QR code shown to the stand-in camera: read again once the PC is gone. */
+let scannedQr = null
 /** M1.9: on the Home Screen card, choose Use in Safari instead (the check's tab stands in for Safari). */
 async function useInSafari() {
   const clicked = await evaluate("(() => { const b = [...document.querySelectorAll('.overlay button')].find((b) => b.textContent.trim() === 'Use in Safari instead'); b?.click(); return !!b })()")
@@ -553,35 +588,13 @@ try {
     host.press('p')
     await host.waitFor((o) => /Enter code\):/.test(o.slice(mark)), 'a new QR code on the PC')
     const qr = qrFromConsole(host.output().slice(mark))
-    await evaluate(`(() => {
-      const rows = ${JSON.stringify(qr)}
-      const scale = 6, quiet = 4, size = (rows.length + 2 * quiet) * scale
-      const canvas = document.createElement('canvas')
-      canvas.width = canvas.height = size
-      const context = canvas.getContext('2d')
-      let frame = 0
-      const draw = () => {
-        context.fillStyle = frame++ % 2 ? '#fff' : '#fefefe' // A changing pixel keeps frames coming.
-        context.fillRect(0, 0, size, size)
-        context.fillStyle = '#000'
-        rows.forEach((row, y) => [...row].forEach((dark, x) => dark === '1' && context.fillRect((x + quiet) * scale, (y + quiet) * scale, scale, scale)))
-      }
-      draw()
-      const timer = setInterval(draw, 100)
-      window.__cameraStopped = false
-      navigator.mediaDevices.getUserMedia = async (constraints) => {
-        if (!constraints.video || constraints.audio) throw new Error('video only')
-        const stream = canvas.captureStream(10)
-        for (const track of stream.getTracks()) {
-          const stop = track.stop.bind(track)
-          track.stop = () => { window.__cameraStopped = true; clearInterval(timer); stop() }
-        }
-        return stream
-      }
-    })()`)
+    scannedQr = qr
+    await standInCamera(qr)
     await tapText('Back')
     await tapText('Scan QR code')
     await until("document.querySelector('.scanner video')?.srcObject !== null && document.querySelector('.scanner video')?.srcObject !== undefined", 'the camera view')
+    await evaluate('window.__showCode = true')
+    await sleep(100) // A frame with the code, for the screenshot; it may have been read already.
     await screenshot('1c-scan.png')
     await host.waitFor((o) => o.slice(mark).includes('(scanned the QR code)'), 'the approval prompt for a scanned QR code')
     await until("document.querySelector('.scanner') === null && window.__cameraStopped === true", 'the camera to stop once the code was read')
@@ -2737,6 +2750,20 @@ try {
     if (!choices.includes('Enter code') || !choices.includes('Use the current pairing')) throw new Error(`Pair again should offer the ways to pair and the current pairing, got ${choices.join(', ')}`)
     if (!(await evaluate("localStorage.getItem('companion.device.v1') !== null"))) throw new Error('Pair again must keep the current credential until a new pairing is approved')
     await screenshot('21-pair-again.png')
+    if (secure) {
+      // The owner's iPhone, 2026-12-28: with the PC out of reach, Scan QR code left a blank screen until the app was reopened
+      // (the scanner's code was fetched from the PC on the tap). It has to open, read a code and give an answer without the PC.
+      await standInCamera(scannedQr)
+      await evaluate("[...document.querySelectorAll('.overlay button')].find((b) => b.textContent.trim() === 'Scan QR code').click()")
+      await sleep(1000)
+      if (await evaluate("document.querySelector('#root').childElementCount === 0")) throw new Error('Scan QR code with the PC out of reach left a blank screen')
+      await until("document.querySelector('.scanner video')?.videoWidth > 0", 'the camera view with the PC out of reach')
+      await screenshot('22-scan-unreachable.png')
+      await evaluate('window.__showCode = true')
+      await until(`${overlayHeading} === 'Can’t reach your PC'`, 'the answer to a code scanned while the PC is out of reach', 30000)
+      if (await evaluate("document.querySelector('.scanner') !== null || window.__cameraStopped !== true")) throw new Error('the camera should be off once the code was read')
+      pass('with the PC out of reach, Scan QR code still opens the camera, reads the code and says the PC can’t be reached')
+    }
     pass(`no endless spinner: Can’t reach <PC> with Try again, Pair again (the credential stays) and a checklist that covers Wi-Fi${tls ? ' and DNS' : local ? ' and the certificate’s trust' : ''}`)
   }
 

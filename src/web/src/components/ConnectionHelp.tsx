@@ -16,10 +16,16 @@ export function ConnectionHelp({ open }: { open?: boolean }) {
         <li>This iPhone is on the same Wi-Fi as the PC, not mobile data or a guest network.</li>
         <li>The Companion window says whether it allows connections on this network.</li>
         {usesDns(host) && (
-          <li>
-            Works on another Wi-Fi but not this one? Its DNS may hide private addresses (“DNS rebinding protection”). Allow <b>{host}</b> in the
-            router, or set this Wi-Fi’s DNS on the iPhone to a public resolver such as 1.1.1.1 (Settings › Wi-Fi › ⓘ › Configure DNS).
-          </li>
+          <>
+            <li>
+              Works on another Wi-Fi but not this one? Its DNS may hide private addresses (“DNS rebinding protection”). Allow <b>{host}</b> in the
+              router, or set this Wi-Fi’s DNS on the iPhone to a public resolver such as 1.1.1.1 (Settings › Wi-Fi › ⓘ › Configure DNS).
+            </li>
+            <li>
+              Still nothing with that DNS? The free service behind this name (dynv6) may be having trouble. Wait a few minutes, turn the iPhone’s
+              Wi-Fi off and on, and try again.
+            </li>
+          </>
         )}
         {usesLocalName(host) && (
           <>

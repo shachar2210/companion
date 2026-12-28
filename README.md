@@ -7,7 +7,7 @@ phone app to install and no cloud service in between: the iPhone opens Companion
 and talks straight to the PC on your home network. (Only notifications, if you turn them on, go through Apple's push
 service.)
 
-> **Status: early Alpha (0.1.0-alpha.8).** It works day to day on the developer's PC, iPhone and iPad. It has not yet
+> **Status: early Alpha (0.1.0-alpha.9).** It works day to day on the developer's PC, iPhone and iPad. It has not yet
 > been set up on a second PC. Expect rough edges; [known limits](#known-limits) and the
 > [release notes](docs/release-notes.md) say what has and hasn't been verified.
 > **[Download the latest release](https://github.com/shachar2210/companion/releases).**

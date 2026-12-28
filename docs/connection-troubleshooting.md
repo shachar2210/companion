@@ -83,6 +83,21 @@ not a proven one; a filtering DNS service would look the same.
   cached copy of the app. Safari's error says it **can't find the server** when the name doesn't
   resolve, and something else when the server doesn't answer.
 
+## When dynv6 itself is having trouble (seen 2026-12-28)
+
+**What happened.** On another Wi-Fi the iPhone couldn't reach the PC, and setting its DNS to 1.1.1.1 changed nothing.
+On the PC, Companion was listening, the certificate was valid and dynv6's record already held the new address. But for a
+while **every** resolver failed for the name (*server failure* or no answer): the router's, the provider's, 1.1.1.1 and 8.8.8.8. Minutes
+later all of them returned the right address, and about an hour and a half later three of four failed again. One of dynv6's
+own name servers didn't answer at all when it was checked in between.
+
+**How to tell it from a filter.** With a filter the network's DNS returns nothing and 1.1.1.1 returns the PC's address.
+With dynv6 in trouble, 1.1.1.1 fails too (*DNS server failure*).
+
+**What to do.** Wait a few minutes, turn the iPhone's Wi-Fi off and on (it may remember the failed lookup), and try
+again. Changing DNS servers doesn't help. Local HTTPS ([local-https.md](local-https.md), experimental) doesn't use dynv6
+or the internet to find the PC.
+
 **Later (not M1.4).** Discovery that doesn't depend on public DNS: the documented Option B in
 [https-trusted-origin.md](reports/https-trusted-origin.md) (a static client and a WebRTC channel pinned by the
 QR code), or a per-network fallback. It stays local-first and free; it's deferred to a future
