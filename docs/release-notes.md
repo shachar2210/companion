@@ -10,6 +10,33 @@ The source of every commit is otherwise the same. ZIPs built before that date na
 | 0.1.0-alpha.3 | `c684646` | `6831dcb` |
 | 0.1.0-alpha.4, first candidate (replaced, never shared) | `50e3aa2` | `a0fdf29` |
 
+## 0.1.0-alpha.10: Lock Screen controls (not published yet)
+
+What plays on the PC, in the iPhone's own player. How it works and what to try:
+[buttons.md](buttons.md#lock-screen-controls-m26).
+
+### New
+
+- **Lock Screen controls:** a switch in **Actions › Media** on the iPhone (off until you turn it on). What plays on the PC
+  then shows on the Lock Screen, in Control Center and in the Dynamic Island, with its artwork, play/pause, previous, next
+  and the timeline, without opening Companion.
+  - They come up once the Media page is open and the PC plays something, and show as soon as Companion isn't in front.
+  - iOS has one player, for the app that plays sound, so Companion plays a sound nobody hears: turning them on stops music on
+    the iPhone, and starting music there takes the player over (*Show again* in Companion brings them back).
+  - The volume slider there is the iPhone's own. They end by themselves after 30 minutes paused, 5 minutes with nothing
+    playing or 2 minutes without the PC.
+- **Settings › Developer** on the iPhone lists what these controls did, for when something goes wrong.
+
+### Changed
+
+- While these controls run, Companion stays connected in the background. What the PC sends meanwhile waits and is announced
+  by a notification, as when Companion is closed.
+- The Media page is a little taller, so the switch shows without scrolling.
+
+### Not tried yet
+
+- On an iPhone: all of it was checked by machine only (unit and session tests, and the browser check in Chrome).
+
 ## 0.1.0-alpha.9: Scan QR code works without the PC (published 2026-12-28 from `1beeb40`)
 
 One fix over alpha.8, and clearer help. Nothing changes on the PC side.

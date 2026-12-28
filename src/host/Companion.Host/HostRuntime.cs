@@ -1475,8 +1475,11 @@ internal sealed class HostRuntime : IAsyncDisposable
     public OutboxAddResult? QueueSendFiles() =>
         _server?.Send is { } send && _options.SendFiles.Count > 0 ? send.Outbox.Add(_options.SendFiles) : null;
 
-    /// <summary>M2.4: whether the phone is connected and taking what is sent (for the owner's words).</summary>
-    public bool PhoneTakesFiles => _server?.Sessions.Active is not null && _server.Send is not null;
+    /// <summary>
+    /// M2.4: whether the phone is connected and taking what is sent (for the owner's words); not while Companion is only
+    /// connected in the background (M2.6).
+    /// </summary>
+    public bool PhoneTakesFiles => _server?.Send?.IsTaken == true;
 
     /// <summary>M2.4: notifications can go from this host now.</summary>
     public bool CanNotify => _server?.Push is not null;

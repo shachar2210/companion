@@ -239,6 +239,8 @@ export type ClientMessage =
   | { type: 'file.decline'; id: number; error: FileDeclineError }
   /** M2.4: this phone now holds `offset` bytes of item `id` (one per chunk). */
   | { type: 'file.ack'; id: number; offset: number }
+  /** M2.6: Companion stays connected in the background (its Lock Screen controls): nothing new from the PC until it is in front again. */
+  | { type: 'file.hold'; hold: boolean }
   /** M2.4: this device's Web Push subscription, for the PC to notify it. */
   | { type: 'push.subscribe'; endpoint: string; p256dh: string; auth: string }
   | { type: 'push.unsubscribe' }
@@ -246,7 +248,7 @@ export type ClientMessage =
   | { type: 'push.test' }
   /** M2.5: press the owner's button `id`; `req` numbers the press for its answer. Only the id: the rest stays on the PC. */
   | { type: 'buttons.run'; id: string; req: number }
-  /** M2.5: what plays on the PC and its volume, please (only while the Media page is open). */
+  /** M2.5: what plays on the PC and its volume, please (only while the Media page is open or the Lock Screen controls run, M2.6). */
   | { type: 'media.get' }
   /** M2.5: play, pause, skip or jump (`positionMs`, for `seek` only). */
   | { type: 'media.control'; action: MediaAction; positionMs?: number }

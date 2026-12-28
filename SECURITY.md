@@ -57,7 +57,8 @@ The design keeps that power on your own network, behind your explicit approval.
 - **Your own buttons (M2.5)** are made and kept on the PC (encrypted with DPAPI); the phone presses one by its id and
   never sends or learns a path, web address, text or keys. Each is checked again when read.
 - **Now Playing and power (M2.5)** each have a switch on the PC (on by default). Now Playing is read only while the phone's
-  Media page is open, and titles never reach a log. Sleep, restart and shut down ask on the phone first; restart and shut
+  Media page is open or its Lock Screen controls run (M2.6: off until turned on, on the phone; they show the title on the
+  locked phone), and titles never reach a log. Sleep, restart and shut down ask on the phone first; restart and shut
   down wait 30 seconds in Windows' own countdown, cancellable on the PC or the phone, and are never forced.
   Details: [docs/security.md](docs/security.md#m25-the-owners-buttons-now-playing-power-installing-and-update-checks).
 - **No telemetry, no auto-update.** An update check (M2.5) only when you turn it on: once a day, GitHub's public list of

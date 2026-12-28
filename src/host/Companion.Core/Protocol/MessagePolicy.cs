@@ -150,8 +150,8 @@ public sealed record RateBudgets(BudgetSpec Motion, BudgetSpec Control, BudgetSp
     public BudgetSpec Buttons { get; init; } = new(20, 5);
 
     /// <summary>
-    /// M2.5: <c>media.get</c> about once a second while the page is open, plus taps, and a volume slider the phone sends at
-    /// most every 100 ms while a finger moves it.
+    /// M2.5: <c>media.get</c> about once a second while the page is open (less often for the Lock Screen controls, M2.6), plus
+    /// taps, and a volume slider the phone sends at most every 100 ms while a finger moves it.
     /// </summary>
     public BudgetSpec Media { get; init; } = new(30, 12);
 
@@ -215,6 +215,7 @@ public static class MessagePolicy
         ["file.accept"] = FileAnswer,
         ["file.decline"] = FileAnswer,
         ["file.ack"] = FileAnswer,
+        ["file.hold"] = FileAnswer,
         ["push.subscribe"] = PushSubscription,
         ["push.unsubscribe"] = PushRequest,
         ["push.test"] = PushRequest,
@@ -259,6 +260,7 @@ public static class MessagePolicy
         FileAcceptMessage => "file.accept",
         FileDeclineMessage => "file.decline",
         FileAckMessage => "file.ack",
+        FileHoldMessage => "file.hold",
         PushSubscribeMessage => "push.subscribe",
         PushUnsubscribeMessage => "push.unsubscribe",
         PushTestMessage => "push.test",

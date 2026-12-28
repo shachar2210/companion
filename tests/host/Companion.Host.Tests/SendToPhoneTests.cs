@@ -481,6 +481,102 @@ public sealed class SendToPhoneTests : IDisposable
     }
 
     [Fact]
+    public async Task A_phone_connected_only_in_the_background_gets_nothing_new_and_hears_what_waits()
+    {
+        // M2.6: its Lock Screen controls keep the session up while nobody looks at Companion. A file must not arrive there
+        // unseen: the phone holds, and is told by a notification, as if it were away.
+        await using var host = await StartAsync();
+        host.Server.Send!.NotifyAfter = TimeSpan.FromMilliseconds(50);
+        var (phone, _, _) = await host.PairAsync();
+        await using var _ = phone;
+        await SubscribeAsync(phone);
+        Assert.True(host.Server.Send.IsTaken);
+
+        await phone.SendAsync(new { v = 1, type = "file.hold", hold = true });
+        await phone.PingAsync(1);
+        await ReceiveTypeAsync(phone, "pong");
+        Assert.False(host.Server.Send.IsTaken); // The owner's window says "open Companion on it", not "Sending".
+        Assert.NotNull(host.Server.Sessions.Active); // Still connected, and in control.
+        _outbox.Add([File("a.jpg", new byte[1000])]);
+
+        await Eventually.TrueAsync(() => _push.Requests.Count == 1, "the phone hears what waits");
+        Assert.Equal(OutboxState.Waiting, Assert.Single(_outbox.Items).State);
+        await phone.PingAsync(2);
+        Assert.Equal("pong", (await phone.ReceiveAnyAsync()).Message!.Value.GetProperty("type").GetString()); // No offer before it.
+
+        // In front again: it comes, and nothing is announced a second time.
+        await phone.SendAsync(new { v = 1, type = "file.hold", hold = false });
+        var id = (await ReceiveTypeAsync(phone, "file.offer")).GetProperty("id").GetInt32();
+        Assert.True(host.Server.Send.IsTaken);
+        await phone.SendAsync(new { v = 1, type = "file.accept", id, from = 0 });
+        await ReceiveAllAsync(phone, id, 1000, from: 0);
+        await Eventually.TrueAsync(() => _outbox.Items[0].State == OutboxState.Delivered, "the item is delivered");
+        await Task.Delay(300, TestContext.Current.CancellationToken);
+        Assert.Single(_push.Requests);
+    }
+
+    [Fact]
+    public async Task Holding_takes_back_an_unanswered_offer_and_lets_an_item_on_its_way_finish()
+    {
+        var bytes = RandomNumberGenerator.GetBytes(FileProtocol.ChunkBytes * 2 + 5);
+        _outbox.Add([File("first.jpg", bytes), File("second.jpg", new byte[100])]);
+        await using var host = await StartAsync();
+        var (phone, _, _) = await host.PairAsync();
+        await using var _ = phone;
+        var id = (await ReceiveTypeAsync(phone, "file.offer")).GetProperty("id").GetInt32();
+
+        // Offered as Companion went to the background: the phone leaves it unanswered, and both items wait.
+        await phone.SendAsync(new { v = 1, type = "file.hold", hold = true });
+        await Eventually.TrueAsync(() => _outbox.Items.All(i => i.State == OutboxState.Waiting), "the offer went back in line");
+
+        await phone.SendAsync(new { v = 1, type = "file.hold", hold = false });
+        var again = await ReceiveTypeAsync(phone, "file.offer");
+        Assert.Equal((id, "first.jpg"), (again.GetProperty("id").GetInt32(), again.GetProperty("name").GetString()));
+        await phone.SendAsync(new { v = 1, type = "file.accept", id, from = 0 });
+        var first = await ReceiveChunkAsync(phone, id);
+
+        // On its way as the phone holds: it finishes, and the next one waits until Companion is in front again.
+        await phone.SendAsync(new { v = 1, type = "file.hold", hold = true });
+        await phone.SendAsync(new { v = 1, type = "file.ack", id, offset = (long)first.Data.Length });
+        var rest = await ReceiveAllAsync(phone, id, bytes.Length, from: first.Data.Length);
+        Assert.Equal(bytes, first.Data.Concat(rest).ToArray());
+        await Eventually.TrueAsync(() => _outbox.Items.Any(i => i.Id == id && i.State == OutboxState.Delivered), "the first item is delivered");
+        await phone.PingAsync(1);
+        Assert.Equal("pong", (await phone.ReceiveAnyAsync()).Message!.Value.GetProperty("type").GetString());
+        Assert.Contains(_outbox.Items, i => i.Name == "second.jpg" && i.State == OutboxState.Waiting);
+
+        await phone.SendAsync(new { v = 1, type = "file.hold", hold = false });
+        Assert.Equal("second.jpg", (await ReceiveTypeAsync(phone, "file.offer")).GetProperty("name").GetString());
+    }
+
+    [Fact]
+    public async Task A_phone_back_in_the_background_holds_before_it_takes_what_waits_and_a_new_session_never_starts_held()
+    {
+        await using var host = await StartAsync();
+        host.Server.Send!.NotifyAfter = TimeSpan.FromMilliseconds(50);
+        var (phone, deviceId, secret) = await host.PairAsync();
+        await SubscribeAsync(phone);
+        await phone.DisposeAsync();
+        await Eventually.TrueAsync(() => host.Server.Sessions.Active is null, "the phone is gone");
+        _outbox.NotifyPhone = false; // Only what happens after the phone holds counts here.
+        _outbox.Add([File("a.jpg", new byte[1000])]);
+        await Task.Delay(200, TestContext.Current.CancellationToken);
+        _outbox.NotifyPhone = true;
+        Assert.Empty(_push.Requests);
+
+        // The Wi-Fi came back while Companion was in the background: the phone holds at once, whether the offer went already or not.
+        var background = await host.AuthenticateAsync(deviceId, secret);
+        await background.SendAsync(new { v = 1, type = "file.hold", hold = true });
+        await Eventually.TrueAsync(() => _push.Requests.Count == 1, "the phone hears what waits");
+        Assert.Equal(OutboxState.Waiting, Assert.Single(_outbox.Items).State);
+        await background.DisposeAsync();
+        await Eventually.TrueAsync(() => host.Server.Sessions.Active is null, "that session ended");
+
+        await using var front = await host.AuthenticateAsync(deviceId, secret);
+        Assert.Equal("a.jpg", (await ReceiveTypeAsync(front, "file.offer")).GetProperty("name").GetString());
+    }
+
+    [Fact]
     public async Task A_subscription_the_push_service_says_is_gone_or_of_a_forgotten_phone_is_dropped()
     {
         await using var host = await StartAsync();

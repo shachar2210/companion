@@ -1,7 +1,7 @@
 // Now Playing (M2.5): what plays on the PC and its volume. Pure logic, no React. The phone asks only while its Media page
-// is open (about once a second), plays the position forward between answers, and sends a volume slider's value at most every
-// 100 ms. Artwork arrives once per session and lives here as an object URL until the session ends. See docs/buttons.md
-// (Now Playing) and the `media` section of the protocol fixtures.
+// is open (about once a second) or its Lock Screen controls run (M2.6, lockScreen.ts: less often), plays the position forward
+// between answers, and sends a volume slider's value at most every 100 ms. Artwork arrives once per session and lives here as
+// an object URL until the session ends. See docs/buttons.md (Now Playing) and the `media` section of the protocol fixtures.
 
 import type { ClientMessage, HostMessage, MediaAction, MediaSession, MediaVolume } from './protocol'
 
@@ -17,8 +17,8 @@ export const ART_KEPT = 8
 export interface MediaSnapshot {
   /** A session is ready and the PC offers Now Playing. */
   available: boolean
-  /** The Media page is open, so the phone keeps asking. */
-  watching: boolean
+  /** The Media page is open. */
+  pageOpen: boolean
   /** The PC answered at least once since the page opened. */
   loaded: boolean
   session: MediaSession | null
@@ -33,6 +33,12 @@ export interface MediaSnapshot {
 
 export interface MediaPort {
   send(message: ClientMessage): void
+}
+
+/** M2.6: somebody asks what plays, at a pace that can change, until stopped. */
+export interface MediaWatch {
+  pace(ms: number): void
+  stop(): void
 }
 
 export interface MediaEnvironment {
@@ -65,7 +71,7 @@ export const browserMediaEnvironment: MediaEnvironment = {
 
 type MediaHostMessage = Extract<HostMessage, { type: 'media.state' | 'media.art' }>
 
-const EMPTY: MediaSnapshot = { available: false, watching: false, loaded: false, session: null, volume: null, error: null, receivedAt: 0, art: null }
+const EMPTY: MediaSnapshot = { available: false, pageOpen: false, loaded: false, session: null, volume: null, error: null, receivedAt: 0, art: null }
 
 export class MediaClient {
   private readonly port: MediaPort
@@ -74,8 +80,13 @@ export class MediaClient {
   /** Artwork by id, for this session, oldest first: the last ART_KEPT (a long listening session lets older ones go). */
   private readonly art = new Map<string, string>()
   private snapshot: MediaSnapshot = EMPTY
-  private watchers = 0
+  /** Who wants to know what plays: the open Media page, and (M2.6) the Lock Screen controls. */
+  private readonly watchers = new Set<{ paceMs: number; page: boolean }>()
+  /** M2.6: Companion is in the background: an open Media page doesn't ask there. */
+  private hidden = false
   private poll: unknown = null
+  /** How often the phone asks now; null while nobody wants to know. */
+  private paceMs: number | null = null
   private volumeTimer: unknown = null
   private volumeSentAt = 0
   private pendingLevel: number | null = null
@@ -101,7 +112,7 @@ export class MediaClient {
 
   sessionStarted(features: readonly string[]): void {
     this.update({ available: features.includes('media'), loaded: false })
-    this.restartPolling()
+    this.startPolling(true)
   }
 
   sessionEnded(): void {
@@ -113,21 +124,31 @@ export class MediaClient {
 
   /** The Media page is open: ask now and about once a second until the returned function is called. */
   watch(): () => void {
-    this.watchers += 1
-    if (this.watchers === 1) {
-      this.update({ watching: true })
-      this.restartPolling()
+    return this.follow(MEDIA_POLL_MS, true).stop
+  }
+
+  /** M2.6: asks now, then every `paceMs` (or as often as whoever is in the greatest hurry wants), until stopped. */
+  follow(paceMs: number, page = false): MediaWatch {
+    const watcher = { paceMs, page }
+    this.watchers.add(watcher)
+    this.watchersChanged()
+    return {
+      pace: (ms) => {
+        if (ms === watcher.paceMs) return
+        watcher.paceMs = ms
+        this.watchersChanged()
+      },
+      stop: () => {
+        if (this.watchers.delete(watcher)) this.watchersChanged()
+      },
     }
-    let stopped = false
-    return () => {
-      if (stopped) return
-      stopped = true
-      this.watchers -= 1
-      if (this.watchers === 0) {
-        this.stopPolling()
-        this.update({ watching: false })
-      }
-    }
+  }
+
+  /** M2.6: Companion went to the background or is in front again: only the Lock Screen controls ask in the background. */
+  pageHidden(hidden: boolean): void {
+    if (hidden === this.hidden) return
+    this.hidden = hidden
+    this.watchersChanged()
   }
 
   handle(message: MediaHostMessage): void {
@@ -237,13 +258,27 @@ export class MediaClient {
     this.pendingUnmute = false
   }
 
-  private restartPolling(): void {
+  private watchersChanged(): void {
+    const watchers = [...this.watchers]
+    const asking = watchers.filter((w) => !w.page || !this.hidden)
+    const before = this.paceMs
+    this.paceMs = asking.length === 0 ? null : Math.min(...asking.map((w) => w.paceMs))
+    if (this.paceMs !== before) {
+      // Whoever wants to know sooner than the last one did gets an answer now, not after the slower wait.
+      if (this.paceMs === null) this.stopPolling()
+      else this.startPolling(before === null || this.paceMs < before)
+    }
+    const pageOpen = watchers.some((w) => w.page)
+    if (pageOpen !== this.snapshot.pageOpen) this.update({ pageOpen })
+  }
+
+  private startPolling(now: boolean): void {
     this.stopPolling()
-    if (!this.snapshot.available || this.watchers === 0) return
-    this.port.send({ type: 'media.get' })
+    if (!this.snapshot.available || this.paceMs === null) return
+    if (now) this.port.send({ type: 'media.get' })
     this.poll = this.env.setInterval(() => {
       if (this.snapshot.available) this.port.send({ type: 'media.get' })
-    }, MEDIA_POLL_MS)
+    }, this.paceMs)
   }
 
   private stopPolling(): void {

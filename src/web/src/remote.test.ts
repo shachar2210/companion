@@ -132,6 +132,39 @@ describe('Now Playing (M2.5)', () => {
     expect(time.pending()).toBe(0)
   })
 
+  it('asks for the Lock Screen controls at their own pace, and in the background for them alone (M2.6)', () => {
+    const { sent, time, client } = setup()
+    const gets = () => sent.filter((m) => m.type === 'media.get').length
+    const controls = client.follow(2500)
+    expect(gets()).toBe(1)
+    time.advance(5000)
+    expect(gets()).toBe(3)
+    expect(client.getSnapshot().pageOpen).toBe(false)
+
+    const close = client.watch() // The page wants to know sooner: an answer now, then every second.
+    expect(client.getSnapshot().pageOpen).toBe(true)
+    expect(gets()).toBe(4)
+    time.advance(3000)
+    expect(gets()).toBe(7)
+    client.pageHidden(true)
+    expect(client.getSnapshot().pageOpen).toBe(true)
+    expect(gets()).toBe(7) // Slower from here on: no extra question.
+    time.advance(5000)
+    expect(gets()).toBe(9)
+    controls.pace(5000)
+    time.advance(5000)
+    expect(gets()).toBe(10)
+    controls.stop()
+    controls.stop()
+    time.advance(10_000)
+    expect(gets()).toBe(10) // The open page asks nothing in the background.
+    expect(time.pending()).toBe(0)
+    client.pageHidden(false)
+    expect(gets()).toBe(11)
+    close()
+    expect(time.pending()).toBe(0)
+  })
+
   it('shows the artwork the PC sent once, plays the position forward, and lets the artwork go when the session ends', () => {
     const { time, client, urls } = setup()
     client.watch()

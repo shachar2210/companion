@@ -52,7 +52,10 @@ const outDir = mkdtempSync(join(tmpdir(), 'companion-browser-check-'))
 /** Minimal Chrome DevTools Protocol client over the browser's WebSocket. */
 async function launchBrowser(extraArgs = []) {
   const child = spawn(browserPath, ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${join(outDir, 'profile')}`,
-    '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-gpu', ...extraArgs, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
+    '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-gpu',
+    // M2.6: the page plays a sound nobody hears and describes it to the browser. None of it may reach this PC: no sound card, and
+    // no player in Windows, where the media keys and the owner's own Companion would find it.
+    '--mute-audio', '--disable-features=HardwareMediaKeyHandling', ...extraArgs, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] })
   let stderr = ''
   child.stderr.setEncoding('utf8').on('data', (d) => (stderr += d))
   const url = await poll(() => /DevTools listening on (ws:\/\/\S+)/.exec(stderr)?.[1], 'the browser to start', 20000)
@@ -290,6 +293,18 @@ try {
         readText: async () => window.__phoneClipboard ?? '',
       },
     })`,
+  })
+  // M2.6: the sounds the page makes, and the buttons it gives the browser's player (the check presses them, as iOS would).
+  await cdp('Page.addScriptToEvaluateOnNewDocument', {
+    source: `(() => {
+      const NativeAudio = window.Audio
+      window.__sounds = []
+      window.Audio = function (...args) { const sound = new NativeAudio(...args); window.__sounds.push(sound); return sound }
+      const session = navigator.mediaSession
+      const set = session.setActionHandler.bind(session)
+      window.__player = {}
+      session.setActionHandler = (action, handler) => { window.__player[action] = handler; set(action, handler) }
+    })()`,
   })
   await cdp('Runtime.enable')
   await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true })
@@ -1203,6 +1218,82 @@ try {
       await evaluate("(() => { const s = document.querySelector('.np-level'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(s, '70'); s.dispatchEvent(new Event('input', { bubbles: true })); return true })()")
       await host.waitFor((o) => o.slice(mark).includes('[dry-run] media: volume'), 'the volume on the PC')
       pass('Now Playing: title, artist and artwork; play/pause and the volume reach the PC, and the screen follows at once')
+
+      // M2.6: the same in the phone's own player. This browser has one too, so the check reads what the page tells it, and
+      // presses its buttons with the page in the background, as iOS does from the Lock Screen.
+      {
+        const row = "document.querySelector('.np-phone')"
+        const touchAt = async (expression) => {
+          const point = await evaluate(`(() => { const el = ${expression}; el.scrollIntoView({ block: 'nearest' }); const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 } })()`)
+          await touch('touchStart', [[point.x, point.y]])
+          await touch('touchEnd', [])
+        }
+        const told = `(() => { const m = navigator.mediaSession.metadata; return { title: m?.title, artist: m?.artist, art: m?.artwork[0]?.src ?? '', state: navigator.mediaSession.playbackState, buttons: Object.keys(window.__player).filter((a) => window.__player[a]).sort().join(), playing: window.__sounds.map((s) => !s.paused).join() } })()`
+        const press = (action, details = {}) => evaluate(`window.__player[${JSON.stringify(action)}](${JSON.stringify({ action, ...details })})`)
+        const setHidden = (hidden) => evaluate(`(() => {
+          Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => '${hidden ? 'hidden' : 'visible'}' })
+          document.dispatchEvent(new Event('visibilitychange'))
+        })()`)
+        const heading = await evaluate(`${row}?.querySelector('.np-phone-title')?.textContent`)
+        const before = await evaluate(told)
+        if (heading !== 'Lock Screen controls' || (await evaluate(`${row}.dataset.phase`)) !== 'off' || before.title || (await evaluate('window.__sounds.length')) !== 0) {
+          throw new Error(`the Lock Screen controls must be off, and make no sound, until the owner turns them on: ${JSON.stringify({ heading, before })}`)
+        }
+        if (await evaluate(`${row}.getBoundingClientRect().bottom > document.querySelector('.actions-panel').getBoundingClientRect().bottom + 1`)) throw new Error('the switch for the Lock Screen controls must be seen without scrolling')
+        await touchAt(`${row}.querySelector('.switch')`)
+        await until(`${row}.dataset.phase === 'on' && window.__sounds.length === 2 && !window.__sounds[0].paused && window.__sounds[1].paused`, 'the controls up, showing paused, with one sound going on')
+        await until('window.__sounds[0].currentTime > 0', 'the sound that keeps the app running to play')
+        const sound = await evaluate("(() => { const s = window.__sounds[0]; return { loop: s.loop, muted: s.muted, volume: s.volume, seconds: Math.round(s.duration * 100) / 100 } })()")
+        if (!sound.loop || sound.muted || sound.volume !== 1 || sound.seconds !== 10) throw new Error(`the sound that keeps the app running should be a loop at full volume, silent by itself: ${JSON.stringify(sound)}`)
+        const up = await evaluate(told)
+        if (up.title !== 'Night Drive' || up.artist !== 'The Example Band' || !up.art.startsWith('blob:') || up.state !== 'paused' || up.buttons !== 'nexttrack,pause,play,previoustrack,seekto') throw new Error(`the phone's player should show the PC's track with its buttons: ${JSON.stringify(up)}`)
+        await screenshot('26b-lock-screen-controls.png')
+
+        await setHidden(true)
+        await sleep(300)
+        mark = host.output().length
+        await press('play')
+        await host.waitFor((o) => o.slice(mark).includes('[dry-run] media: play'), 'play from the background')
+        await press('nexttrack')
+        await host.waitFor((o) => o.slice(mark).includes('[dry-run] media: next'), 'the next track from the background')
+        await until("navigator.mediaSession.metadata?.title === 'Morning Light' && navigator.mediaSession.playbackState === 'playing' && window.__sounds.every((s) => !s.paused)", 'the next track in the phone\'s player')
+        await press('seekto', { seekTime: 42 })
+        await host.waitFor((o) => o.slice(mark).includes('[dry-run] media: seek'), 'a jump from the background')
+        await press('pause')
+        await host.waitFor((o) => o.slice(mark).includes('[dry-run] media: pause'), 'pause from the background')
+        await until("navigator.mediaSession.playbackState === 'paused' && window.__sounds[1].paused && !window.__sounds[0].paused", 'paused, with the app kept running')
+        // Connected, but nobody looks: what the PC sends waits there and is announced, as when the app is away. (Keys from the
+        // phone pause the console's commands for 3 s, so press S until it is heard.)
+        const waiting = () => host.output().slice(mark).includes('2 items wait for your iPhone: open Companion on it to receive them.')
+        for (let tries = 0; tries < 12 && !waiting(); tries++) {
+          host.press('s')
+          await sleep(500)
+        }
+        await host.waitFor(waiting, 'the two files waiting for the iPhone')
+        const received = 'Send to iPhone: “iPhone · Safari” received'
+        await sleep(1500)
+        if (host.output().slice(mark).includes(received)) throw new Error('nothing may arrive while the app is in the background')
+        await setHidden(false)
+        await host.waitFor((o) => o.slice(mark).includes(received), 'the files arriving once the app is in front again', 15000)
+        await until("document.querySelector('.transfer-toggle').getAttribute('aria-label') === 'Transfer, something from your PC'", 'the dock saying something came, with the Media page still open')
+        if (host.output().slice(mark).includes('Night Drive') || host.output().slice(mark).includes('Morning Light')) throw new Error('titles must never reach the PC\'s log')
+        await screenshot('26c-back-in-front.png')
+        pass('Lock Screen controls: off until turned on; then the PC\'s track, artwork and buttons in the phone\'s player; from the background play, next, a jump and pause reach the PC on the same connection, and files wait until the app is in front')
+
+        await touchAt(`${row}.querySelector('.switch')`)
+        await until(`${row}.dataset.phase === 'off' && navigator.mediaSession.metadata === null && window.__sounds.every((s) => s.paused)`, 'the controls gone')
+        await openSettings()
+        await evaluate("(() => { const d = document.querySelector('.event-list'); d.open = true; d.scrollIntoView({ block: 'center' }) })()")
+        const events = await evaluate("[...document.querySelectorAll('.event-list li span')].map((e) => e.textContent)")
+        for (const text of ['Turned on', 'Started', 'Companion went to the background', 'Tapped: play', 'Tapped: next', 'Tapped: pause', 'Companion is in front', 'Turned off', 'Ended: turned off']) {
+          if (!events.includes(text)) throw new Error(`Settings › Developer should list "${text}": ${events.join('; ')}`)
+        }
+        if (/Night Drive|Morning Light|Example Band/.test(events.join())) throw new Error('titles must never be in the list of events')
+        await sleep(300) // The sheet slides in.
+        await screenshot('26d-lock-screen-events.png')
+        await closeSettings()
+        pass(`turned off: silent, and gone from the phone's player; Settings › Developer lists what happened (${events.length} events, no titles)`)
+      }
 
       mark = host.output().length
       await tab('PC')

@@ -5,6 +5,7 @@ import { HostConnection } from './connection'
 import { createCredentialStore } from './credentials'
 import { Diagnostics } from './diagnostics'
 import { deviceName, homeScreenFirst, isStandalone, takePairingToken } from './environment'
+import { browserLockScreenEnvironment } from './lockScreen'
 import { browserPushEnvironment } from './push'
 import './styles.css'
 
@@ -28,19 +29,25 @@ const connection = new HostConnection({
   homeScreenFirst: homeScreenFirst(window.location.protocol, navigator.userAgent, navigator.maxTouchPoints, isStandalone(window)),
   // M2.4: notifications, where this browser has them (the Home Screen app on an iPhone or iPad, over HTTPS).
   pushEnvironment: browserPushEnvironment(isStandalone(window), navigator.userAgent, navigator.maxTouchPoints),
+  // M2.6: Now Playing in the phone's own player (the Lock Screen, Control Center, the Dynamic Island).
+  lockScreenEnvironment: browserLockScreenEnvironment(),
 })
 
 // iOS suspends background pages and may kill their sockets at any time. Disconnect deliberately
-// (releasing held buttons first) and reconnect when the page is visible again.
+// (releasing held buttons first) and reconnect when the page is visible again. With the Lock Screen
+// controls up (M2.6) the page keeps running, and so does the session.
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden') connection.suspend()
-  else connection.resume()
+  if (document.visibilityState === 'hidden') connection.pageHidden()
+  else connection.pageShown()
 })
-window.addEventListener('pagehide', () => connection.suspend())
+window.addEventListener('pagehide', () => connection.pageClosed())
 window.addEventListener('pageshow', (event) => {
-  if (event.persisted) connection.resume()
+  if (event.persisted) connection.pageShown()
 })
 window.addEventListener('online', () => connection.retryNow())
+
+// M2.6: iOS lets a sound start without a tap once a tap has loaded it. With the controls turned on, the first one does.
+for (const type of ['pointerup', 'click']) window.addEventListener(type, () => connection.lockScreen.tapped(), { capture: true, passive: true })
 
 connection.start(pairingToken)
 

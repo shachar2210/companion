@@ -48,6 +48,44 @@ function chunk(t: ReturnType<typeof setup>, id: number, all: Uint8Array<ArrayBuf
   return offset + length
 }
 
+describe('in the background, still connected (M2.6)', () => {
+  it('the PC keeps what is new; what is on its way finishes, and the screen stays on again in front', () => {
+    const t = setup()
+    const all = bytesOf(CHUNK + 10)
+    t.inbox.handle({ type: 'file.offer', id: 1, name: 'a.jpg', kind: 'photo', mime: 'image/jpeg', bytes: all.length })
+    t.sent.length = 0
+    t.inbox.hold(true)
+    t.inbox.hold(true)
+    expect(t.sent).toEqual([{ type: 'file.hold', hold: true }])
+    t.inbox.handle({ type: 'file.offer', id: 2, name: 'b.jpg', kind: 'photo', mime: 'image/jpeg', bytes: 10 })
+    const next = chunk(t, 1, all, 0)
+    expect(t.sent.slice(1)).toEqual([{ type: 'file.ack', id: 1, offset: CHUNK }])
+    expect(t.awake).toEqual([true])
+    t.inbox.hold(false)
+    expect(t.last()).toEqual({ type: 'file.hold', hold: false })
+    expect(t.awake).toEqual([true, true])
+    chunk(t, 1, all, next)
+    expect(t.snapshot().items).toMatchObject([{ id: 1, status: 'received' }])
+    t.inbox.hold(true)
+    t.inbox.hold(false)
+    expect(t.awake).toEqual([true, true, false]) // Nothing on its way: the screen may go off.
+  })
+
+  it('says so first in a session that starts there, and nothing to a PC that offers no files', () => {
+    const t = setup()
+    t.inbox.sessionEnded()
+    t.inbox.hold(true)
+    expect(t.sent).toEqual([])
+    t.inbox.sessionStarted(['files'])
+    expect(t.sent).toEqual([{ type: 'file.hold', hold: true }])
+
+    const without = setup([])
+    without.inbox.hold(true)
+    without.inbox.hold(false)
+    expect(without.sent).toEqual([])
+  })
+})
+
 describe('receiving from the PC', () => {
   it('takes an offer, acknowledges every whole chunk, and keeps the file whole with its name and type', async () => {
     const t = setup()

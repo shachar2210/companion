@@ -81,6 +81,68 @@ describe('Screen Preview on the phone (M2.1)', () => {
     expect(t.urls.sizes).toEqual([70000])
   })
 
+  it('in the background nobody views it, though the session goes on; in front a fresh picture follows (M2.6)', () => {
+    const t = setup()
+    t.openEnabled()
+    t.answer()
+    t.client.setAuto(true)
+    t.advance(SCREEN_AUTO_REFRESH_MS)
+    const asked = t.lastCapture() // On its way when Companion leaves.
+    t.sent.length = 0
+    t.client.background(true)
+    t.client.background(true)
+    expect(t.sent).toEqual([{ type: 'screen.close' }])
+    expect(t.snapshot()).toMatchObject({ open: true, auto: false, loading: false })
+    const shown = t.snapshot().image
+    t.answer(40000, asked.id, 0, false) // It arrives all the same, and is dropped.
+    expect(t.snapshot().image).toBe(shown)
+    t.client.refresh()
+    t.client.prepareShare()
+    t.client.liveChanged(true)
+    t.client.liveChanged(false) // Live stops as Companion leaves: no picture is asked for in its place.
+    expect(t.client.pointAtLive(1, 0, 0.5, 0.5)).toBe('unavailable')
+    t.advance(60_000)
+    expect(t.sent).toHaveLength(1)
+
+    t.client.background(false)
+    expect(t.sent.slice(1)).toEqual([{ type: 'screen.open' }])
+    t.client.handle({ type: 'screen.state', enabled: true, displays: DISPLAYS })
+    expect(t.lastCapture().id).toBeGreaterThan(asked.id)
+    t.answer()
+    expect(t.snapshot().image).not.toBe(shown)
+  })
+
+  it('leaving ends a tap still waiting for its answer, and a picture being made to share (M2.6)', () => {
+    const t = setup()
+    t.openEnabled()
+    t.answer()
+    expect(t.client.pointAt(t.snapshot().image!, 0.5, 0.5)).toBe('ok')
+    t.client.setAuto(true)
+    t.advance(SCREEN_AUTO_REFRESH_MS)
+    t.answer() // A light picture: sharing wants a full one.
+    t.client.prepareShare()
+    expect(t.snapshot()).toMatchObject({ preparing: true, pointing: { state: 'pending' } })
+    t.client.background(true)
+    expect(t.snapshot()).toMatchObject({ preparing: false, pointing: null })
+  })
+
+  it('a session that starts in the background doesn\'t view the screen until Companion is in front (M2.6)', () => {
+    const t = setup()
+    t.openEnabled()
+    t.client.background(true)
+    t.client.sessionEnded()
+    t.sent.length = 0
+    t.client.sessionStarted(['screen'])
+    expect(t.sent).toEqual([])
+    t.client.background(false)
+    expect(t.sent).toEqual([{ type: 'screen.open' }])
+
+    const closed = setup()
+    closed.client.background(true)
+    closed.client.background(false)
+    expect(closed.sent).toEqual([])
+  })
+
   it('never stacks requests: Refresh while a picture is on its way does nothing', () => {
     const t = setup()
     t.openEnabled()

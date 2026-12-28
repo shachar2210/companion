@@ -205,6 +205,8 @@ export class ScreenPreviewClient {
   private busyMs: number | null = null
   /** When recent Auto Refresh pictures showed, to tell the achieved rate. */
   private autoShown: number[] = []
+  /** M2.6: Companion is in the background, maybe still connected: the PC mustn't show this phone as viewing. */
+  private hidden = false
 
   private readonly send: (message: ClientMessage) => void
   private readonly env: ScreenEnvironment
@@ -231,11 +233,15 @@ export class ScreenPreviewClient {
   sessionStarted(features: readonly string[]): void {
     this.connected = true
     this.available = features.includes('screen')
-    if (this.snapshot.open && this.available) {
+    if (this.snapshot.open && this.available && !this.hidden) {
       // Reopened after a reconnection: the PC hears it again (it forgot with the old session), then a fresh picture follows.
-      this.update({ enabled: null, problem: null })
-      this.send({ type: 'screen.open' })
+      this.reopen()
     }
+  }
+
+  private reopen(): void {
+    this.update({ enabled: null, problem: null })
+    this.send({ type: 'screen.open' })
   }
 
   /** The session ended: nothing in flight survives it, and Auto Refresh stops (the owner turns it on again). */
@@ -418,6 +424,26 @@ export class ScreenPreviewClient {
       if (pointing?.id === id && pointing.state === 'pending') this.update({ pointing: { ...pointing, state: 'refused', error: 'timeout' } })
     }, POINT_TIMEOUT_MS)
     this.send(target.live ? { type: 'screen.point', id, live: target.frame, x, y, action } : { type: 'screen.point', id, frame: target.frame, x, y, action })
+  }
+
+  /**
+   * M2.6: the session goes on while Companion is in the background (its Lock Screen controls): the PC hears that nobody views
+   * its screen there, and an open preview starts again with a fresh picture once Companion is in front.
+   */
+  background(hidden: boolean): void {
+    if (hidden === this.hidden) return
+    this.hidden = hidden
+    if (!this.snapshot.open || !this.isAvailable) return
+    if (!hidden) {
+      this.reopen()
+      return
+    }
+    this.pageHidden()
+    this.dropPending() // A picture still on its way is dropped when it arrives.
+    this.dropPointing()
+    this.wantFull = false
+    this.update({ preparing: false })
+    this.send({ type: 'screen.close' })
   }
 
   /** The app went to the background (or the screen locked): stop asking at once. */
@@ -658,7 +684,7 @@ export class ScreenPreviewClient {
   }
 
   private canAsk(): boolean {
-    return this.snapshot.open && this.isAvailable && this.snapshot.enabled === true
+    return this.snapshot.open && this.isAvailable && this.snapshot.enabled === true && !this.hidden
   }
 
   private failPicture(id: number): void {

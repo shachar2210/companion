@@ -7,6 +7,7 @@ import { FileInbox, type InboxEnvironment } from './files'
 import { PhotoClient, type PhotoEnvironment } from './photos'
 import { PushClient, type PushEnvironment } from './push'
 import { ButtonsClient } from './buttons'
+import { LockScreenControls, noLockScreen, type LockScreenEnvironment } from './lockScreen'
 import { MediaClient, type MediaEnvironment } from './nowPlaying'
 import { PowerClient } from './power'
 import { ScreenPreviewClient, type ScreenEnvironment } from './screenPreview'
@@ -144,6 +145,8 @@ export interface ConnectionOptions {
   pushEnvironment?: PushEnvironment
   /** M2.5: timers and artwork URLs for Now Playing (tests: fakes; else the browser's). */
   mediaEnvironment?: MediaEnvironment
+  /** M2.6: the phone's own player (main.tsx gives the real one; without it, the Lock Screen controls aren't offered). */
+  lockScreenEnvironment?: LockScreenEnvironment
 }
 
 /** No push support: notifications show as unavailable (tests, and pages created without the browser's). */
@@ -249,6 +252,9 @@ export class HostConnection {
   /** M2.5: lock, sleep, restart, shut down (only while the host grants the power feature). */
   readonly power: PowerClient
 
+  /** M2.6: Now Playing in the iPhone's own player. While it is up, the session goes on in the background. */
+  readonly lockScreen: LockScreenControls
+
   private snapshot: ConnectionSnapshot
   private socket: SocketLike | null = null
   private pairing: PendingPairing | null = null
@@ -262,6 +268,10 @@ export class HostConnection {
   private seq = 0
   private attempt = 0
   private lastHeard = 0
+  /** The same by the wall clock: `now()` stands still while the phone sleeps (M2.6: a session that outlived the page's front). */
+  private heardAt = 0
+  /** The page is in the background (M2.6: maybe with the session going on). */
+  private hidden = false
   private pending = { dx: 0, dy: 0, sx: 0, sy: 0 }
   private frameRequested = false
   private backlogSince: number | null = null
@@ -302,6 +312,19 @@ export class HostConnection {
     this.buttons = new ButtonsClient({ send: (message) => this.send(message) })
     this.media = new MediaClient({ send: (message) => this.send(message) }, options.mediaEnvironment)
     this.power = new PowerClient({ send: (message) => this.send(message) })
+    this.lockScreen = new LockScreenControls(
+      {
+        media: this.media,
+        link: () => ({ state: this.ready ? 'ready' : this.snapshot.status.kind === 'stopped' ? 'stopped' : 'away', pc: this.snapshot.knownHost }),
+        subscribe: this.subscribe,
+        rest: () => this.suspend(),
+        wake: () => {
+          this.checkAlive()
+          this.resume()
+        },
+      },
+      options.lockScreenEnvironment ?? noLockScreen,
+    )
     this.transfers = new TransferClient(
       { send: (message) => this.send(message), bufferedAmount: () => this.socket?.bufferedAmount ?? 0 },
       {
@@ -416,7 +439,61 @@ export class HostConnection {
     this.stop(this.options.credentials.load() ? 'pairing_requested' : 'not_paired')
   }
 
-  /** The page was hidden: release everything and disconnect. resume() reconnects. */
+  /**
+   * Companion went to the background. iOS stops a page there, and its socket with it, whenever it likes: the session ends here,
+   * on purpose. Unless the Lock Screen controls are up (M2.6), whose sound keeps the page running: then it goes on, quietly.
+   * Nothing stays held, nobody views the PC's screen, and what the owner sends waits, with a notification, until Companion is
+   * in front again.
+   */
+  pageHidden(): void {
+    if (this.hidden) return
+    this.hidden = true
+    if (this.lockScreen.pageHidden()) {
+      this.releaseAll()
+      this.live.pageHidden()
+    } else {
+      this.suspend()
+    }
+    this.background(true)
+  }
+
+  /** Companion is in front again. */
+  pageShown(): void {
+    const wasHidden = this.hidden
+    this.hidden = false
+    if (wasHidden) this.checkAlive()
+    this.background(false)
+    this.lockScreen.pageShown()
+    this.resume()
+  }
+
+  /** The page is going away: closed, loaded again, or kept by the browser for its Back button. Its sounds end with it. */
+  pageClosed(): void {
+    this.lockScreen.end('the page closed')
+    this.pageHidden()
+  }
+
+  /** iOS may have stopped the page for a while: a socket that heard nothing for so long only looks alive, so a new one is opened. */
+  private checkAlive(): void {
+    if (!this.ready) return
+    if (Date.now() - this.heardAt > this.deadAfterMs()) {
+      this.attempt = 0
+      this.connect()
+    } else {
+      this.send({ type: 'ping', t: this.now() })
+    }
+  }
+
+  /** Tells every part whether somebody looks at Companion now. Without a session they only remember it. */
+  private background(hidden: boolean): void {
+    this.screen.background(hidden)
+    this.inbox.hold(hidden)
+    this.push.pageHidden(hidden)
+    this.media.pageHidden(hidden)
+    if (!hidden) this.photos.pageShown()
+  }
+
+  /** Releases everything and disconnects. resume() reconnects. */
   suspend(): void {
     const kind = this.snapshot.status.kind
     if (kind === 'stopped' || kind === 'suspended') return
@@ -475,6 +552,7 @@ export class HostConnection {
     this.photos.dispose()
     this.inbox.dispose()
     this.push.dispose()
+    this.lockScreen.dispose()
     this.listeners.clear()
   }
 
@@ -680,6 +758,7 @@ export class HostConnection {
 
   private onMessage(data: unknown): void {
     this.lastHeard = this.now()
+    this.heardAt = Date.now()
     if (data instanceof ArrayBuffer) {
       // Binary from the PC: Screen Preview's pictures, Live's frames and (M2.4) the chunks of what the PC sends, each after
       // its header, never mixed (a photo's parts go the other way).
@@ -859,8 +938,14 @@ export class HostConnection {
         this.stop('pairing_timeout')
         return
       case CloseCode.sessionReplaced:
-        // Do not reconnect automatically, or two tabs/devices would keep taking control from each other.
-        this.stop('replaced')
+        // Do not reconnect automatically, or two tabs/devices would keep taking control from each other. In the background
+        // (M2.6) this counts as having left: opening Companion again takes control back, as it always did.
+        if (!this.hidden) {
+          this.stop('replaced')
+          return
+        }
+        this.lockScreen.end('another device took over')
+        this.suspend()
         return
       case CloseCode.unsupportedVersion:
         this.stop('unsupported_version')
@@ -901,7 +986,7 @@ export class HostConnection {
   private startHeartbeat(): void {
     if (this.heartbeat) clearInterval(this.heartbeat)
     const intervalMs = this.options.diagnostics?.isEnabled ? DIAGNOSTIC_PING_MS : this.hostHeartbeatMs
-    const deadAfter = Math.max(DEAD_AFTER_MS, this.hostHeartbeatMs * 2.5)
+    const deadAfter = this.deadAfterMs()
     this.heartbeat = setInterval(() => {
       if (this.now() - this.lastHeard > deadAfter) {
         // Nothing heard, not even a pong: the link is dead even if the browser has not noticed yet
@@ -911,6 +996,11 @@ export class HostConnection {
       }
       this.send({ type: 'ping', t: this.now() })
     }, intervalMs)
+  }
+
+  /** Nothing heard for this long, not even a pong: the connection is gone. */
+  private deadAfterMs(): number {
+    return Math.max(DEAD_AFTER_MS, this.hostHeartbeatMs * 2.5)
   }
 
   private scheduleReconnect(timedOut = false): void {

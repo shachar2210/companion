@@ -39,7 +39,8 @@ arrives.
   owner's switch, and the line under it says which iPhones have them on.
 - **Not while Companion is open on the iPhone:** what the PC sends then shows in Transfer › From PC at once. One goes when
   Companion is closed or in the background, also when it went there while something was on its way (the PC checks again
-  once the iPhone's connection ends or stops answering). Opening Companion clears it.
+  once the iPhone's connection ends or stops answering), and when it stays connected there for its
+  [Lock Screen controls](buttons.md#lock-screen-controls-m26). Opening Companion clears it.
 - **What they say:** counts and kinds, the PC's name. Never a file name.
 - **How they travel:** Web Push. The PC encrypts each notification for that iPhone alone (RFC 8291, aes128gcm) and posts
   it to the iPhone's push service (Apple's, `*.push.apple.com`), identified with VAPID (RFC 8292). Apple sees that a
@@ -103,8 +104,11 @@ last chunk                                    ──▶   a File in memory: thum
    taking them and the owner's switch is on, the PC notifies every subscribed, trusted device. Items it already announced
    aren't announced again (also after a restart of the host). The first version checked only once, after an item was
    added: a photo sent while the iPhone was on its way to the background brought nothing (the owner, 2026-12-22). The
-   page itself lets go of its connection as soon as it is hidden (`main.tsx`: `suspend`), so a phone in the background
-   is never sent anything.
+   page itself lets go of its connection as soon as it is hidden (`HostConnection.pageHidden`), so a phone in the background
+   is never sent anything. The one exception, since M2.6: while its Lock Screen controls run it stays connected, and says
+   `file.hold {hold: true}`. The PC then offers nothing new, takes back an offer not yet accepted (an item already on its
+   way finishes), and counts that session as not taking files, so what waits is announced; `{hold: false}` when Companion is
+   in front again, and the items come.
 6. **What goes (alpha.8): a Declarative Web Push message**, `{"web_push": 8030, "notification": {title, body, navigate,
    tag}}`: "navigate" is Companion's own address (`https://name:port/`), and the tag is the notification's own
    (`companion-waiting-<the newest item's number>`, `companion-test-<time>`). On iOS and iPadOS 18.4 and later the system

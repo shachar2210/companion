@@ -4,6 +4,7 @@ import { CONNECT_TIMEOUT_MS, HostConnection, type SocketEvents, type SocketLike 
 import { phase } from './statusTone'
 import { createCredentialStore } from './credentials'
 import { Diagnostics } from './diagnostics'
+import { INTERRUPTED_QUIT_MS, PLAYING_POLL_MS, type LockScreenEnvironment, type PlayerInfo } from './lockScreen'
 
 const TOKEN = 'q3Jx9Vb2LmT0yKf8Hc1sZw'
 const CREDENTIAL = { deviceId: 'Xk2pQ7vN0aLm4RtY8sWc1g', secret: 'Jb7Kq2Lx9Vn4Pz8Wm1Rt5Ys3Hd6Fg0Ac2Ue9Io7Mk4Q', pairedAt: 0 }
@@ -57,7 +58,7 @@ class FakeSocket implements SocketLike {
 
 const PUSH_KEY = 'BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8'
 
-function setup({ paired = false, homeScreenFirst = false } = {}) {
+function setup({ paired = false, homeScreenFirst = false, lockScreenEnvironment = undefined as LockScreenEnvironment | undefined, clearWaiting = undefined as (() => void) | undefined } = {}) {
   const sockets: FakeSocket[] = []
   const frames: (() => void)[] = []
   const credentials = createCredentialStore(null)
@@ -85,7 +86,9 @@ function setup({ paired = false, homeScreenFirst = false } = {}) {
       subscribe: () => Promise.resolve({ endpoint: 'https://web.push.apple.com/QGuQ', p256dh: PUSH_KEY, auth: 'BTBZMqHH6r4Tts7J_aSIgg', serverKey: PUSH_KEY }),
       unsubscribe: () => Promise.resolve(),
       now: () => Date.now(),
+      ...(clearWaiting && { clearWaiting }),
     },
+    ...(lockScreenEnvironment && { lockScreenEnvironment }),
     // Live video (M2.2): a decoder that takes everything and shows nothing, so the protocol can be exercised.
     liveEnvironment: {
       supported: () => true,
@@ -724,6 +727,8 @@ describe('input path', () => {
     t.socket().receiveBinary(32768)
     t.socket().receiveBinary(32768)
     t.connection.inbox.dismiss(1)
+    t.connection.inbox.hold(true) // M2.6: connected, but in the background.
+    t.connection.inbox.hold(false)
     t.socket().receive({ type: 'push.state', key: PUSH_KEY, subscribed: false })
     await t.connection.push.turnOn()
     t.socket().receive({ type: 'push.state', key: PUSH_KEY, subscribed: true })
@@ -781,6 +786,251 @@ describe('input path', () => {
     for (const message of sent) {
       expect(shapesByType.get(String(message.type))).toContain(Object.keys(message).sort().join(','))
     }
+  })
+})
+
+/** A phone with a system player (M2.6): two sounds, which the phone may stop and start itself, and what the player shows. */
+function fakePlayer() {
+  const sounds: { playing: boolean; changed: () => void }[] = []
+  const set = (playing: boolean) => {
+    for (const sound of sounds) sound.playing = playing
+    for (const sound of sounds) sound.changed()
+  }
+  const player = {
+    info: null as PlayerInfo | null,
+    taken: false,
+    call: () => {
+      player.taken = true
+      set(false)
+    },
+    callEnds: () => {
+      player.taken = false
+      set(true)
+    },
+  }
+  const env: LockScreenEnvironment = {
+    supported: () => true,
+    now: () => Date.now(),
+    setTimeout: (callback, ms) => setTimeout(callback, ms),
+    clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+    load: () => false,
+    save: () => undefined,
+    createSound: (changed) => {
+      const sound = { playing: false, changed }
+      sounds.push(sound)
+      return {
+        load: () => undefined,
+        play: () => {
+          sound.playing = true
+          return Promise.resolve()
+        },
+        pause: () => void (sound.playing = false),
+        release: () => void (sound.playing = false),
+        get playing() {
+          return sound.playing
+        },
+      }
+    },
+    tapCounts: () => true,
+    audioTaken: () => player.taken,
+    describe: (info) => void (player.info = info),
+    time: () => undefined,
+    playing: () => undefined,
+    commands: () => undefined,
+  }
+  return { player, env }
+}
+
+describe('in the background with the Lock Screen controls up (M2.6)', () => {
+  const SESSION = { title: 'Night Drive', status: 'playing', positionMs: 0, durationMs: 200_000, canPlay: true, canPause: true, canNext: true, canPrevious: true, canSeek: true }
+  const READY = { type: 'session.ready', sessionId: 's1', hostName: 'DESKTOP-1', heartbeatIntervalMs: 2000, idleTimeoutMs: 7000, secure: true, features: ['keyboard', 'screen', 'photos', 'files', 'notifications', 'media'] }
+
+  /** Connected, the Media page open, the controls up for a playing track. */
+  async function up() {
+    const { player, env } = fakePlayer()
+    let cleared = 0
+    const t = setup({ paired: true, lockScreenEnvironment: env, clearWaiting: () => void (cleared += 1) })
+    t.connection.start()
+    t.socket().open()
+    t.socket().receive(READY)
+    t.connection.media.watch()
+    t.socket().receive({ type: 'media.state', session: SESSION, volume: null })
+    t.connection.lockScreen.setEnabled(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(t.connection.lockScreen.getSnapshot().phase).toBe('on')
+    cleared = 0
+    t.socket().sent.length = 0
+    /** The PC answers whatever this socket was asked, for as long as time goes on. */
+    const run = async (ms: number) => {
+      for (let left = ms; left > 0; left -= 500) {
+        const before = t.socket().sent.length
+        await vi.advanceTimersByTimeAsync(Math.min(500, left))
+        for (const message of t.socket().sent.slice(before)) {
+          if (message.type === 'ping') t.socket().receive(pong(message.t))
+          if (message.type === 'media.get') t.socket().receive({ type: 'media.state', session: SESSION, volume: null })
+        }
+      }
+    }
+    return { ...t, player, run, cleared: () => cleared, input: () => t.socket().types().filter((type) => type !== 'ping' && type !== 'media.get') }
+  }
+
+  it('the session goes on, quietly: nothing held, nobody viewing, nothing new taken, and the PC asked less often', async () => {
+    const t = await up()
+    t.connection.screen.open()
+    t.socket().receive({ type: 'screen.state', enabled: true, displays: [{ width: 1920, height: 1080, primary: true }] })
+    t.connection.button('left', 'down')
+    t.socket().sent.length = 0
+    t.connection.pageHidden()
+    t.connection.pageHidden() // The browser may say it twice.
+    expect(t.socket().closedWith).toBeNull()
+    expect(t.input()).toEqual(['input.release_all', 'screen.close', 'file.hold'])
+    expect(t.socket().sent.at(-1)).toMatchObject({ type: 'file.hold', hold: true })
+
+    t.socket().sent.length = 0
+    await t.run(PLAYING_POLL_MS * 8)
+    expect(t.status().kind).toBe('ready')
+    expect(t.socket().types().filter((type) => type === 'media.get')).toHaveLength(8)
+    // What the owner sends from the PC now waits there, with a notification: an offer already on its way isn't taken.
+    t.socket().receive({ type: 'file.offer', id: 4, name: 'a.jpg', kind: 'photo', mime: 'image/jpeg', bytes: 10 })
+    expect(t.input()).toEqual([])
+    expect(t.connection.inbox.getSnapshot().items).toEqual([])
+    expect(t.cleared()).toBe(0)
+  })
+
+  it('back in front it all comes back: files, the preview with a fresh picture, the page asking every second', async () => {
+    const t = await up()
+    t.connection.screen.open()
+    t.socket().receive({ type: 'screen.state', enabled: true, displays: [{ width: 1920, height: 1080, primary: true }] })
+    t.connection.pageHidden()
+    await t.run(60_000)
+    t.socket().sent.length = 0
+    t.connection.pageShown()
+    expect(t.sockets).toHaveLength(1)
+    expect(t.socket().types()).toEqual(['ping', 'screen.open', 'file.hold', 'media.get'])
+    expect(t.socket().sent[2]).toMatchObject({ hold: false })
+    expect(t.cleared()).toBe(1) // The notice that something waits: it arrives now.
+    t.socket().receive({ type: 'file.offer', id: 4, name: 'a.jpg', kind: 'photo', mime: 'image/jpeg', bytes: 10 })
+    expect(t.socket().sent.at(-1)).toMatchObject({ type: 'file.accept', id: 4 })
+  })
+
+  it('without the controls nothing changed: it disconnects, and connects again in front', async () => {
+    const t = await up()
+    t.connection.lockScreen.setEnabled(false)
+    t.connection.pageHidden()
+    expect(t.input()).toEqual(['input.release_all'])
+    expect(t.socket().closedWith).toBe(1000)
+    expect(t.status()).toEqual({ kind: 'suspended' })
+    t.connection.pageShown()
+    expect(t.sockets).toHaveLength(2)
+    t.socket().open()
+    t.socket().receive(READY)
+    expect(t.socket().types()).not.toContain('file.hold') // The PC starts a session taking files.
+    expect(t.cleared()).toBe(1)
+  })
+
+  it('a socket that heard nothing while iOS had the page stopped is replaced at once', async () => {
+    const t = await up()
+    t.connection.pageHidden()
+    await t.run(4000)
+    vi.setSystemTime(Date.now() + 10 * 60_000) // Ten minutes pass; no timer ran.
+    t.connection.pageShown()
+    expect(t.sockets).toHaveLength(2)
+    expect(t.sockets[0]!.closedWith).toBe(1000)
+    expect(t.status().kind).toBe('connecting')
+  })
+
+  it('a connection lost in the background comes back there, and the PC keeps new things from the start', async () => {
+    const t = await up()
+    t.connection.pageHidden()
+    t.socket().serverClose(1006)
+    await vi.advanceTimersByTimeAsync(300)
+    t.socket().open()
+    t.socket().receive(READY)
+    expect(t.socket().types()).toEqual(['auth.request', 'file.hold', 'media.get'])
+    expect(t.socket().sent[1]).toMatchObject({ hold: true })
+    expect(t.cleared()).toBe(0) // Still waiting on the PC: the notification stays.
+    t.connection.pageShown()
+    expect(t.cleared()).toBe(1)
+  })
+
+  it('a call ends the session before iOS stops the page; after the call it connects again', async () => {
+    const t = await up()
+    t.connection.pageHidden()
+    t.player.call()
+    await vi.advanceTimersByTimeAsync(INTERRUPTED_QUIT_MS)
+    expect(t.status()).toEqual({ kind: 'suspended' })
+    expect(t.socket().closedWith).toBe(1000)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(t.sockets).toHaveLength(1)
+    t.player.callEnds()
+    expect(t.sockets).toHaveLength(2)
+    t.socket().open()
+    t.socket().receive(READY)
+    t.socket().receive({ type: 'media.state', session: SESSION, volume: null })
+    expect(t.connection.lockScreen.getSnapshot().phase).toBe('on')
+    expect(t.player.info?.title).toBe('Night Drive')
+  })
+
+  it('a call that stopped the page at once: the socket that looks alive is replaced after it', async () => {
+    const t = await up()
+    t.connection.pageHidden()
+    await t.run(2000)
+    t.player.call()
+    vi.setSystemTime(Date.now() + 5 * 60_000) // Five minutes on the phone; no timer ran, not even the one that ends the session.
+    expect(t.status().kind).toBe('ready')
+    t.player.callEnds()
+    expect(t.sockets).toHaveLength(2)
+    expect(t.sockets[0]!.closedWith).toBe(1000)
+  })
+
+  it('Live stops when Companion leaves, and stays stopped', async () => {
+    const t = await up()
+    t.connection.screen.open()
+    t.socket().receive({ type: 'screen.state', enabled: true, displays: [{ width: 1920, height: 1080, primary: true }] })
+    t.connection.live.start(0, '720p')
+    t.socket().receive({ type: 'live.state', state: 'running', display: 0, width: 1280, height: 720, quality: '720p' })
+    t.socket().sent.length = 0
+    t.connection.pageHidden()
+    expect(t.input()).toEqual(['input.release_all', 'live.stop', 'screen.close', 'file.hold'])
+    expect(t.connection.live.getSnapshot()).toMatchObject({ state: 'off', reason: 'background' })
+    t.connection.pageShown()
+    expect(t.input().slice(4)).toEqual(['screen.open', 'file.hold'])
+  })
+
+  it('another device taking over in the background ends it; opened again, Companion takes control back', async () => {
+    const t = await up()
+    t.connection.pageHidden()
+    t.socket().serverClose(4006)
+    expect(t.status()).toEqual({ kind: 'suspended' })
+    expect(t.player.info).toBeNull()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(t.sockets).toHaveLength(1) // Never by itself: two devices would take it from each other.
+    t.connection.pageShown()
+    expect(t.sockets).toHaveLength(2)
+  })
+
+  it('a page that closes ends the controls and the session', async () => {
+    const t = await up()
+    t.connection.pageClosed()
+    expect(t.player.info).toBeNull()
+    expect(t.status()).toEqual({ kind: 'suspended' })
+
+    const hidden = await up()
+    hidden.connection.pageHidden()
+    hidden.connection.pageClosed()
+    expect(hidden.player.info).toBeNull()
+    expect(hidden.status()).toEqual({ kind: 'suspended' })
+  })
+
+  it('photos on their way go on in the background', async () => {
+    const t = await up()
+    t.socket().receive({ type: 'photo.state', enabled: true, videos: true })
+    t.connection.photos.choose([{ name: 'a.jpg', size: 10, type: 'image/jpeg', slice: () => ({ arrayBuffer: () => Promise.resolve(new ArrayBuffer(10)) }) }])
+    const offer = t.socket().sent.find((m) => m.type === 'photo.offer')!
+    t.connection.pageHidden()
+    t.socket().receive({ type: 'photo.accept', id: offer.id })
+    await vi.advanceTimersByTimeAsync(10)
+    expect(t.socket().binary).toHaveLength(1)
   })
 })
 

@@ -164,10 +164,14 @@ export function App({ connection, diagnostics, lab }: { connection: HostConnecti
     [connection, changeDragLock, keyboard],
   )
 
-  // Screen Preview never asks for pictures while the app is in the background: Auto Refresh stops at once.
+  // Screen Preview never asks for pictures while the app is in the background: Auto Refresh stops at once. The session may go
+  // on there (M2.6), so what it released is let go of here too: a drag lock or a key never waits for the owner to come back.
   useEffect(() => {
     const onHidden = () => {
-      if (document.visibilityState === 'hidden') connection.screen.pageHidden()
+      if (document.visibilityState !== 'hidden') return
+      connection.screen.pageHidden()
+      keyboard.released()
+      setDragLocked(false)
     }
     const onPageHide = () => connection.screen.pageHidden()
     document.addEventListener('visibilitychange', onHidden)
@@ -176,7 +180,7 @@ export function App({ connection, diagnostics, lab }: { connection: HostConnecti
       document.removeEventListener('visibilitychange', onHidden)
       window.removeEventListener('pagehide', onPageHide)
     }
-  }, [connection])
+  }, [connection, keyboard])
 
   // Losing focus (incoming call, Control Center, app switch) ends any held button.
   useEffect(() => {

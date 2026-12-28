@@ -151,6 +151,10 @@ If either fails, that's exactly what we need to hear.
     opened behind other windows.
 [ ] (YOU) Play music or a video on the PC. iPhone: Actions > Media shows its title and
     artwork; try pause, next, the timeline and the volume slider.
+[ ] iPhone: turn on "Lock Screen controls" under it (this stops music on the iPhone), then
+    go to the Home Screen and lock the iPhone. The track shows in the Dynamic Island (if
+    the iPhone has one), in Control Center and on the Lock Screen. Pause, play and skip
+    there: the PC follows. Skip once more after ten minutes locked.
 [ ] iPhone: Actions > PC > Lock: the PC locks (unlock it there). Shut down > Shut down:
     "Shutting down in 30s" shows; tap Cancel. The PC stays on.
 [ ] iPhone: Actions > PC > Presentation remote with a slideshow open on the PC: Start,

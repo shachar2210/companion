@@ -1,9 +1,9 @@
-# Buttons, Now Playing, power and the presentation remote (M2.5)
+# Buttons, Now Playing, power and the presentation remote (M2.5, M2.6)
 
 Four ways to do more on the PC from the iPhone, all in **Actions** on the phone: **Buttons** (the owner's own, made on the
-PC), **Media** (what plays on the PC, with its artwork, controls and the PC's volume), and **PC** (the presentation
-remote, then lock, screen off, sleep or hibernate, restart and shut down). Plus installing Companion properly on the PC and
-an opt-in check for new versions (at the end).
+PC), **Media** (what plays on the PC, with its artwork, controls and the PC's volume; since M2.6 also on the iPhone's Lock
+Screen and in the Dynamic Island), and **PC** (the presentation remote, then lock, screen off, sleep or hibernate, restart
+and shut down). Plus installing Companion properly on the PC and an opt-in check for new versions (at the end).
 
 ## How the owner uses them
 
@@ -28,12 +28,32 @@ an opt-in check for new versions (at the end).
 - Actions › **Media** on the iPhone shows what plays on the PC: the session Windows itself shows in its volume flyout
   (Spotify, YouTube or Netflix in a browser, Windows' Media Player, most players), with its **title, artist, album and
   artwork**, its **timeline** (drag to jump), **previous, play/pause and next**, and the PC's own **volume** with **mute**.
-- The phone asks only while that page is open, about once a second; the timeline plays forward on the phone between
-  answers, and a tap shows at once (the PC's next answer confirms it).
+- The phone asks only while that page is open, about once a second (and less often for the Lock Screen controls, below); the
+  timeline plays forward on the phone between answers, and a tap shows at once (the PC's next answer confirms it).
 - With nothing playing, or Now Playing turned off on the PC, the page says so and keeps the media keys (play/pause, next,
   previous, volume, mute), which work through the keyboard as before.
 - **On the PC:** Settings › **Now Playing** › *Show what plays on this PC on paired iPhones, and let them change its volume*
   (on by default).
+
+### Lock Screen controls (M2.6)
+
+What plays on the PC, in the iPhone's own player: on the Lock Screen, in Control Center and in the Dynamic Island, with its
+title, artist and artwork, play/pause, previous, next and the timeline. The PC's music can be paused or skipped without
+opening Companion.
+
+- **Turning them on:** the switch *Lock Screen controls* under the card in Actions › **Media**. Off at first, and kept on that
+  phone. On the PC nothing has to be set, as long as Now Playing is on.
+- **They come up** once the Media page is open and the PC plays something, or right when the switch is turned on (or *Show
+  again* is tapped) for whatever the PC has then, paused or not. Opening Companion only for the touchpad never stops music on
+  the phone. iOS shows them as soon as Companion isn't in front, never while it is.
+- **They take the iPhone's sound.** iOS has one player, for the app that plays sound. Turning them on stops music or a podcast
+  on the phone; starting something on the phone takes the player over, while the PC plays on. A call pauses them: iOS should
+  bring them back after it, and *Show again* does otherwise.
+- **They end by themselves,** because they cost some battery: after 30 minutes paused, 5 minutes with nothing playing or 2
+  minutes without the PC. The switch ends them at once; so does swiping Companion away, or another device taking over.
+- **Meanwhile the phone stays connected** in the background, only for this: held buttons are released, Live stops, Screen
+  Preview closes, and what the PC sends waits and is announced by a notification, as when Companion is closed.
+- **Only iOS's own buttons.** Its volume slider there is the iPhone's; the PC's volume stays in Companion.
 
 ### Power
 
@@ -106,8 +126,39 @@ an opt-in check for new versions (at the end).
 - **The volume** is the default output's (`IAudioEndpointVolume`), 0 to 100 and mute. A slider sends at most every 100 ms
   and always its last value; the PC works only the latest volume and coalesces reads, so a finger on the slider never piles
   up work.
-- **Nothing runs on its own:** every read answers the phone's `media.get`, sent only while the Media page is open.
+- **Nothing runs on its own:** every read answers the phone's `media.get`, sent only while the Media page is open or the Lock
+  Screen controls run.
 - **Privacy:** titles, artists and albums never reach a log (`ToString` hides them). They go only to the session in control.
+
+### Lock Screen controls (M2.6)
+
+Live Activities are for native apps, and iOS gives its player to a web app only while that app plays sound, which is also the
+only thing that keeps it running in the background. So while the controls are up, the phone plays two sounds nobody hears and
+describes the PC's track with the Media Session API (`src/web/src/lockScreen.ts`). The rules below come from WebKit's source
+(`MediaElementSession.cpp`, `HTMLMediaElement.cpp`, `MediaSession.cpp`; branches safari-7625 and safari-7626).
+
+- **Two sounds,** because the player's play or pause button follows a sound, never what the page says. The *keeper* plays the
+  whole time and keeps Companion running; the *face* plays while the PC plays and is paused while it is paused. iOS shows the
+  sound a tap touched last, so the face always comes after the keeper.
+- **The sound** is made in the page: ten seconds of a 24 Hz tone at −63 dB that loop without a seam. Never muted and never at
+  volume 0: neither would count as playing.
+- **A tap first.** iOS lets a page start sound only from a tap. The first tap anywhere in Companion loads both sounds, which
+  plays nothing and stops nothing, and lets them start later without one, when the PC starts to play.
+- **By how things are, not by events:** one function (`sync`) looks at the sounds, the connection and the PC's last answer
+  and puts the player right, on every change and every 5 seconds. A late or missed event can't leave it wrong.
+- **A call or another app** (`navigator.audioSession.state` is `interrupted`): the sounds are left alone, because iOS starts
+  them again itself, but not once the page touched them. In the background the session ends 5 seconds later, before iOS stops
+  the page. **Headphones that go away** pause the sounds without that state: they go on after 0.3 s.
+- **`playbackState` is never set in Safari:** WebKit would then press *pause* on the PC when a call comes in.
+- **Taps** show at once, and the PC has 2.5 s to follow. *Play* and *pause* go to the PC only when they change something, never
+  as a toggle: an earphone taken out sends *pause* too. The timeline sends a position at most every 250 ms (over 12 messages a
+  second the PC would close the session). A tap while the PC is out of reach does nothing, now or later.
+- **The PC is asked** every 2.5 s while it plays, every 5 s while it is paused, and every second for 5 s after a tap.
+- **`file.hold`** tells the PC to keep new files while Companion is connected in the background, where nobody would see them
+  arrive ([send-to-iphone.md](send-to-iphone.md#notifications-step-by-step)).
+- **Settings › Developer** on the phone lists what the controls did (times and events, never titles): how iOS treats them
+  can't be seen from the PC.
+- **Phones and tablets only.** In a browser on the PC itself, Windows would take the silent sound for something the PC plays.
 
 ### Power
 
@@ -144,7 +195,7 @@ has the full shapes.
 |---|---|---|
 | `buttons.state {buttons}` | PC → phone | The owner's buttons, after session.ready and on every change |
 | `buttons.run {id, req}` | phone → PC | Press one; answered `buttons.result {req, id, ok, error?}` |
-| `media.get` | phone → PC | What plays, please (while the Media page is open) |
+| `media.get` | phone → PC | What plays, please (while the Media page is open or the Lock Screen controls run) |
 | `media.control {action, positionMs?}` | phone → PC | play, pause, toggle, next, previous, seek |
 | `media.volume {level?, muted?}` | phone → PC | The PC's volume, its mute, or both |
 | `media.state {session, volume, error?}` | PC → phone | The answer to each of the three |
@@ -163,6 +214,11 @@ reliable budget).
 - Now Playing shows the session Windows shows; an app that doesn't tell Windows (some players) shows nothing, but the media
   keys still reach it.
 - Sleep isn't possible on request on a PC with modern standby only: Hibernate is offered there.
+- **Lock Screen controls:** one player at a time on the phone, so they and the phone's own music exclude each other. The title of
+  what plays shows on the locked phone, and whoever holds it can pause and skip, as with any music app. Headphones that
+  switch by themselves (AirPods) may leave the PC for the iPhone, because the iPhone plays a sound: in the iPhone's Settings,
+  the AirPods' *Connect to This iPhone* › *When Last Connected to This iPhone* stops that. How long iOS keeps a web app
+  running this way is iOS's decision.
 
 ## Installing and updates (M2.5)
 
@@ -216,6 +272,9 @@ Overview (see *Installing and updates*).
 The fourth look, on `6d40c18` (published as alpha.8): the window opens at start, comes back in front after *Install*
 with the card, opens from the Start menu, and comes to the front when Companion is opened again while it runs.
 
+**Lock Screen controls (M2.6):** checked by machine only so far (unit tests with a pretend iPhone, the session tests, and the
+browser check in Chrome: the track, the buttons and the background). Not tried on an iPhone yet.
+
 ## What to try (the owner)
 
 1. **Buttons:** on the PC, *Add some examples*, then make an app button (choose Spotify or another app from the Start
@@ -234,3 +293,11 @@ with the card, opens from the Start menu, and comes to the front when Companion 
    **Opening:** quit, then open Companion from the Start menu: the window opens. Open it from the Start menu again while
    it runs: does its window come to the front? After a restart of the PC (Start with Windows): only the icon, no window.
 6. **Update check:** turn it on in Settings › General (nothing shows while there's no newer release).
+7. **Lock Screen controls (M2.6):** play something on the PC, open Actions › Media on the iPhone and turn on *Lock Screen
+   controls*.
+   - Go to the Home Screen: is the track in the Dynamic Island? In Control Center, and on the Lock Screen, with its artwork?
+   - Pause, play, next, previous and the timeline there: does the PC follow, and does the button show the right state? Pause on
+     the PC itself: does the iPhone's button follow?
+   - Leave the iPhone locked for ten minutes with the PC playing, then skip a track: does it still work?
+   - A call (or Siri) in between; headphones taken out; music started on the iPhone, then *Show again* in Companion.
+   - If something goes wrong: Settings › Developer › *Lock Screen controls: last events* says what the iPhone did.

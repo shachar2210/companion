@@ -333,10 +333,14 @@ key, so the bar is: nothing here may do more than the owner set up, or be steere
 
 - **Read only Windows' own media session** (what its volume flyout shows): title, artist, album, artwork, status and
   timeline, and the default output's volume. Nothing about the app or its window, no window titles, no files.
-- **Asked for, never pushed:** only while the phone's Media page is open, about once a second; nothing runs on the PC
-  otherwise. The owner's switch turns it off (answered `disabled`, nothing read). Titles never reach a log; artwork is
+- **Asked for, never pushed:** only while the phone's Media page is open, about once a second, or its Lock Screen controls run,
+  less often (M2.6); nothing runs on the PC otherwise. The owner's switch turns it off (answered `disabled`, nothing read). Titles never reach a log; artwork is
   re-encoded on the PC (a JPEG of at most 300 px), so what the phone gets is always a plain picture.
 - **Controls** are the session's own (play, pause, skip, seek) and the volume: no more than the media keys already did.
+- **Lock Screen controls (M2.6), off until the owner turns them on, on the phone:** the session then goes on while the phone is
+  locked or shows another app. Held buttons and keys are released, Live and Screen Preview stop, and nothing but the player's
+  own buttons (play, pause, skip, seek) sends anything. It ends by itself when nothing plays, after half an hour paused, or
+  when the PC is out of reach.
 
 **Power.**
 
@@ -364,7 +368,9 @@ key, so the bar is: nothing here may do more than the owner set up, or be steere
 
 - **A button does what the owner set up** for whoever holds the paired phone, as the keyboard does: a website button opens
   that site, a text button types that text into whatever is in front.
-- **What plays on the PC** is visible to the paired phone while Now Playing is on (titles and artwork).
+- **What plays on the PC** is visible to the paired phone while Now Playing is on (titles and artwork). With the Lock Screen
+  controls on, it also shows on the locked phone, and whoever holds the phone can pause and skip there without unlocking it, as
+  with any music app.
 - **Power:** a paired phone can lock the PC or put it to sleep at once, and restart or shut it down after 30 seconds unless
   someone cancels.
 - **The update check** tells GitHub that a Companion of this version runs at this IP address, once a day, while it is on.

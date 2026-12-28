@@ -7,7 +7,7 @@ phone app to install and no cloud service in between: the iPhone opens Companion
 and talks straight to the PC on your home network. (Only notifications, if you turn them on, go through Apple's push
 service.)
 
-> **Status: early Alpha (0.1.0-alpha.9).** It works day to day on the developer's PC, iPhone and iPad. It has not yet
+> **Status: early Alpha (0.1.0-alpha.10).** It works day to day on the developer's PC, iPhone and iPad. It has not yet
 > been set up on a second PC. Expect rough edges; [known limits](#known-limits) and the
 > [release notes](docs/release-notes.md) say what has and hasn't been verified.
 > **[Download the latest release](https://github.com/shachar2210/companion/releases).**
@@ -19,7 +19,7 @@ files the PC sent.
 
 <p>
   <img src="docs/images/phone-buttons.png" alt="Actions › Buttons: nine cards, each with a line icon on a colored chip: Spotify, VS Code, Downloads, YouTube, Email sign-off, Mute mic, Screenshot, Task Manager and Calendar" width="250">
-  <img src="docs/images/phone-media.png" alt="Actions › Media: Night Drive by The Example Band with its artwork, the timeline, previous, pause and next, and the PC's volume" width="250">
+  <img src="docs/images/phone-media.png" alt="Actions › Media: Night Drive by The Example Band with its artwork, the timeline, previous, pause and next, the PC's volume, and the switch for the Lock Screen controls" width="250">
   <img src="docs/images/phone-pc.png" alt="Actions › PC: the presentation remote, then Lock, Screen off, Sleep, Restart and Shut down" width="250">
 </p>
 <p>
@@ -66,7 +66,8 @@ iPhone, with sample photos; the PC's name is shown as "My PC".*
   press a shortcut), with an icon (or the app's own) and a color; tap them on the iPhone in Actions › Buttons. The
   iPhone only presses them: what they do stays on the PC.
 - **Now Playing:** Actions › Media shows what plays on the PC (Spotify, YouTube in a browser, most players) with its
-  artwork and timeline, play, pause, skip and the PC's own volume.
+  artwork and timeline, play, pause, skip and the PC's own volume. **Lock Screen controls** (off until you turn them on) put
+  it in the iPhone's own player too: the Lock Screen, Control Center and the Dynamic Island.
 - **Power and presenting:** Actions › PC locks the PC, turns off its screen, puts it to sleep (or hibernates it), and
   restarts or shuts it down after a 30-second countdown you can cancel. The **presentation remote** is a big Next and Back
   for slides, with Start, Black, End and a talk timer.
@@ -201,6 +202,8 @@ More: [SECURITY.md](SECURITY.md) · [threat model](docs/security.md).
   the other power actions and the presentation remote weren't reported item by item yet.
 - **Now Playing** shows what Windows shows in its own volume flyout; an app that doesn't tell Windows shows nothing (its
   media keys still work).
+- **Lock Screen controls** use the iPhone's one music player, so music on the iPhone and they exclude each other. Not tried on
+  an iPhone yet.
 - **Live video uses the PC's CPU:** Windows' own software encoder (hardware encoding is off: it failed on the developer's
   PC). A still desktop costs almost nothing; full-screen video about a core at 1080p, half that at 720p. One display at
   a time; Windows "N" editions need the Media Feature Pack. Live needs the PC's display on for its full frame rate.

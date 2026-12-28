@@ -1,7 +1,7 @@
 # Companion: notes for Claude Code
 
 Phone-to-PC companion: a Windows host (C#/.NET 10) plus a phone web client (React/TS/Vite) talking over
-one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: `docs/reports/m0-report.md`, `docs/reports/m0.5-report.md`, then `docs/reports/m1.0a-report.md`, `docs/reports/m1.1-report.md`, `docs/m1.2-keyboard.md`, `docs/reports/m1.3-report.md`, `docs/reports/m1.4-report.md`, `docs/reports/m1.5-report.md`, `docs/reports/m1.6-report.md`, `docs/reports/m1.7-report.md`, `docs/reports/m1.8-report.md` (the reliability review: findings, what is still a risk, and a manual checklist) and `docs/reports/m1.9-report.md` (two connection methods, Local HTTPS experimental: `docs/local-https.md`; simpler Settings), then `docs/reports/m2.0-audit.md` (the release-readiness audit: findings, residual risks, what the owner still decides), then `docs/reports/m2.2-report.md` (Screen Preview's tap to click and Live video: completion report, measurements, device checklist), then `docs/reports/m2.3-report.md` (photos from the iPhone to the PC; design and the owner's checklist: `docs/photos.md`), then `docs/reports/m2.4-report.md` (videos to the PC, Send to iPhone and notifications; designs: `docs/photos.md`, `docs/send-to-iphone.md`), then `docs/reports/m2.5-report.md` (the owner's buttons, Now Playing, power, the presentation remote, installing and update checks; design: `docs/buttons.md`) (milestone reports and plans live in `docs/reports`; plan: `docs/reports/m1-plan.md`; later phases: `docs/reports/m1.5-profiles-proposal.md`; the desktop app: `docs/desktop.md`; HTTPS for new users: `docs/https-setup.md`; publishing: `docs/release-checklist.md`; what each release contains and what is still unverified:
+one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: `docs/reports/m0-report.md`, `docs/reports/m0.5-report.md`, then `docs/reports/m1.0a-report.md`, `docs/reports/m1.1-report.md`, `docs/m1.2-keyboard.md`, `docs/reports/m1.3-report.md`, `docs/reports/m1.4-report.md`, `docs/reports/m1.5-report.md`, `docs/reports/m1.6-report.md`, `docs/reports/m1.7-report.md`, `docs/reports/m1.8-report.md` (the reliability review: findings, what is still a risk, and a manual checklist) and `docs/reports/m1.9-report.md` (two connection methods, Local HTTPS experimental: `docs/local-https.md`; simpler Settings), then `docs/reports/m2.0-audit.md` (the release-readiness audit: findings, residual risks, what the owner still decides), then `docs/reports/m2.2-report.md` (Screen Preview's tap to click and Live video: completion report, measurements, device checklist), then `docs/reports/m2.3-report.md` (photos from the iPhone to the PC; design and the owner's checklist: `docs/photos.md`), then `docs/reports/m2.4-report.md` (videos to the PC, Send to iPhone and notifications; designs: `docs/photos.md`, `docs/send-to-iphone.md`), then `docs/reports/m2.5-report.md` (the owner's buttons, Now Playing, power, the presentation remote, installing and update checks; design: `docs/buttons.md`, with M2.6's Lock Screen controls) (milestone reports and plans live in `docs/reports`; plan: `docs/reports/m1-plan.md`; later phases: `docs/reports/m1.5-profiles-proposal.md`; the desktop app: `docs/desktop.md`; HTTPS for new users: `docs/https-setup.md`; publishing: `docs/release-checklist.md`; what each release contains and what is still unverified:
 `docs/release-notes.md`; the tester's checklist shipped in the ZIP: `docs/release/ALPHA-TEST-CHECKLIST.txt`).
 
 ## Commands (run from the repo root)
@@ -386,7 +386,8 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
     memory only and never sends their names.
 - Send to iPhone (M2.4, `docs/send-to-iphone.md`): the PC offers files to the phone; the phone never asks for one.
   - **Who:** the `files` feature is granted like `keyboard`, only by hosts with an `Outbox`; items go only to the session
-    in control. There is no client message that names a file or path: `file.accept`, `file.decline` and `file.ack` only.
+    in control. There is no client message that names a file or path: `file.accept`, `file.decline`, `file.ack` and
+    (M2.6) `file.hold` only.
   - **The outbox** (`Outbox`) holds paths in memory for the app's lifetime only (50 waiting, 256 MiB each, 24 h); a file is
     read when it goes (`RandomAccess`, shared read), and `changed`/`unreadable` stop it. Chunks (`file.data` + ≤ 8 binary
     parts) go under the connection's binary sequence lock, at most `FileProtocol.MaxInFlight` (4) unacknowledged; an
@@ -440,11 +441,30 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
     Tests use `FakeShellLauncher`: never open anything on the owner's desktop from a test.
 - Now Playing (M2.5): Windows' media session manager and the default output's volume (`WindowsMedia`), by vtable slots read
   from `C:\Windows\System32\WinMetadata` (no CsWinRT/SDK projection), on one MTA thread, async waited by `IAsyncInfo`.
-  - **Asked, never pushed:** only `media.get` from an open Media page; no PC timer. The owner's switch (`desktop.json`
-    `nowPlaying`, on when absent) is read per request (`disabled`: nothing read). One request at a time per session, the
-    latest volume only. Artwork once per session (`media.art`), re-encoded ≤ 300 px. Titles never reach a log.
+  - **Asked, never pushed:** only `media.get` from an open Media page or running Lock Screen controls (M2.6); no PC timer.
+    The owner's switch (`desktop.json` `nowPlaying`, on when absent) is read per request (`disabled`: nothing read). One
+    request at a time per session, the latest volume only. Artwork once per session (`media.art`), re-encoded ≤ 300 px.
+    Titles never reach a log.
   - **Tests:** `FakeMediaSource` and `DryRunMedia`. The opt-in `RealMediaTests` (`COMPANION_MEDIA_TESTS=1`) only reads and
     prints yes or no; never play, pause, skip, seek or change the volume of the owner's PC from a test.
+- Lock Screen controls (M2.6, `docs/buttons.md#lock-screen-controls-m26-1`, `src/web/src/lockScreen.ts`): Now Playing in the
+  iPhone's own player, which iOS gives a web app only while it plays sound: two sounds nobody hears, plus the Media Session API.
+  - **Rules from WebKit's source** (don't change one without reading it again): the keeper plays all the time, the face only
+    while the PC plays, and the face is always touched after the keeper (iOS shows the last one touched in a tap, and takes the
+    play/pause icon from it). Never mute them or set volume 0; never `load()` one that plays; never touch them while
+    `audioSession.state` is `interrupted` (iOS starts them again itself). Never set `playbackState` on WebKit (a call would press
+    pause on the PC). No timeline is `duration: Infinity`; no seekbackward or seekforward (they replace the skip buttons).
+  - **Only the owner starts it:** off by default, kept on the phone (`companion.lockscreen.v1`), up only with the Media page open
+    (it ends the phone's own music); any other tap only loads the sounds. It ends by itself (30 min paused, 5 min nothing, 2 min
+    no PC). Never offered in a browser on the PC, whose Now Playing it would show up in.
+  - **Taps there:** play and pause only on a change, never a toggle (an earphone taken out says pause); a seek at most every
+    250 ms (the `media` budget closes the session); nothing is queued while the PC is out of reach.
+  - **The session in the background** exists only while the controls run (`HostConnection.pageHidden`): everything held is
+    released, Live and Screen Preview stop, and `file.hold` makes the PC notify instead of sending. A new feature that sends or
+    shows something must decide what it does there.
+  - **Tests:** pretend sounds and a pretend player. The browser check starts Chrome with `--mute-audio` and without
+    `HardwareMediaKeyHandling`, so nothing reaches this PC's sound or its media session: keep both. What iOS really does comes
+    only from the owner (Settings › Developer lists the events; never a title).
 - Power (M2.5): `Win32PowerControl`: lock, screen off (with modern standby and the user's desktop in front a black screen,
   `BlackScreen`, gone at the first input; else `SC_MONITORPOWER` sent once to a hidden window of Companion's own, never
   `HWND_BROADCAST`: late copies turned the screen off again, and real display-off on modern standby means standby, where
@@ -475,7 +495,7 @@ one WebSocket. Spec: `docs/PRODUCT_SPEC_v0.1.md`. Current state and next steps: 
   or Explorer's Send to entry.
   Each `--state-dir` is its own single instance (`SingleInstance.NameFor`, M2.0), so a second test copy or a
   verification run never wakes or blocks one that is running; options without `--state-dir` share one name.
-- Release (M1.7, M2.0): the version is `<Version>` in `Directory.Build.props` (0.1.0-alpha.9, published 2026-12-28 from `1beeb40`, the in-app scanner bundled; 0.1.0-alpha.8, published 2026-12-27 from `6d40c18`, the M2.5 one, buttons, Now Playing, power, the presentation remote and installing; 0.1.0-alpha.7, published 2026-12-22 from `a109b4f`, the M2.4 one, videos, Send to iPhone and notifications; 0.1.0-alpha.6, published 2026-12-22 from
+- Release (M1.7, M2.0): the version is `<Version>` in `Directory.Build.props` (0.1.0-alpha.10, the M2.6 one, Lock Screen controls, built for the owner to try, not published; 0.1.0-alpha.9, published 2026-12-28 from `1beeb40`, the in-app scanner bundled; 0.1.0-alpha.8, published 2026-12-27 from `6d40c18`, the M2.5 one, buttons, Now Playing, power, the presentation remote and installing; 0.1.0-alpha.7, published 2026-12-22 from `a109b4f`, the M2.4 one, videos, Send to iPhone and notifications; 0.1.0-alpha.6, published 2026-12-22 from
   `a75d0e8`, the M2.3 one, photos to the PC; 0.1.0-alpha.5, published 2026-11-23 from `e44d1a0`, the M2.2 one, Screen Preview and Live; 0.1.0-alpha.4, published 2026-11-15 from `f9c8881`, the M2.0 one; 0.1.0-alpha.3 is packaged from `6831dcb`, whose ZIP names its id from before the history rewrite, 0.1.0-alpha.2 is the earlier private Alpha's ZIP;
   never reuse a version for different contents). Packages go to `dist/release`, never `dist/companion`.
   `package-release.mjs` packages only a committed working tree (the ZIP names its commit) and removes the developer

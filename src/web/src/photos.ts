@@ -234,6 +234,11 @@ export class PhotoClient {
     return this.batch !== null
   }
 
+  /** M2.6: Companion is in front again after a time in the background, still connected: a send on its way keeps the screen on again. */
+  pageShown(): void {
+    if (this.batch && this.snapshot.connected) this.env.keepAwake?.(true)
+  }
+
   /** A session became ready; photos are available only if the PC granted the photos feature. */
   sessionStarted(features: readonly string[], secure: boolean): void {
     this.update({ available: features.includes('photos'), connected: true, secure, enabled: null, videos: null })

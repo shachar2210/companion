@@ -74,6 +74,10 @@ export class PushClient {
   private snapshot: PushSnapshot
   private key: string | null = null
   private session = 0
+  /** M2.6: Companion is in the background, maybe still connected. */
+  private hidden = false
+  /** This session receives what waits on the PC. */
+  private receives = false
 
   constructor(port: PushPort, env: PushEnvironment) {
     this.port = port
@@ -91,11 +95,24 @@ export class PushClient {
   sessionStarted(features: readonly string[]): void {
     this.session += 1
     this.update({ available: features.includes('notifications'), connected: true, permission: this.env.permission() })
-    // What waited on the PC arrives now: a notification that said so has done its job.
-    if (features.includes('files')) this.env.clearWaiting?.()
+    this.receives = features.includes('files')
+    this.clearWaiting()
+  }
+
+  /** M2.6: Companion went to the background, or is in front again. */
+  pageHidden(hidden: boolean): void {
+    if (hidden === this.hidden) return
+    this.hidden = hidden
+    this.clearWaiting()
+  }
+
+  /** What waited on the PC arrives now: a notification that said so has done its job. Not in the background: there it still waits. */
+  private clearWaiting(): void {
+    if (this.receives && !this.hidden) this.env.clearWaiting?.()
   }
 
   sessionEnded(): void {
+    this.receives = false
     this.key = null
     this.update({ available: false, connected: false, busy: false })
   }

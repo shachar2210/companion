@@ -137,6 +137,8 @@ export class FileInbox {
   /** Items the owner dismissed: offered again, they are declined. */
   private readonly dismissed = new Set<number>()
   private chunk: Chunk | null = null
+  /** M2.6: Companion is in the background: the PC keeps what is new, and says so with a notification. */
+  private onHold = false
 
   constructor(port: InboxPort, env: InboxEnvironment = browserEnvironment) {
     this.port = port
@@ -152,6 +154,19 @@ export class FileInbox {
 
   sessionStarted(features: readonly string[]): void {
     this.update({ available: features.includes('files') })
+    // Connected again while in the background: said before anything the PC offers is answered.
+    if (this.onHold && this.snapshot.available) this.port.send({ type: 'file.hold', hold: true })
+  }
+
+  /**
+   * M2.6: whether the PC should keep new things for now. While Companion is connected in the background, a file would arrive
+   * where nobody sees it, and without the notification that says something waits. What is on its way still finishes.
+   */
+  hold(on: boolean): void {
+    if (on === this.onHold) return
+    this.onHold = on
+    if (!on && this.snapshot.receiving) this.env.keepAwake?.(true) // iOS let go of it in the background.
+    if (this.snapshot.available) this.port.send({ type: 'file.hold', hold: on })
   }
 
   /** The session ended: a chunk half here is dropped; whole chunks stay, and the PC offers the rest again next time. */
@@ -232,6 +247,8 @@ export class FileInbox {
   }
 
   private onOffer(offer: Extract<FileHostMessage, { type: 'file.offer' }>): void {
+    // Offered before the PC heard file.hold: it takes the offer back, and makes it again once Companion is in front.
+    if (this.onHold) return
     if (this.dismissed.has(offer.id)) {
       this.port.send({ type: 'file.decline', id: offer.id, error: 'dismissed' })
       return

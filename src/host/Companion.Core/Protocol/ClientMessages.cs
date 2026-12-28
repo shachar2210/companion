@@ -262,6 +262,12 @@ public sealed record FileDeclineMessage(int Id, string Error) : ClientMessage;
 public sealed record FileAckMessage(int Id, long Offset) : ClientMessage;
 
 /// <summary>
+/// M2.6: while <paramref name="Hold"/>, the phone takes nothing new (<c>file.hold</c>): Companion stays connected in the background
+/// for its Lock Screen controls, where nobody would see a file arrive. What waits is announced by a notification instead.
+/// </summary>
+public sealed record FileHoldMessage(bool Hold) : ClientMessage;
+
+/// <summary>
 /// M2.4: this device's Web Push subscription (<c>push.subscribe</c>): where its notifications go and the keys that encrypt
 /// them for it alone. Kept on the PC for this device only; never logged.
 /// </summary>
@@ -282,7 +288,10 @@ public sealed record PushTestMessage : ClientMessage;
 /// </summary>
 public sealed record ButtonsRunMessage(string Id, int Req) : ClientMessage;
 
-/// <summary>M2.5: what plays on the PC and its volume, please (<c>media.get</c>), while the phone's Media page is open.</summary>
+/// <summary>
+/// M2.5: what plays on the PC and its volume, please (<c>media.get</c>), while the phone's Media page is open or its Lock Screen
+/// controls run (M2.6).
+/// </summary>
 public sealed record MediaGetMessage : ClientMessage;
 
 /// <summary>M2.5: ask the app that plays to do <paramref name="Action"/> (<c>media.control</c>); a seek carries <paramref name="PositionMs"/>.</summary>

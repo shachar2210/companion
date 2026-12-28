@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useSyncExternalStore } from 'react'
 import type { ConnectionSnapshot, HostConnection } from '../connection'
 import { SOURCES, THRESHOLDS, type DiagnosticSource, type Diagnostics, type DiagnosticsSnapshot } from '../diagnostics'
 import { transport } from '../environment'
@@ -142,12 +142,35 @@ export function SettingsSheet({ settings, snapshot, diagnostics, diagnosticsSnap
             : 'Round-trip time appears after the first ping (every 2 s while connected).'}
         </p>
         {settings.diagnostics && <DiagnosticsPanel snapshot={diagnosticsSnapshot} diagnostics={diagnostics} />}
+        <LockScreenEvents connection={connection} />
 
         <button type="button" className="text-button" onClick={() => onChange(DEFAULT_SETTINGS)}>
           Reset to defaults
         </button>
       </section>
     </div>
+  )
+}
+
+/**
+ * M2.6: what the Lock Screen controls did, newest first: how the iPhone treats them can't be seen from the PC. Times and events
+ * only, never what played; kept until the app closes, and shown once there is something.
+ */
+function LockScreenEvents({ connection }: { connection: HostConnection }) {
+  const { events } = useSyncExternalStore(connection.lockScreen.subscribe, connection.lockScreen.getSnapshot)
+  if (events.length === 0) return null
+  return (
+    <details className="event-list">
+      <summary>Lock Screen controls: last events</summary>
+      <ol>
+        {[...events].reverse().map((event, i) => (
+          <li key={events.length - i}>
+            <time>{new Date(event.at).toTimeString().slice(0, 8)}</time>
+            <span>{event.text}</span>
+          </li>
+        ))}
+      </ol>
+    </details>
   )
 }
 

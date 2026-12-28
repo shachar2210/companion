@@ -28,7 +28,7 @@ then make both sides pass.
   | screen | Screen Preview's requests (M2.1, M2.2) | 20 | 8 | session closed (`4008`) |
   | live | `live.ack` (M2.2) | 90 | 60 | session closed (`4008`) |
   | photo | `photo.offer`, `photo.cancel`, `photo.end` (M2.3); a photo's binary parts draw nothing | 64 | 32 | session closed (`4008`) |
-  | file | `file.accept`, `file.decline`, `file.ack` (M2.4) | 256 | 256 | session closed (`4008`) |
+  | file | `file.accept`, `file.decline`, `file.ack` (M2.4), `file.hold` (M2.6) | 256 | 256 | session closed (`4008`) |
 
   M2.4's `push.subscribe`, `push.unsubscribe` and `push.test` draw from **control** (at most a few per session).
 
@@ -88,11 +88,12 @@ Input is accepted only after `session.ready`. Pings are allowed in any state aft
 | `file.accept` | M2.4: `id` (the PC's item), `from`: bytes this phone already holds of it (0 for all) | file; needs `files` |
 | `file.decline` | M2.4: `id`, `error`: `too_large`, `no_room`, `dismissed` or `failed` | file; needs `files` |
 | `file.ack` | M2.4: `id`, `offset`: bytes this phone now holds (one per whole chunk) | file; needs `files` |
+| `file.hold` | M2.6: `hold` (true or false): while true, offer nothing new (Companion is connected in the background) | file; needs `files` |
 | `push.subscribe` | M2.4: `endpoint` (an https URL, ≤ 1024 characters), `p256dh` (a P-256 point, base64url), `auth` (16 bytes, base64url): this device's Web Push subscription | control (≤ 2 KB); needs `notifications` |
 | `push.unsubscribe` | M2.4: forget this device's subscription | control; needs `notifications` |
 | `push.test` | M2.4: one notification in a few seconds (at most every 30 s) | control; needs `notifications` |
 | `buttons.run` | M2.5: `id` (8 base64url characters, one of the owner's buttons), `req` (1 to 2³¹−1, the phone's number for the press) | buttons (20 burst, 5/s); needs `buttons` |
-| `media.get` | M2.5: what plays and the volume, please (only while the Media page is open, about once a second) | media (30 burst, 12/s); needs `media` |
+| `media.get` | M2.5: what plays and the volume, please (only while the Media page is open, about once a second, or the Lock Screen controls run, less often: M2.6) | media (30 burst, 12/s); needs `media` |
 | `media.control` | M2.5: `action`: `play`, `pause`, `toggle`, `next`, `previous` or `seek` (with `positionMs`, 0 to a day; no other action carries it) | media; needs `media` |
 | `media.volume` | M2.5: `level` (0-100, an integer), `muted` (true or false), or both | media; needs `media` |
 | `power.run` | M2.5: `action`: `lock`, `screen_off`, `sleep`, `hibernate`, `restart` or `shutdown` | power (6 burst, 1/s); needs `power` |
@@ -441,6 +442,9 @@ What the owner sends from the PC: [send-to-iphone.md](send-to-iphone.md) has the
   it from what it holds. No answer for 30 seconds: it waits for the next session.
 - **The file is checked when it goes.** Its size must still be the one the owner chose (`file.cancel changed`); one the
   PC can't read is `unreadable`.
+- **On hold (M2.6).** After `file.hold {hold: true}` nothing new is offered and an offer not yet accepted goes back in line (the
+  phone leaves it unanswered); an item it took finishes. The session counts as not taking files, so what waits is announced by
+  a notification. It lasts until `{hold: false}` or the session's end, and starts off in every session.
 
 ## Notifications (M2.4)
 
@@ -464,8 +468,9 @@ The owner's buttons, what plays on the PC and its power: [buttons.md](buttons.md
   keys (the plan's tier 2, [m1-plan.md §6.2](reports/m1-plan.md)). Keys press on the receive loop like `action.run`, text
   types in chunks off it (one text button at a time: `busy`), apps, files, folders and sites open through the shell off it.
   One answer per press.
-- **Now Playing asks, the PC answers.** `media.get` only while the Media page is open; each control or volume change is
-  answered by a fresh `media.state`. The PC works one request at a time per session, the latest volume only. Artwork goes
+- **Now Playing asks, the PC answers.** `media.get` only while the Media page is open or the phone's
+  [Lock Screen controls](buttons.md#lock-screen-controls-m26) run (M2.6); each control or volume change is answered by a fresh
+  `media.state`. The PC works one request at a time per session, the latest volume only. Artwork goes
   once per session (`media.art`), before the state that names it; titles never reach a log.
 - **Power.** `lock` and `screen_off` at once; `sleep` or `hibernate` (only the one this PC offers: sleep needs S1–S3)
   answer after Windows returns (a PC that slept answers nothing); `restart` and `shutdown` start Windows' 30-second

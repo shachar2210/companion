@@ -134,6 +134,24 @@ describe('notifications', () => {
     expect(t.calls).toEqual(['clearWaiting'])
   })
 
+  it('keeps the notice that something waits while Companion is in the background, also when it connects there (M2.6)', () => {
+    const t = setup()
+    t.client.pageHidden(true)
+    t.client.sessionStarted(['files', 'notifications'])
+    expect(t.calls).toEqual([])
+    t.client.pageHidden(false)
+    t.client.pageHidden(false)
+    expect(t.calls).toEqual(['clearWaiting'])
+
+    const away = setup()
+    away.client.sessionStarted(['files'])
+    away.calls.length = 0
+    away.client.pageHidden(true)
+    away.client.sessionEnded()
+    away.client.pageHidden(false)
+    expect(away.calls).toEqual([]) // Not connected: nothing arrives yet.
+  })
+
   it('base64url round-trips the PC\'s key', () => {
     const bytes = fromBase64Url(KEY)
     expect(bytes.length).toBe(65)

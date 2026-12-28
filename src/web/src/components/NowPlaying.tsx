@@ -1,14 +1,16 @@
 import { useEffect, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import type { HostConnection } from '../connection'
+import { deviceNameFromUserAgent } from '../environment'
 import type { KeyboardController } from '../keyboardController'
 import { MORE_PAGES } from '../keyboardUi'
+import { lockScreenText } from '../lockScreen'
 import { clock } from '../nowPlaying'
 import { MoreButton } from './Press'
 
 /**
  * Actions › Media with Now Playing (M2.5): what plays on the PC, its artwork and timeline, play, pause and skip, and the PC's
- * own volume. The phone asks the PC about once a second while this page is open (never otherwise). Without a session, or with
- * Now Playing off on the PC, the media keys are still here.
+ * own volume. The phone asks the PC about once a second while this page is open. Without a session, or with Now Playing off on
+ * the PC, the media keys are still here. Below, the switch that puts all this in the iPhone's own player too (M2.6).
  */
 export function NowPlaying({ connection, keyboard, keysDisabled }: { connection: HostConnection; keyboard: KeyboardController; keysDisabled: boolean }) {
   const media = useSyncExternalStore(connection.media.subscribe, connection.media.getSnapshot)
@@ -23,6 +25,7 @@ export function NowPlaying({ connection, keyboard, keysDisabled }: { connection:
     return (
       <div className="now-playing" aria-busy="true">
         <div className="np-card np-skeleton" />
+        <LockScreenRow connection={connection} />
       </div>
     )
   }
@@ -130,6 +133,50 @@ export function NowPlaying({ connection, keyboard, keysDisabled }: { connection:
           </div>
         </div>
       )}
+      <LockScreenRow connection={connection} />
+    </div>
+  )
+}
+
+/**
+ * M2.6: Now Playing on the iPhone's Lock Screen, in Control Center and the Dynamic Island too (lockScreen.ts). Turning it on
+ * must start the phone's sounds within that same tap, so the switch and the button act at once.
+ */
+function LockScreenRow({ connection }: { connection: HostConnection }) {
+  const controls = connection.lockScreen
+  const { supported, enabled, phase } = useSyncExternalStore(controls.subscribe, controls.getSnapshot)
+  if (!supported) return null
+  const { text, button } = lockScreenText(phase, deviceNameFromUserAgent(navigator.userAgent, navigator.maxTouchPoints))
+  return (
+    <div className="np-phone" data-phase={phase}>
+      {!button && (
+        <span className="np-phone-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <rect x="6" y="2.5" width="12" height="19" rx="3" />
+            <path d="M10.5 5.8h3" />
+            <path d="M9.5 17v-2M12 17v-4M14.5 17v-2.6" />
+          </svg>
+        </span>
+      )}
+      <label className="np-phone-text" htmlFor="np-phone-switch">
+        <span className="np-phone-title">Lock Screen controls</span>
+        <span className="np-phone-sub" role="status">
+          {text}
+        </span>
+      </label>
+      {button && (
+        <button type="button" className="np-phone-button" onClick={() => controls.again()}>
+          {button}
+        </button>
+      )}
+      <input
+        type="checkbox"
+        role="switch"
+        id="np-phone-switch"
+        className="switch"
+        checked={enabled}
+        onChange={(e) => controls.setEnabled(e.target.checked)}
+      />
     </div>
   )
 }
@@ -179,12 +226,14 @@ function NoteMark() {
   )
 }
 
-/** Now, every `ms` milliseconds while `ms` > 0 (the timeline plays forward between the PC's answers). */
+/** Now, every `ms` milliseconds while `ms` > 0 and somebody looks (the timeline plays forward between the PC's answers). */
 function useTicker(ms: number): number {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     if (ms <= 0) return
-    const timer = setInterval(() => setNow(Date.now()), ms)
+    const timer = setInterval(() => {
+      if (document.visibilityState !== 'hidden') setNow(Date.now())
+    }, ms)
     return () => clearInterval(timer)
   }, [ms])
   return now

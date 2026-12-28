@@ -472,6 +472,18 @@ describe('cancel, stalls and the connection', () => {
     expect(t.awake).toEqual([true, false])
   })
 
+  it('asks for it again when Companion is back in front with a send still going (M2.6: iOS let go of it meanwhile)', () => {
+    const t = setup()
+    t.client.pageShown()
+    expect(t.awake).toEqual([])
+    t.client.choose([photo('a.jpg', 1000)])
+    t.client.pageShown()
+    expect(t.awake).toEqual([true, true])
+    t.client.sessionEnded()
+    t.client.pageShown() // Not connected: it asks once the send goes on.
+    expect(t.awake).toEqual([true, true])
+  })
+
   it('says the video, or how many photos and videos, when the send is over', () => {
     expect(doneWords(1, 'opened', false, 1)[0]).toBe('The video is on your PC, and open there now.')
     expect(doneWords(3, 'folder', false, 1)[0]).toBe('2 photos and a video are on your PC, shown in their folder.')

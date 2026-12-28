@@ -60,6 +60,18 @@ public sealed class SendService : IDisposable
     /// <summary>Notifications can go from this host (a push service and the owner's choice aside).</summary>
     public bool CanNotify => _push is not null;
 
+    /// <summary>A session of the phone takes what is sent now: in control, answering, and not holding (M2.6).</summary>
+    public bool IsTaken
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _sessions.Exists(s => s.IsTaking);
+            }
+        }
+    }
+
     internal void Register(SendSession session)
     {
         lock (_gate)
@@ -85,6 +97,20 @@ public sealed class SendService : IDisposable
             // settle, unless the phone is back first.
             ScheduleNotify();
         }
+    }
+
+    /// <summary>
+    /// A session began or stopped holding (M2.6): the window's words change, and what waits is announced once things settle, as
+    /// when the phone leaves.
+    /// </summary>
+    internal void HoldChanged(bool held)
+    {
+        if (held)
+        {
+            ScheduleNotify();
+        }
+
+        Outbox.RaiseChanged();
     }
 
     /// <summary>
@@ -293,6 +319,7 @@ internal sealed class SendSession(SendService service, ISendChannel channel, Fun
     private bool _started;
     private bool _ended;
     private bool _stalled;
+    private bool _held;
     private Current? _current;
 
     /// <summary>The item on its way: where it is, and what the phone acknowledged.</summary>
@@ -313,14 +340,14 @@ internal sealed class SendSession(SendService service, ISendChannel channel, Fun
         public SemaphoreSlim AckArrived { get; } = new(0);
     }
 
-    /// <summary>This session takes what waits now (it is in control with the feature, and not stalled).</summary>
+    /// <summary>This session takes what waits now (it is in control with the feature, not stalled, and the phone doesn't hold).</summary>
     public bool IsTaking
     {
         get
         {
             lock (_gate)
             {
-                return _started && !_ended && !_stalled && channel.CanTake;
+                return _started && !_ended && !_stalled && !_held && channel.CanTake;
             }
         }
     }
@@ -349,7 +376,7 @@ internal sealed class SendSession(SendService service, ISendChannel channel, Fun
         Current? current;
         lock (_gate)
         {
-            if (!_started || _ended || _stalled || _current is not null || !channel.CanTake)
+            if (!_started || _ended || _stalled || _held || _current is not null || !channel.CanTake)
             {
                 return;
             }
@@ -365,6 +392,39 @@ internal sealed class SendSession(SendService service, ISendChannel channel, Fun
 
         service.Outbox.RaiseChanged(); // Outside this session's lock: the window refreshes.
         _ = OfferAsync(current);
+    }
+
+    /// <summary>
+    /// M2.6 (<c>file.hold</c>): while the phone holds, nothing new is offered, and an offer it hasn't answered goes back in line
+    /// (the phone leaves that one unanswered); an item it took finishes. It may come before <see cref="Start"/>: the phone sends it
+    /// as soon as it hears that the session is ready.
+    /// </summary>
+    public void OnHold(FileHoldMessage message)
+    {
+        Current? offered = null;
+        lock (_gate)
+        {
+            if (_ended || _held == message.Hold)
+            {
+                return;
+            }
+
+            _held = message.Hold;
+            if (_held && _current is { Accepted: false } current)
+            {
+                offered = current;
+                _current = null;
+            }
+        }
+
+        if (offered is not null)
+        {
+            offered.Stop.Cancel();
+            service.Outbox.Requeue(offered.Entry);
+        }
+
+        service.HoldChanged(message.Hold);
+        Kick();
     }
 
     public async Task OnAcceptAsync(FileAcceptMessage accept)
