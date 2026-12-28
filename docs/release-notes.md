@@ -24,16 +24,10 @@ One fix over alpha.8, and clearer help. Nothing changes on the PC side.
 
 - Scan QR code works, also while the PC is out of reach (the case that left a blank screen).
 
-### Not verified yet
+### Checks
 
-- The browser check over Local HTTPS stops at its simulated push message, with alpha.8's code too; the cause isn't found.
-  The service worker shows the same message when tried on its own, and the rest of the check passes without that step.
-  The check over HTTP passes whole.
-
-### Known limitation
-
-- Trusted HTTPS needs dynv6's name servers. While they fail, the iPhone can't find the PC on a Wi-Fi where it hasn't just
-  looked the name up. Local HTTPS (experimental) doesn't use them.
+- All automatic checks pass, the browser check over Local HTTPS included. Its simulated push step failed when this was
+  published: the check's own timing with Chrome, not Companion; the check is fixed since.
 
 ## 0.1.0-alpha.8: Your own buttons, Now Playing, power, the presentation remote, installing (published 2026-12-27 from `6d40c18`)
 

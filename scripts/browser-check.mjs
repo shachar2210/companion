@@ -1063,15 +1063,30 @@ try {
       const registrationId = (await registered).registrations.find((r) => r.scopeURL === `${host.baseUrl}/` && !r.isDeleted).registrationId
       // What the worker itself reports (an exception, a console line), to say why should no notification show.
       const workerTarget = (await cdp('Target.getTargets', {}, null)).targetInfos.find((t) => t.type === 'service_worker' && t.url.startsWith(host.baseUrl))
-      const workerSession = workerTarget ? (await cdp('Target.attachToTarget', { targetId: workerTarget.targetId, flatten: true }, null)).sessionId : null
+      if (!workerTarget) throw new Error('the service worker should be running')
+      const workerSession = (await cdp('Target.attachToTarget', { targetId: workerTarget.targetId, flatten: true }, null)).sessionId
       const workerSaid = []
       const stopListening = browser.listen((message) => {
         if (message.sessionId === workerSession && /Runtime\.(exceptionThrown|consoleAPICalled)/.test(message.method)) workerSaid.push(JSON.stringify(message.params).slice(0, 400))
       })
-      if (workerSession) await cdp('Runtime.enable', {}, workerSession)
+      await cdp('Runtime.enable', {}, workerSession)
+      // Chrome loses a notification for good when a page or worker asks for the list while it is being shown (2026-12-28: this
+      // check asked every 25 ms and failed most of the time, though the worker had shown both). So the check only counts what
+      // the worker has finished, and asks for the list, or sends the next message, after that.
+      const inWorker = async (expression) => (await cdp('Runtime.evaluate', { expression, returnByValue: true }, workerSession)).result.value
+      await inWorker(`(() => {
+        self.__done = { showNotification: 0, getNotifications: 0 }
+        for (const name of Object.keys(self.__done)) {
+          const real = ServiceWorkerRegistration.prototype[name]
+          ServiceWorkerRegistration.prototype[name] = function (...args) { return real.apply(this, args).finally(() => { self.__done[name] += 1 }) }
+        }
+      })()`)
+      const handled = (count) => poll(() => inWorker(`Object.values(self.__done).every((n) => n >= ${count})`), `the worker to show message ${count} and tidy up`)
       const message = { web_push: 8030, notification: { title: 'From CHECK-PC', body: 'A photo is waiting. Tap to receive it.', navigate: `${host.baseUrl}/`, tag: 'companion-waiting-98' } }
       await cdp('ServiceWorker.deliverPushMessage', { origin: host.baseUrl, registrationId, data: JSON.stringify(message) })
+      await handled(1)
       await cdp('ServiceWorker.deliverPushMessage', { origin: host.baseUrl, registrationId, data: JSON.stringify({ ...message, notification: { ...message.notification, body: '2 photos are waiting. Tap to receive them.', tag: 'companion-waiting-99' } }) })
+      await handled(2)
       const showingNow = "navigator.serviceWorker.ready.then((r) => r.getNotifications()).then((list) => list.map((n) => [n.title, n.body, n.tag]))"
       try {
         await until(`${showingNow}.then((list) => list.some(([, body]) => body.startsWith('2 photos')))`, 'the notification the worker shows for the PC\'s message')
@@ -1083,12 +1098,12 @@ try {
         throw new Error(`${error.message} Registrations: ${registrations.join('; ')}. Worker: ${state} (target ${workerTarget?.url ?? 'none'}). Permission: ${permission}; a direct show: ${direct}. Showing: ${JSON.stringify(await evaluate(showingNow))}. The worker said: ${workerSaid.join(' | ') || 'nothing'}`)
       }
       const showing = await evaluate(showingNow)
-      if (!showing.every(([title]) => title === 'From CHECK-PC') || !showing.some(([, , tag]) => tag === 'companion-waiting-99')) {
+      if (showing.length !== 1 || showing[0][0] !== 'From CHECK-PC' || showing[0][2] !== 'companion-waiting-99') {
         throw new Error(`unexpected notifications: ${JSON.stringify(showing)}`)
       }
       stopListening()
       await evaluate("navigator.serviceWorker.ready.then((r) => r.getNotifications()).then((list) => list.forEach((n) => n.close()))")
-      pass(`the service worker shows the PC's declarative message in Chrome (${showing.length === 1 ? 'the newer one only' : `${showing.length} notices`})`)
+      pass(`the service worker shows the PC's declarative message in Chrome (the newer one only)`)
 
       // Companion goes to the background (it lets go of its connection), and the owner sends from the PC.
       await setHidden(true)
