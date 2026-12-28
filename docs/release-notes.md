@@ -10,7 +10,7 @@ The source of every commit is otherwise the same. ZIPs built before that date na
 | 0.1.0-alpha.3 | `c684646` | `6831dcb` |
 | 0.1.0-alpha.4, first candidate (replaced, never shared) | `50e3aa2` | `a0fdf29` |
 
-## 0.1.0-alpha.9: Scan QR code works without the PC (candidate, not yet published)
+## 0.1.0-alpha.9: Scan QR code works without the PC (published 2026-12-28 from `1beeb40`)
 
 One fix over alpha.8, and clearer help. Nothing changes on the PC side.
 
