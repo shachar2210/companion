@@ -20,9 +20,13 @@ One fix over alpha.8, and clearer help. Nothing changes on the PC side.
 - **Can't connect?** now also says that dynv6 itself may be having trouble, which no DNS setting on the iPhone fixes
   ([connection-troubleshooting.md](connection-troubleshooting.md#when-dynv6-itself-is-having-trouble-seen-2026-12-28)).
 
+### Tried on the owner's iPhone (2026-12-28)
+
+- Scan QR code works.
+
 ### Not verified yet
 
-- The scanner fix on a real iPhone: reproduced and checked in Chrome only, with a stand-in camera and the PC gone.
+- Scan QR code on a real iPhone while the PC is out of reach: checked in Chrome only, with a stand-in camera.
 - The browser check over Local HTTPS stops at its simulated push message, with alpha.8's code too; the cause isn't found.
   The service worker shows the same message when tried on its own, and the rest of the check passes without that step.
   The check over HTTP passes whole.
