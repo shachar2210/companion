@@ -10,7 +10,7 @@ The source of every commit is otherwise the same. ZIPs built before that date na
 | 0.1.0-alpha.3 | `c684646` | `6831dcb` |
 | 0.1.0-alpha.4, first candidate (replaced, never shared) | `50e3aa2` | `a0fdf29` |
 
-## 0.1.0-alpha.10: Lock Screen controls (not published yet)
+## 0.1.0-alpha.10: Lock Screen controls (published 2026-12-29 from `9dd37c9`)
 
 What plays on the PC, in the iPhone's own player. How it works and what to try:
 [buttons.md](buttons.md#lock-screen-controls-m26).
