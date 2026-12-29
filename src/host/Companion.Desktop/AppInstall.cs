@@ -63,7 +63,8 @@ internal static class VersionOrder
             return null;
         }
 
-        var text = version.Trim().TrimStart('v', 'V').Split('+', 2)[0];
+        // The build doesn't count, however it is written: "+1beeb40", or " (1beeb40)" as the running copy shows its version.
+        var text = version.Trim().TrimStart('v', 'V').Split(['+', ' '], 2)[0];
         var dash = text.IndexOf('-', StringComparison.Ordinal);
         var core = dash < 0 ? text : text[..dash];
         var pre = dash < 0 ? [] : text[(dash + 1)..].Split('.', StringSplitOptions.RemoveEmptyEntries);

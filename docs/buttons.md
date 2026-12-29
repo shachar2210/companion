@@ -272,8 +272,12 @@ Overview (see *Installing and updates*).
 The fourth look, on `6d40c18` (published as alpha.8): the window opens at start, comes back in front after *Install*
 with the card, opens from the Start menu, and comes to the front when Companion is opened again while it runs.
 
-**Lock Screen controls (M2.6):** checked by machine only so far (unit tests with a pretend iPhone, the session tests, and the
-browser check in Chrome: the track, the buttons and the background). Not tried on an iPhone yet.
+**Lock Screen controls (M2.6):** the owner, 2026-12-29, with the first alpha.10 build (`25deab2`): "looks like it works
+well", then "all working". Not reported point by point, so ten minutes locked, a call and headphones aren't confirmed one by one.
+
+**Updating** (the same day): starting alpha.10 while alpha.9 ran brought no *Update now*. The running copy compared its version
+with its build name, `0.1.0-alpha.9 (1beeb40)`, so nothing ever counted as newer, the online check included. Fixed; every
+version up to alpha.9 has it, so those are quit first and the new copy's *Install* replaces them.
 
 ## What to try (the owner)
 

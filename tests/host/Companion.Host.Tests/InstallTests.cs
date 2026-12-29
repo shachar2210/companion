@@ -226,6 +226,9 @@ public sealed class InstallTests : IDisposable
     [InlineData("v0.2.0", "0.1.9", 1)]
     [InlineData("0.1.0-alpha.8", "0.1.0-alpha.8+a1b2c3", 0)]
     [InlineData("0.1.0-alpha.8", "0.1.0-beta.1", -1)]
+    [InlineData("0.1.0-alpha.9 (1beeb40)", "0.1.0-alpha.10", -1)] // The running copy names its build: no update was ever offered.
+    [InlineData("0.1.0-alpha.10 (25deab2)", "0.1.0-alpha.9 (1beeb40)", 1)]
+    [InlineData("0.1.0-alpha.9 (1beeb40)", "0.1.0-alpha.9", 0)]
     [InlineData("not a version", "0.1.0", -1)]
     public void Versions_compare_as_releases_do(string a, string b, int order)
     {
@@ -250,7 +253,9 @@ public sealed class InstallTests : IDisposable
 
         Assert.Equal("0.1.0-alpha.9", offer?.Version); // Not the draft, nor pages elsewhere.
         Assert.Equal("https://github.com/shachar2210/companion/releases/tag/v0.1.0-alpha.9", offer?.Page.ToString());
+        Assert.Equal("0.1.0-alpha.9", UpdateCheck.Newest(json, "0.1.0-alpha.8 (6d40c18)")?.Version); // As the running copy names itself.
         Assert.Null(UpdateCheck.Newest(json, "0.1.0-alpha.9"));
+        Assert.Null(UpdateCheck.Newest(json, "0.1.0-alpha.9 (1beeb40)"));
         Assert.Null(UpdateCheck.Newest("{\"message\":\"rate limited\"}"u8, "0.1.0-alpha.8"));
         Assert.Null(UpdateCheck.Newest("not json"u8, "0.1.0-alpha.8"));
     }

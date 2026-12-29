@@ -33,9 +33,19 @@ What plays on the PC, in the iPhone's own player. How it works and what to try:
   by a notification, as when Companion is closed.
 - The Media page is a little taller, so the switch shows without scrolling.
 
-### Not tried yet
+### Fixed
 
-- On an iPhone: all of it was checked by machine only (unit and session tests, and the browser check in Chrome).
+- **A newer Companion was never offered as an update,** neither when it was started while the older one ran nor by the
+  optional check for new versions. The fix works for updates from this version on.
+
+### To update from 0.1.0-alpha.9 or older
+
+- Quit Companion first (right-click its icon next to the clock, **Quit Companion**), start this version's `Companion.exe`
+  and choose **Install**. Settings and pairings stay.
+
+### Tried on the owner's iPhone (2026-12-29)
+
+- The Lock Screen controls: the owner reports that they work.
 
 ## 0.1.0-alpha.9: Scan QR code works without the PC (published 2026-12-28 from `1beeb40`)
 

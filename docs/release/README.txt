@@ -99,6 +99,8 @@ UPDATE OR REMOVE
 ----------------
 Update: extract the new version and start its Companion.exe while Companion runs: the
 Overview offers Update now. Your settings and paired phones stay.
+From 0.1.0-alpha.9 or older: quit Companion first (right-click its icon next to the
+clock, Quit Companion), start the new Companion.exe and choose Install.
 
 Remove: Windows Settings > Apps > Companion > Uninstall (it asks whether your settings
 and pairings go too). If you never chose Install: in Companion's Settings, untick

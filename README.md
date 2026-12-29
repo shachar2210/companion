@@ -125,7 +125,8 @@ Details: [Trusted HTTPS](docs/https-setup.md) · [Local HTTPS](docs/local-https.
    access (choose **Allow**).
 6. **Install it** (optional): the Overview offers *Install Companion on this PC*. It copies itself to
    `%LOCALAPPDATA%\Programs\Companion` (no administrator rights), with a Start menu entry and an entry in Settings › Apps
-   to uninstall. **To update,** start a newer Companion.exe while the old one runs: the old one offers *Update now*.
+   to uninstall. **To update,** start a newer Companion.exe while the old one runs: the old one offers *Update now*
+   (0.1.0-alpha.9 and older don't: quit them first, then choose *Install* in the new one).
 
 ## Set up your iPhone
 
@@ -202,8 +203,8 @@ More: [SECURITY.md](SECURITY.md) · [threat model](docs/security.md).
   the other power actions and the presentation remote weren't reported item by item yet.
 - **Now Playing** shows what Windows shows in its own volume flyout; an app that doesn't tell Windows shows nothing (its
   media keys still work).
-- **Lock Screen controls** use the iPhone's one music player, so music on the iPhone and they exclude each other. Not tried on
-  an iPhone yet.
+- **Lock Screen controls** use the iPhone's one music player, so music on the iPhone and they exclude each other. They
+  work on the developer's iPhone (0.1.0-alpha.10).
 - **Live video uses the PC's CPU:** Windows' own software encoder (hardware encoding is off: it failed on the developer's
   PC). A still desktop costs almost nothing; full-screen video about a core at 1080p, half that at 720p. One display at
   a time; Windows "N" editions need the Media Feature Pack. Live needs the PC's display on for its full frame rate.
