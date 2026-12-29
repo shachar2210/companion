@@ -277,7 +277,8 @@ well", then "all working". Not reported point by point, so ten minutes locked, a
 
 **Updating** (the same day): starting alpha.10 while alpha.9 ran brought no *Update now*. The running copy compared its version
 with its build name, `0.1.0-alpha.9 (1beeb40)`, so nothing ever counted as newer, the online check included. Fixed; every
-version up to alpha.9 has it, so those are quit first and the new copy's *Install* replaces them.
+version up to alpha.9 has it, so those are quit first and the new copy's *Install* replaces them. Found with it: a copy started
+by another one worked in that one's folder, which Windows then lets nobody move or delete; each now works in its own.
 
 ## What to try (the owner)
 

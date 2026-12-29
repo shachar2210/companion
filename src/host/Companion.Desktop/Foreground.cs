@@ -18,11 +18,22 @@ internal static class Foreground
     /// <summary>Starts <paramref name="start"/>, which may bring its window to the front.</summary>
     public static void Start(ProcessStartInfo start)
     {
-        using var process = Process.Start(start);
+        using var process = Process.Start(InItsOwnFolder(start));
         if (process is not null)
         {
             _ = AllowSetForegroundWindow((uint)process.Id);
         }
+    }
+
+    /// <summary>
+    /// The other copy works in its own folder, not in this one's: Windows lets nobody move or delete a folder a program works
+    /// in. The newer copy couldn't replace the installed folder it was started from (the Start menu starts Companion there),
+    /// and the installed one kept the downloaded folder from being deleted.
+    /// </summary>
+    internal static ProcessStartInfo InItsOwnFolder(ProcessStartInfo start)
+    {
+        start.WorkingDirectory = Path.GetDirectoryName(start.FileName) ?? string.Empty;
+        return start;
     }
 
     /// <summary>

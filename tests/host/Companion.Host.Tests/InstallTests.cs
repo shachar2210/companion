@@ -218,6 +218,15 @@ public sealed class InstallTests : IDisposable
         Assert.Null(Registry.CurrentUser.OpenSubKey(_key));
     }
 
+    [Fact]
+    public void Another_copy_works_in_its_own_folder_so_an_update_can_replace_the_installed_one()
+    {
+        var start = Foreground.InItsOwnFolder(new System.Diagnostics.ProcessStartInfo(@"C:\Downloads\Companion-new\Companion.exe", "--install"));
+
+        Assert.Equal(@"C:\Downloads\Companion-new", start.WorkingDirectory);
+        Assert.Equal("--install", start.Arguments);
+    }
+
     [Theory]
     [InlineData("0.1.0-alpha.7", "0.1.0-alpha.8", -1)]
     [InlineData("0.1.0-alpha.9", "0.1.0-alpha.10", -1)]

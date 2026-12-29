@@ -37,6 +37,9 @@ What plays on the PC, in the iPhone's own player. How it works and what to try:
 
 - **A newer Companion was never offered as an update,** neither when it was started while the older one ran nor by the
   optional check for new versions. The fix works for updates from this version on.
+- **Updating a Companion opened from the Start menu** would have stopped with "still running", because the new copy worked in
+  the folder it had to replace. For the same reason the downloaded folder couldn't be deleted while the installed Companion
+  ran, and uninstalling could leave an empty folder.
 
 ### To update from 0.1.0-alpha.9 or older
 

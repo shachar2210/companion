@@ -353,6 +353,7 @@ internal sealed partial class AppInstaller(
                 CreateNoWindow = true,
                 UseShellExecute = false,
                 WindowStyle = ProcessWindowStyle.Hidden,
+                WorkingDirectory = Path.GetTempPath(), // Not the folder it deletes: Windows would keep that one, empty.
             })?.Dispose();
         }
 
